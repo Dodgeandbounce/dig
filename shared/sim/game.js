@@ -1872,6 +1872,8 @@ const PHASES = {
   aftermath: {
     update(g, dt) {
       if (g.storyOpen) return;
+      // ships still breaking up or running off when the fight ended finish going (they used to hang about, docked)
+      for (const es of g.enemyShips || []) if (!es.gone && es.detachT !== undefined) { es.detachT -= dt; if (es.detachT <= 0) g.detachShip(es); }
       const pilot = g.crew.find((c) => c.cls === 'pilot');
       if (!g.crew.some((c) => c.human) && g.phaseT > 3) { COMMANDS.continue(g, pilot || g.crew[0], { force: true }); return; }
       // a bot pilot gives everyone a minute to loot, then calls everyone back

@@ -2,7 +2,7 @@
 // Rocks and creatures come at you; gem veins and fuel pockets are worth flying through.
 import { TILE, T, SLOT_W, SLOT_H } from './data.js';
 import { idx, roomCenter, roomPoint } from './grid.js';
-import { hitTile, rainPickup, addMess, gainXp, gemType } from './combat.js';
+import { hitTile, rainPickup, addMess, gainXp, gemType, damageSystem } from './combat.js';
 import { clamp } from './util.js';
 
 export function newDescent(resume) {
@@ -23,6 +23,7 @@ export function speedFactor(g) {
 
 export function descentTick(g, dt, pilotInput) {
   const d = g.descent, s = g.ship;
+  landChunks(g, d);
   const engines = g.rooms.filter((r) => r.owner === 'us' && r.type === 'engine').length;
   const pilot = g.crew.find((c) => c.cls === 'pilot');
   const afterburner = pilot ? pilot.upgrades[1] : 0;
@@ -102,10 +103,53 @@ function botSteer(g, d) {
   return l > 1 ? { x: ax / l, y: ay / l } : { x: ax, y: ay };
 }
 
+/** Where a big chunk of earth slams into us: a hull tile on the side we're digging toward (the bottom and the right). */
+function leadingHull(g) {
+  const B = g.box, tiles = (g.hullTiles || []).filter((i) => g.grid.tiles[i] === T.HULL);
+  if (!tiles.length) return null;
+  const front = tiles.filter((i) => { const x = i % g.W, y = (i / g.W) | 0; return y >= B.y1 - 1 || x >= B.x1 - 1; });
+  const i = g.rng.pick(front.length ? front : tiles);
+  return { x: i % g.W, y: (i / g.W) | 0 };
+}
+/** Chunks in flight hit the ship when they arrive. */
+function landChunks(g, d) {
+  if (!d.incoming?.length) return;
+  for (const c of d.incoming) {
+    if (g.time < c.at) continue;
+    c.done = true;
+    const s = g.ship;
+    s.hull = Math.max(0, s.hull - (g.storyMode ? 0 : c.dmg));
+    d.hits++;
+    const px = (c.x + 0.5) * TILE, py = (c.y + 0.5) * TILE;
+    g.fx({ t: 'impact', kind: c.kind, dmg: Math.round(c.dmg) });
+    g.fx({ t: 'boom', x: px, y: py, r: 46 });
+    g.fx({ t: 'dust', x: px, y: py });
+    if (g.storyMode) continue;
+    // it punches a hole where it lands (or at least cracks the plating), and rattles the room behind it
+    hitTile(g, c.x, c.y, c.hole ? 999 : 140, { hull: true });
+    const ri = g.grid.room[idx(c.x - Math.sign(c.x - (g.box.x0 + g.box.x1) / 2), c.y - Math.sign(c.y - (g.box.y0 + g.box.y1) / 2))];
+    const room = g.rooms[ri];
+    if (room?.owner === 'us' && room.sys) damageSystem(g, room, c.dmg * 1.5);
+  }
+  d.incoming = d.incoming.filter((c) => !c.done);
+}
+
 function impact(g, kind) {
   const s = g.ship, d = g.descent;
   const pilot = g.crew.find((c) => c.cls === 'pilot');
   const dmg = (kind === 'boulder' ? 9 : kind === 'creature' ? 7 : 4) * (1 + g.tier * 0.35) * (1 - 0.1 * (pilot ? pilot.upgrades[0] : 0));
+  // a boulder doesn't hit the whole ship at once: the pilot rams it, and a moment later the big chunk
+  // comes tumbling out of the dirt and slams into one spot on the hull (you can see it coming)
+  if (kind === 'boulder') {
+    const at = leadingHull(g);
+    if (at) {
+      const delay = 1.1;
+      (d.incoming ||= []).push({ at: g.time + delay, x: at.x, y: at.y, dmg, kind, hole: g.rng.chance(0.5) });
+      g.fx({ t: 'chunk', x: (at.x + 0.5) * TILE, y: (at.y + 0.5) * TILE, delay, size: g.rng.range(34, 52) });
+      g.fx({ t: 'shake', amt: 5 });
+      return;
+    }
+  }
   s.hull = Math.max(0, s.hull - (g.storyMode ? 0 : dmg));
   d.hits++;
   g.fx({ t: 'impact', kind, dmg: Math.round(dmg) });

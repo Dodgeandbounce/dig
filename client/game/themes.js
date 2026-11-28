@@ -19,6 +19,70 @@ function image(url) {
 }
 const spriteOf = (themeId, spriteId) => manifest?.themes?.[themeId]?.mobs?.[spriteId] || null;
 
+// ---------------------------------------------------------------------------
+// recoloured copies of a sheet. A sheet that's all greys (shadow birds, polar bears, agents in black,
+// furballs...) gets a random colour for every enemy that spawns from it, keeping its whites white
+// (eyes, teeth, shine) and its blacks black (outlines). Every sheet also has a red copy for the
+// hurt / panic flash.
+const variants = new Map();    // url|key -> canvas
+const greyness = new Map();    // url -> true when the sheet is greyscale
+function pixelsOf(im) {
+  const cv = document.createElement('canvas'); cv.width = im.naturalWidth; cv.height = im.naturalHeight;
+  const c = cv.getContext('2d', { willReadFrequently: true }); c.drawImage(im, 0, 0);
+  return { cv, c, data: c.getImageData(0, 0, cv.width, cv.height) };
+}
+/** Is every painted pixel of this sheet grey (allowing a few stray coloured ones)? */
+export function isGreyscale(url, im) {
+  if (greyness.has(url)) return greyness.get(url);
+  let grey = false;
+  try {
+    const { data } = pixelsOf(im), d = data.data;
+    let painted = 0, colour = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 3] < 40) continue;
+      painted++;
+      if (Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]) > 14) colour++;
+    }
+    grey = painted > 0 && colour / painted < 0.02;
+  } catch { /* (a sheet we can't read back: leave it as it is) */ }
+  greyness.set(url, grey);
+  return grey;
+}
+function hsl(h, s, l) {
+  const k = (n) => (n + h / 30) % 12, a = s * Math.min(l, 1 - l);
+  return [0, 8, 4].map((n) => Math.round(255 * (l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1)))));
+}
+/**
+ * A copy of the sheet, recoloured. `hue` 0..360: greys become that colour (dark greys a deep shade,
+ * light greys a bright one), whites and near-blacks stay as they are. 'red': a solid red silhouette.
+ */
+export function variant(url, im, hue, { sat = 0.62 } = {}) {
+  const key = `${url}|${hue}|${sat}`;
+  if (variants.has(key)) return variants.get(key);
+  let out = null;
+  try {
+    const { cv, c, data } = pixelsOf(im), d = data.data;
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 3] < 8) continue;
+      if (hue === 'red') { d[i] = 255; d[i + 1] = 60; d[i + 2] = 50; continue; }
+      const v = (d[i] + d[i + 1] + d[i + 2]) / 3;
+      if (v >= 222 || v <= 28) continue;                      // (eyes and teeth stay white, outlines stay black)
+      const [r, g, b] = hsl(hue, sat, 0.1 + (v / 255) * 0.7);
+      d[i] = r; d[i + 1] = g; d[i + 2] = b;
+    }
+    c.putImageData(data, 0, 0);
+    out = cv;
+  } catch { out = null; }
+  variants.set(key, out);
+  return out;
+}
+/** A steady random colour for one spawned enemy (from its id): 18 hues, so the copies stay few. */
+export function hueFor(id) {
+  let h = 2166136261;
+  for (const ch of String(id)) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+  return ((h >>> 0) % 18) * 20;
+}
+
 // which way each one last moved (sprites face left or right, they don't spin)
 const lastPos = new Map();
 /**
@@ -50,11 +114,14 @@ export function drawThemedMob(ctx, m, type, t) {
   if (flip) ctx.scale(-1, 1);
   ctx.imageSmoothingEnabled = false;
   const bob = lp.moving > 0 ? Math.abs(Math.sin(t * 12 + m.id)) * r * 0.08 : 0;
-  // panic in a bubble / fury: a red flash over the sprite
-  ctx.drawImage(im, frame * S.fw + cx, S.row * S.fh + cy, cw, ch, -W / 2, r * 0.9 - H - bob, W, H);
+  // an all-grey sheet: this one gets its own colour (whites and outlines left alone)
+  const src = isGreyscale(S.url, im) ? variant(S.url, im, hueFor(m.id)) || im : im;
+  const sx = frame * S.fw + cx, sy = S.row * S.fh + cy, top = r * 0.9 - H - bob;
+  ctx.drawImage(src, sx, sy, cw, ch, -W / 2, top, W, H);
+  // panic in a bubble / fury / just got hit: a red flash over the sprite (its shape, not a box)
   if (m.angryT > 0 || m.trapped || m.hurtT > 0) {
-    ctx.globalCompositeOperation = 'source-atop';
-    ctx.globalAlpha = 0.35; ctx.fillStyle = '#ff2a2a'; ctx.fillRect(-W / 2, r * 0.9 - H - bob, W, H);
+    const red = variant(S.url, im, 'red');
+    if (red) { ctx.globalAlpha = m.hurtT > 0 ? 0.55 : 0.35; ctx.drawImage(red, sx, sy, cw, ch, -W / 2, top, W, H); }
   }
   ctx.restore();
 }

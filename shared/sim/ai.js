@@ -265,6 +265,15 @@ function chooseGoal(g, c, home, enc, clear) {
   if (cls === 'urchid') return home ? { kind: 'station', room: home } : { kind: 'idle' };
   const enemiesAboard = g.mobs.filter((m) => m.alive && m.team === 'enemy' && onOurShip(g, m));
   const near = nearestHostile(g, c, 'crew', 6 * TILE, true);
+  // a repair that's under way gets finished: a bot that started fixing something stays on it until it's
+  // at full health (only somebody coming at them, or a fire right next to them, pulls them away)
+  const cur = c.bot.goal;
+  const busy = near && dist(c, near) < 110;
+  const fireNear = !busy && nearestObj(g, c, (o) => o.kind === 'fire', g.objs, 3 * TILE);
+  if (!busy && !fireNear) {
+    if (cur?.kind === 'repairSys' && cur.room && !cur.room.gone && cur.room.sys && cur.room.sys.hp < cur.room.sys.max) return cur;
+    if (cur?.kind === 'repair' && g.repairCount && (cur.until ?? Infinity) > g.time) return cur;
+  }
   const sys = (type) => g.rooms.find((r) => r.owner === 'us' && r.type === type);
   // the jorbal goes and bumps every trapped enemy it can reach (that's how they turn into food)
   if (cls === 'jorbal') {
@@ -309,10 +318,11 @@ function chooseGoal(g, c, home, enc, clear) {
   // engineers: engines first, then everything else
   if (cls === 'engineer') {
     const first = enc ? ['weapons', 'shield', 'bridge'] : ['engine'];
-    const engines = g.rooms.filter((r) => r.owner === 'us' && r.sys && r.sys.hp < r.sys.max * 0.85).sort((a, b) => (first.includes(a.type) ? 0 : 1) - (first.includes(b.type) ? 0 : 1) || a.sys.hp / a.sys.max - b.sys.hp / b.sys.max);
+    // (in a fight only the badly hurt ones; when it's quiet, everything that isn't at full health)
+    const engines = g.rooms.filter((r) => r.owner === 'us' && r.sys && r.sys.hp < r.sys.max * (enemiesAboard.length ? 0.85 : 0.999)).sort((a, b) => (first.includes(a.type) ? 0 : 1) - (first.includes(b.type) ? 0 : 1) || a.sys.hp / a.sys.max - b.sys.hp / b.sys.max);
     if (near && dist(c, near) < 150) return { kind: 'fight', target: near };
     if (engines.length && (!enemiesAboard.length || engines[0].sys.hp < engines[0].sys.max * 0.5)) return { kind: 'repairSys', room: engines[0] };
-    if (g.repairCount && !enemiesAboard.length) return { kind: 'repair' };
+    if (g.repairCount && !enemiesAboard.length) return { kind: 'repair', until: g.time + 45 };
   }
   // guard sticks to the vault while there are boarders
   if (cls === 'guard' && enemiesAboard.length) {
@@ -339,8 +349,13 @@ function chooseGoal(g, c, home, enc, clear) {
   }
   // repairs in our own room, or anywhere when quiet
   const myRoom = g.rooms[roomAt(g, c)];
-  if (myRoom && myRoom.owner === 'us' && myRoom.sys && myRoom.sys.hp < myRoom.sys.max * 0.7) return { kind: 'repairSys', room: myRoom };
-  if (!enemiesAboard.length && g.repairCount && (cls === 'guard' || cls === 'mrclean' || g.rng.chance(0.15))) return { kind: 'repair' };
+  if (myRoom && myRoom.owner === 'us' && myRoom.sys && myRoom.sys.hp < myRoom.sys.max * (enemiesAboard.length ? 0.7 : 0.999)) return { kind: 'repairSys', room: myRoom };
+  // when it's quiet, a damaged console anywhere aboard gets seen to (by somebody with nothing more pressing)
+  if (!enemiesAboard.length && !enc) {
+    const hurt = g.rooms.filter((r) => r.owner === 'us' && r.sys && r.sys.hp < r.sys.max * 0.999 && !g.crew.some((x) => x !== c && x.bot?.goal?.kind === 'repairSys' && x.bot.goal.room === r));
+    if (hurt.length && g.rng.chance(0.5)) return { kind: 'repairSys', room: hurt.sort((a, b) => dist2(a.station, c) - dist2(b.station, c))[0] };
+  }
+  if (!enemiesAboard.length && g.repairCount && (cls === 'guard' || cls === 'mrclean' || g.rng.chance(enc ? 0.15 : 0.45))) return { kind: 'repair', until: g.time + 30 };
 
   // class jobs
   if (cls === 'chef' && home && canCookSomething(g)) return { kind: 'station', room: home };

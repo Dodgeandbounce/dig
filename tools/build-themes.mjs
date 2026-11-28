@@ -114,6 +114,10 @@ for (const [id, src] of EXTRA_MUSIC) {
   else problems.push(`extra music ${id}/${src} missing or too big`);
 }
 fs.writeFileSync(path.join(OUT, 'manifest.json'), JSON.stringify(manifest));
+// effects that borrow art from the old games: Dig Down Dude's chunks of earth (they swirl past us while we dig)
+const FX = path.join(ROOT, 'client', 'assets', 'fx');
+fs.mkdirSync(FX, { recursive: true });
+fs.copyFileSync(path.join(SRC, 'digdown', 'dirt.png'), path.join(FX, 'dirt.png'));
 for (const [id, e] of Object.entries(manifest.themes)) console.log(id.padEnd(15), `mobs ${Object.keys(e.mobs).length}`, Object.entries(e.sfx).map(([k, v]) => `${k} ${v.length}`).join(', '), e.music ? 'music ✓' : 'music: random');
 console.log(`\n${manifest.pool.length} songs in the pool, ${(bytes / 1048576).toFixed(1)} MB copied`);
 if (problems.length) { console.log('\nProblems:'); for (const p of problems) console.log(' - ' + p); }

@@ -6,6 +6,7 @@ import { isBehind } from '../shared/sim/combat.js';
 import { drawCrew, drawMob, drawStation, drawRoomDecor, drawFurniture, shade, roundRect } from './sprites.js';
 import { furniturePlaces } from '../shared/sim/classes.js';
 import { drawDisplayRoom } from './themes.js';
+import { createDebris } from './debris.js';
 // (T.SAND is the island's beach)
 
 // the minimap's symbol for each kind of room
@@ -38,6 +39,7 @@ export function createRenderer(canvas) {
   const dirts = [0, 1, 2, 3, 4].map((tier) => makeDirtPattern(ctx, tier));
   const scroll = { x: 0, y: 0 };
   let heading = Math.PI / 4;   // the dirt streams past diagonally: we're digging down and to the right
+  const debris = createDebris();   // chunks of earth swirling past, grit bouncing off the hull, boulders coming in
 
   function resize() {
     dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -104,6 +106,7 @@ export function createRenderer(canvas) {
       case 'down': texts.push(txt(e.x, e.y - 20, 'DOWN', '#ff6050', 1.5, 14)); break;
       case 'spray': for (let k = 0; k < 4; k++) { const f = R(); parts.push(p(e.x + (e.x2 - e.x) * f, e.y + (e.y2 - e.y) * f, (R() - .5) * 60, (R() - .5) * 60, 0.45, R() < .5 ? '#e8f4ff' : '#b0d8f0', 4 + R() * 4)); } break;
       case 'fire': cam.shake = Math.min(10, cam.shake + 3); break;
+      case 'chunk': debris.chunk(e, { x: Math.cos(heading), y: Math.sin(heading) }); break;
       case 'docked': cam.shake = Math.min(18, cam.shake + 10); flash = 0.35; flashColor = '255,120,60'; texts.push(txt(e.x, e.y - 30, 'DOCKED!', '#ff6a3a', 1.8, 16)); break;
       case 'xp': if (e.crew === meId) texts.push(txt(e.x, e.y, `+${e.n} xp`, '#58b4ff', 1.3, 11)); break;
       case 'dash': // a puff of smoke where you kicked off, and a trail
@@ -231,6 +234,9 @@ export function createRenderer(canvas) {
         ctxs.beginPath(); ctxs.moveTo(px, py); ctxs.lineTo(px + dirX * L, py + dirY * L); ctxs.stroke();
       }
     }
+    // chunks of earth swirling past us (behind the ship), and grit bouncing off the hull
+    debris.update(dt, g, { cx: cam.x, cy: cam.y, w: vx1 - vx0, h: vy1 - vy0 }, { x: dirX, y: dirY }, spd, moving && !g.island);
+    debris.drawBack(ctxs, g.tier || 0);
     drawApproaching(ctxs, g);
     // drills: ours on the front of the ship (pointing the way we're digging), theirs pointing at us
     drillSpin += dt * (moving ? (g.descent?.boost ? 14 : 9) : 0.6);
@@ -454,6 +460,7 @@ export function createRenderer(canvas) {
 
     // particles
     updateParticles(ctxs, dt);
+    debris.drawFront(ctxs, g.tier || 0);   // (a boulder the pilot hit, on its way into the hull)
 
     // fog
     g.rooms.forEach((room, ri) => {

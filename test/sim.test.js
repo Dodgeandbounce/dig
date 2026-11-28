@@ -63,6 +63,8 @@ test('docking: doors seal, both ships fire, the fight ends and the tunnel become
   assert.ok(ended, 'encounter finished');
   assert.ok(g.stats.kills > 0);
   g.command(g.crew[0], { t: 'continue' });
+  // (a ship that was blown apart takes a moment to break up and fall away)
+  for (let i = 0; i < 60 && g.enemyShip; i++) g.update(1 / 30);
   assert.equal(g.enemyShip, null);
   assert.ok(g.breaches === undefined || g.orig.size >= 1, 'the docking hole stays as damage');
   assert.ok(hull0 > 0);
