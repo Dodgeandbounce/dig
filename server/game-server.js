@@ -10,7 +10,8 @@ import { World } from './world.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const STATIC_DIRS = { '/shared/': join(ROOT, 'shared'), '/': join(ROOT, 'client') };
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon',
+  '.json': 'application/json', '.jpg': 'image/jpeg', '.ogg': 'audio/ogg', '.mp3': 'audio/mpeg', '.wav': 'audio/wav' };
 
 const TICK_MS = 33;          // simulation (fixed 1/30 s steps inside World.tick)
 const FRAME_MS = 100;        // game snapshots to players aboard
@@ -79,7 +80,7 @@ export function createGameServer({ dataDir = join(ROOT, 'data'), speed = 1, rng,
     for (const c of connsIn(world.id)) c.socket.send(json);
   }
   // The meta snapshot minus the parts that change every tick, to decide when to resend it.
-  const metaKey = (w) => JSON.stringify([w.summary(), w.log.length, w.log.at(-1)?.at, w.seats, w.history.length]);
+  const metaKey = (w) => JSON.stringify([w.summary(), w.log.length, w.log.at(-1)?.at, w.seats, w.history.length, w.inLobby ? w.lobbyView() : null]);
 
   function broadcastFrame(world) {
     const targets = connsIn(world.id);
@@ -150,7 +151,7 @@ export function createGameServer({ dataDir = join(ROOT, 'data'), speed = 1, rng,
       const world = World.create({
         name: msg.name, hostId: conn.playerId, hostName: conn.name,
         maxPlayers: msg.maxPlayers, allowPlayWithoutHost: msg.allowPlayWithoutHost,
-        playerClass: msg.playerClass,
+        playerClass: msg.playerClass, lobby: msg.lobby !== false,
       }, worldOpts);
       worlds.set(world.id, world);
       handlers.join(conn, { worldId: world.id });
@@ -193,6 +194,22 @@ export function createGameServer({ dataDir = join(ROOT, 'data'), speed = 1, rng,
 
     chat(conn, msg) { worlds.get(conn.worldId)?.chat(conn.playerId, msg.text); },
 
+    // The lobby before a run launches: pick a class, ready up, say which tutorials you've run; the host launches.
+    pick(conn, msg) { lobbyAct(conn, (w) => w.lobbyPick(conn.playerId, msg.cls)); },
+    ready(conn, msg) { lobbyAct(conn, (w) => w.lobbyReady(conn.playerId, msg.ready)); },
+    tutorials(conn, msg) { lobbyAct(conn, (w) => { w.lobbyTutorials(conn.playerId, msg.done); return { ok: true }; }); },
+    launch(conn) {
+      const world = worlds.get(conn.worldId);
+      if (!world) return;
+      const r = world.launch(conn.playerId);
+      if (r.error) return conn.socket.send({ t: 'error', message: r.error });
+      save(world);
+      saveGame(world);
+      broadcastWorld(world);
+      for (const c of connsIn(world.id)) sync(c, world);
+      broadcastLobby(true);
+    },
+
     // A solo run finished in someone's browser: it goes on the shared leaderboard.
     score(conn, msg) {
       const now = Date.now();
@@ -231,6 +248,14 @@ export function createGameServer({ dataDir = join(ROOT, 'data'), speed = 1, rng,
       broadcastLobby(true);
     },
   };
+
+  function lobbyAct(conn, fn) {
+    const world = worlds.get(conn.worldId);
+    if (!world) return;
+    const r = fn(world);
+    if (r?.error) conn.socket.send({ t: 'error', message: r.error });
+    broadcastWorld(world);
+  }
 
   /** Send a full game frame to one connection; after this it gets the shared diff frames. */
   function sync(conn, world) {
@@ -320,7 +345,7 @@ export function createGameServer({ dataDir = join(ROOT, 'data'), speed = 1, rng,
     if (!file.startsWith(base)) { res.writeHead(403); return res.end(); }
     try {
       const body = await readFile(file);
-      res.writeHead(200, { 'content-type': MIME[extname(file)] || 'application/octet-stream', 'cache-control': 'no-cache' });
+      res.writeHead(200, { 'content-type': MIME[extname(file)] || 'application/octet-stream', 'cache-control': /[\\/]assets[\\/]themes[\\/]/.test(file) ? 'public, max-age=86400' : 'no-cache' });
       res.end(body);
     } catch { res.writeHead(404); res.end('Not found'); }
   });

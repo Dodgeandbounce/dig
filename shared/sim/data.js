@@ -17,7 +17,9 @@ export const MAX_DOCKED = 6;      // up to 6 enemy ships at once, deep down (if 
 export const SHIP_UP_MAX = 10;    // ship upgrade levels
 export const CLASS_UP_MAX = 8;    // personal upgrade levels
 
-export const LEVELS = 30;         // descents from the surface to the core
+export const LEVELS = 36;         // descents from the surface to the core (a bit longer: more ships to meet)
+/** Things tuned for a 30-level run scale with this, so a longer run keeps the same shape. */
+export const RUN_SCALE = LEVELS / 30;
 export const EARTH_KM = 6371;
 export const KM_PER_LEVEL = EARTH_KM / LEVELS;
 
@@ -58,6 +60,7 @@ export const ROOMS = {
   storage:  { name: 'Storage',           cls: null,         sys: 'storage',  hp: 90,  color: '#33302a', icon: 'crate' },
   quarters: { name: 'Crew Quarters',     cls: null,         sys: 'quarters', hp: 100, color: '#33283a', icon: 'bed', size: [2, 1] },
   power:    { name: 'Power Core',        cls: 'scientist',  sys: 'power',    hp: 120, color: '#2a3a24', icon: 'power' },
+  display:  { name: 'Display Room',      cls: null,         sys: 'display',  hp: 70,  color: '#3a2a3a', icon: 'flag' },   // (enemy ships: their flag hangs here)
   corridor: { name: 'Corridor',          cls: null,         sys: null,       hp: 60,  color: '#2b2521', icon: null },
 };
 export const roomSize = (type) => ROOMS[type]?.size || [1, 1];
@@ -94,7 +97,7 @@ export const CLASSES = {
   engineer: {
     name: 'Engineer', def: 'Angie', room: 'engine', color: '#f0a030', hp: 110, speed: 140, clearance: true, unlock: 0,
     weapon: 'wrench',
-    abilities: { q: 'turret', f: 'trap', r: 'wrenchhit' },
+    abilities: { q: 'turret', f: 'trap', rmb: 'wrenchhit' },   // (repair on the mouse: the keyboard stays free to dodge)
     blurb: 'Keeps the engines alive by hitting them with a wrench. Builds gun turrets and shock traps. Territory safety.',
   },
   urchid: {
@@ -220,7 +223,7 @@ export const WEAPONS = {
 export const ABILITIES = {
   evasive:   { name: 'Evasive Maneuvers', cd: 18, desc: 'At the helm during a docking: enemy D-fire misses for 4s.' },
   rally:     { name: 'Rally the Crew',    cd: 30, desc: 'Everyone in your room moves and shoots twice as fast (+100%) for 6s.' },
-  wrenchhit: { name: 'Wrench Repair',     cd: 0.42, desc: 'Hold R: whack whatever is broken in front of you back into shape (systems, walls, doors, breaches).' },
+  wrenchhit: { name: 'Wrench Repair',     cd: 0.42, desc: 'Hold right-click: whack whatever is broken in front of you back into shape (systems, walls, doors, breaches), and keep dodging with the keys while you do.' },
   turret:    { name: 'Gun Turret',        cd: 6,  cost: { scrap: 15 }, desc: 'Build an auto-turret (15 scrap).' },
   trap:      { name: 'Shock Trap',        cd: 4,  cost: { scrap: 5 },  desc: 'Place a shock trap that stuns (5 scrap).' },
   insult:    { name: 'Insult',            cd: 2.5, desc: 'Mock a crewmate. Better insults unlock deeper down.' },
@@ -284,6 +287,16 @@ export const CLASS_UPGRADES = {
   slots:       [['More Reels', '+1 reel (bigger payouts)'], ['Heavier Frame', 'Roll crushes harder'], ['Lucky', 'Better odds']],
 };
 export const UPGRADE_BASE_COST = 40;
+// The health tree: everyone has it, next to their class stars, for when you need to be tankier.
+// Vitality first; Thick Skin opens at Vitality 2 and Second Wind at Vitality 4. Its stars are paid
+// for with the same XP, on their own price ladder (buying health never makes class stars dearer).
+export const HEALTH_UP_MAX = 8;
+export const HEALTH_TREE = [
+  { id: 'vitality', name: 'Vitality',    icon: '❤', desc: '+12% max health per star', needs: null },
+  { id: 'thick',    name: 'Thick Skin',  icon: '🛡', desc: 'Take 4% less damage per star', needs: [0, 2] },
+  { id: 'mend',     name: 'Second Wind', icon: '✚', desc: 'Out of the fight for 4s? Heal 0.8% of your max health a second, per star', needs: [0, 4] },
+];
+export const HEALTH_VIT = 0.12, HEALTH_THICK = 0.04, HEALTH_MEND = 0.008;
 // Personal upgrades are earned, not bought: doing your job (repairs, fires, cooking, kills, research...)
 // earns XP, and each star costs a bit more XP than the last. A busy crew member gets all but a couple
 // of stars by the time we reach the core. Late joiners come aboard with some XP to catch up.

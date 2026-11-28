@@ -1,5 +1,5 @@
 // Every class's kit: primary fire, abilities, passives, and E-interactions.
-import { T, TILE, TILE_HP, CLASSES, WEAPONS, ABILITIES, INSULTS, JARGON, DOG_BARKS, CHEF_LINES, LINES, CLASS_UP_MAX, xpCost, CREW_HP_MUL, LIGHTNING, FURNITURE_SPOTS, JUKEBOX_SONGS } from './data.js';
+import { T, TILE, TILE_HP, CLASSES, WEAPONS, ABILITIES, INSULTS, JARGON, DOG_BARKS, CHEF_LINES, LINES, CLASS_UP_MAX, xpCost, CREW_HP_MUL, LIGHTNING, FURNITURE_SPOTS, JUKEBOX_SONGS, HEALTH_TREE, HEALTH_UP_MAX, HEALTH_VIT } from './data.js';
 import { idx, inMap } from './grid.js';
 import {
   moveActor, melee, fireBullet, spawnProj, explode, damage, stat, addBuff, healActor, roomAt,
@@ -18,20 +18,35 @@ export function recalcCrewHp(c) {
   const base = c.baseHp || c.maxHp;
   const was = c.maxHp;
   const stars = c.upgrades.reduce((a, b) => a + b, 0);
-  c.maxHp = Math.round(base * (1 + 0.04 * stars + (c.cls === 'chameleon' ? 0.12 * c.upgrades[1] : 0)));
+  c.maxHp = Math.round(base * (1 + 0.04 * stars + HEALTH_VIT * (c.tough?.[0] || 0) + (c.cls === 'chameleon' ? 0.12 * c.upgrades[1] : 0)));
   if (c.maxHp > was) c.hp += c.maxHp - was;
   c.stamMax = 100 + 6 * stars;
 }
 export const stamMax = (c) => c.stamMax || 100;
-/** Bots put their XP into their weakest track as soon as they can afford a star. */
+/** Bots put their XP into their weakest track as soon as they can afford a star (and every third star into their health tree). */
 export function autoSpendXp(g, c) {
   if (c.cls === 'urchid' && !c.human) { /* the urchid upgrades its chair, obviously */ }
-  for (let guard = 0; guard < 24; guard++) {
+  c.tough ||= [0, 0, 0];
+  for (let guard = 0; guard < 40; guard++) {
     const k = [0, 1, 2].filter((t) => c.upgrades[t] < CLASS_UP_MAX).sort((a, b) => c.upgrades[a] - c.upgrades[b])[0];
+    const classStars = c.upgrades.reduce((a, b) => a + b, 0), healthStars = c.tough.reduce((a, b) => a + b, 0);
+    const h = c.cls !== 'urchid' && healthStars * 3 < classStars ? healthPick(c) : null;
+    if (h != null && (c.xp || 0) >= xpCost(c.tough[h])) { c.xp -= xpCost(c.tough[h]); c.tough[h]++; recalcCrewHp(c); continue; }
     if (k === undefined || (c.xp || 0) < xpCost(c.upgrades[k])) break;
     c.xp -= xpCost(c.upgrades[k]); c.upgrades[k]++;
     recalcCrewHp(c);
   }
+}
+/** Can this health star be bought (not maxed, and the star it hangs off is high enough)? */
+export function healthOpen(c, k) {
+  const N = HEALTH_TREE[k], t = c.tough || [0, 0, 0];
+  if (!N || t[k] >= HEALTH_UP_MAX) return false;
+  return !N.needs || t[N.needs[0]] >= N.needs[1];
+}
+/** (bots) the cheapest open health star, Vitality first on a tie */
+function healthPick(c) {
+  const open = [0, 1, 2].filter((k) => healthOpen(c, k));
+  return open.sort((a, b) => c.tough[a] - c.tough[b])[0] ?? null;
 }
 
 /** The scrap gun anyone can carry: a few heavy shots, then it falls apart into 1 scrap. */
@@ -165,10 +180,11 @@ export function crewTick(g, c, inp, dt) {
   const P = inp.pressed || {};
   if (P.q && def.abilities.q) useAbility(g, c, def.abilities.q, inp, 'q');
   if (P.f && def.abilities.f) useAbility(g, c, def.abilities.f, inp, 'f');
-  if (def.abilities.r === 'wrenchhit') { if ((P.r || inp.r) && c.cd.r <= 0 && !c.phased) useAbility(g, c, 'wrenchhit', inp, 'r'); }
-  else if (P.r && def.abilities.r) useAbility(g, c, def.abilities.r, inp, 'r');
+  if (P.r && def.abilities.r) useAbility(g, c, def.abilities.r, inp, 'r');
   if (P.g && def.abilities.g) useAbility(g, c, def.abilities.g, inp, 'g');
-  if (def.abilities.rmb === 'chainsaw') chainsaw(g, c, inp.rmb, dt);
+  // the engineer's wrench repair: hold right-click (it swings as fast as it cools down)
+  if (def.abilities.rmb === 'wrenchhit') { if ((inp.rmb || P.rmb) && c.cd.rmb <= 0 && !c.phased) useAbility(g, c, 'wrenchhit', inp, 'rmb'); }
+  else if (def.abilities.rmb === 'chainsaw') chainsaw(g, c, inp.rmb, dt);
   else if (def.abilities.rmb === 'pitchfork') { if ((inp.rmb || P.rmb) && c.cd.rmb <= 0 && !c.phased) useAbility(g, c, 'pitchfork', inp, 'rmb'); }
   else if (P.rmb && def.abilities.rmb) useAbility(g, c, def.abilities.rmb, inp, 'rmb');
   else if (P.rmb && c.cls === 'chef') useAbility(g, c, 'fish', inp, 'f');
@@ -768,7 +784,7 @@ function interactPress(g, c) {
 }
 
 /** The repair key for this class: R, unless R is already one of its abilities (then V). The engineer's R wrench does both. */
-export function fixKey(c) { const r = CLASSES[c.cls]?.abilities?.r; return r && r !== 'wrenchhit' ? 'v' : 'r'; }
+export function fixKey(c) { return CLASSES[c.cls]?.abilities?.r ? 'v' : 'r'; }
 
 /** Hold the repair key: put out a fire, fix the nearest damaged system in sight (at any station nearby), else a wall, door or breach. */
 export function repairHold(g, c, dt) {

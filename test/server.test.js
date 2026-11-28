@@ -47,7 +47,7 @@ test('lobby, drop-in/out, host controls and persistence', async (t) => {
 
   // Host commissions a ship.
   const host = await client(port, { name: 'Ada' });
-  host.send({ t: 'create', name: 'Molehill', maxPlayers: 2 });
+  host.send({ t: 'create', name: 'Molehill', maxPlayers: 2, lobby: false });
   const s1 = await host.waitFor((m) => m.t === 'world');
   const worldId = s1.world.id;
   assert.equal(s1.world.hostId, host.me.playerId);
@@ -189,7 +189,7 @@ test('the leaderboard: solo runs are posted, online runs are recorded when they 
   assert.deepEqual(board[0].players, ['Cy']);
   assert.equal(board[0].evil, undefined, 'only known fields are kept');
   // an online run ends: it goes on the board too
-  solo.send({ t: 'create', name: 'Deep Ones', maxPlayers: 2 });
+  solo.send({ t: 'create', name: 'Deep Ones', maxPlayers: 2, lobby: false });
   await solo.waitFor((m) => m.t === 'world');
   const w = [...game.worlds.values()][0];
   w.game.ship.hull = 0; w.tick(50);
@@ -211,7 +211,7 @@ test('a ship that won leaves the lobby once everyone has left the island', async
   t.after(async () => { for (const ws of open) ws.close(); open.clear(); await game.close().catch(() => {}); rmSync(dataDir, { recursive: true, force: true }); });
   const port = await game.listen(0);
   const a = await client(port, { name: 'Winner' });
-  a.send({ t: 'create', name: 'Done Ship', maxPlayers: 2 });
+  a.send({ t: 'create', name: 'Done Ship', maxPlayers: 2, lobby: false });
   await a.waitFor((m) => m.t === 'world');
   const w = [...game.worlds.values()][0];
   w.run.status = 'won';
@@ -220,4 +220,45 @@ test('a ship that won leaves the lobby once everyone has left the island', async
   const lobby = await a.waitFor((m) => m.t === 'lobby' && !m.worlds.some((x) => x.id === w.id), 4000);
   assert.ok(lobby);
   assert.equal(game.worlds.size, 0);
+});
+
+test('the lobby: join, pick distinct classes, report tutorials, ready up, and only then the host launches', async (t) => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'doigo-'));
+  const game = createGameServer({ dataDir, speed: 20, rng: () => 0.5 });
+  t.after(async () => { for (const ws of open) ws.close(); open.clear(); await game.close().catch(() => {}); rmSync(dataDir, { recursive: true, force: true }); });
+  const port = await game.listen(0);
+  const host = await client(port, { name: 'Ada' });
+  host.send({ t: 'create', name: 'Waiting Room', maxPlayers: 4 });
+  const w1 = await host.waitFor((m) => m.t === 'world' && m.world.lobby);
+  assert.equal(w1.world.run.status, 'lobby');
+  assert.equal(w1.world.lobby.players[0].cls, 'pilot', 'the host starts on the pilot');
+  const guest = await client(port, { name: 'Bo' });
+  guest.send({ t: 'join', worldId: w1.world.id });
+  const w2 = await guest.waitFor((m) => m.t === 'world' && m.world.lobby?.players.length === 2);
+  const bo = w2.world.lobby.players.find((p) => p.name === 'Bo');
+  assert.notEqual(bo.cls, 'pilot', 'a newcomer gets a class nobody has');
+  // two people can't pick the same class
+  guest.send({ t: 'pick', cls: 'pilot' });
+  await guest.waitFor((m) => m.t === 'error' && /already picked/.test(m.message));
+  guest.send({ t: 'pick', cls: 'chef' });
+  guest.send({ t: 'tutorials', done: ['basics', 'chef', 'nonsense'] });
+  const w3 = await host.waitFor((m) => m.t === 'world' && m.world.lobby?.players.find((p) => p.name === 'Bo')?.tut.includes('chef'));
+  assert.deepEqual(w3.world.lobby.players.find((p) => p.name === 'Bo').tut, ['basics', 'chef']);
+  // nobody's ready: the host can't launch yet
+  host.send({ t: 'launch' });
+  await host.waitFor((m) => m.t === 'error' && /Waiting for/.test(m.message));
+  host.send({ t: 'ready', ready: true });
+  guest.send({ t: 'ready', ready: true });
+  await host.waitFor((m) => m.t === 'world' && m.world.lobby?.canLaunch);
+  // a guest can't launch it
+  guest.send({ t: 'launch' });
+  await guest.waitFor((m) => m.t === 'error' && /Only the host/.test(m.message));
+  host.send({ t: 'launch' });
+  const live = await host.waitFor((m) => m.t === 'world' && m.world.run.status === 'active');
+  assert.equal(live.world.lobby, null);
+  const frame = await guest.waitFor((m) => m.t === 'g' && m.join);
+  const crew = frame.s.crew;
+  const boSeat = frame.seats[bo.id];
+  assert.equal(crew.find((c) => c.id === boSeat).cls, 'chef', 'Bo plays the chef they picked');
+  assert.ok(crew.some((c) => c.cls === 'urchid'), 'the urchid is aboard');
 });

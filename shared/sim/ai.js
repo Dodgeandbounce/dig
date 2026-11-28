@@ -22,7 +22,8 @@ export function rebuildFields(g) {
   const carveCost = (t, i) => (PASS.has(t) ? 1 : t === T.DOOR ? doorCost(i) : t === T.ICE || t === T.DEBRIS ? 6 : t === T.WALL ? 9 : Infinity);
 
   const crewTargets = [...g.crew.filter((c) => c.alive && !c.phased && c.cls !== 'urchid'), ...g.mobs.filter((m) => m.alive && m.team === 'crew')];
-  const sysTiles = g.rooms.filter((r) => r.owner === 'us' && r.sys && r.sys.hp > 0).map((r) => idx(Math.floor(r.station.x / TILE), Math.floor(r.station.y / TILE) + 1));
+  // (boarders don't bother with the Urchid's lounge: it runs nothing, they'd only be doing it a favour)
+  const sysTiles = g.rooms.filter((r) => r.owner === 'us' && r.sys && r.sys.hp > 0 && r.type !== 'lounge').map((r) => idx(Math.floor(r.station.x / TILE), Math.floor(r.station.y / TILE) + 1));
   const vault = g.rooms.find((r) => r.owner === 'us' && r.type === 'vault');
   const exits = g.rooms.filter((r) => r.owner === 'them' && !r.gone).map((r) => { const p = roomCenter(r); return idx(Math.floor(p.x / TILE), Math.floor(p.y / TILE)); });
 
@@ -139,19 +140,19 @@ export function botInput(g, c, dt) {
         point = null; inp.e = goal.hold || false; stationWork(g, c, goal.room, inp);
         // a damaged console gets fixed by whoever is standing at it (hold E; the engineer whacks it too)
         const r = goal.room;
-        if (r.owner === 'us' && r.sys && r.sys.hp < r.sys.max) { inp.e = true; inp.ax = r.station.x; inp.ay = r.station.y; if (c.cls === 'engineer') inp.r = true; }
+        if (r.owner === 'us' && r.sys && r.sys.hp < r.sys.max) { inp.e = true; inp.ax = r.station.x; inp.ay = r.station.y; if (c.cls === 'engineer') inp.rmb = true; }
       }
       else point = { x: goal.room.station.x, y: goal.room.station.y + 22 };
       break;
     case 'repairSys': {
       const r = goal.room; point = { x: r.station.x, y: r.station.y + 22 }; field = fieldTo(g, stationTile(r), clear);
-      if (dist(c, point) < 24) { point = null; inp.ax = r.station.x; inp.ay = r.station.y; if (c.cls === 'engineer') inp.r = true; inp.e = true; }
+      if (dist(c, point) < 24) { point = null; inp.ax = r.station.x; inp.ay = r.station.y; if (c.cls === 'engineer') inp.rmb = true; inp.e = true; }
       break;
     }
     case 'repair': {
       field = g.fields[`repair${+clear}`];
       const t = repairTarget(g, c);
-      if (t) { point = null; inp.ax = (t.tx + .5) * TILE; inp.ay = (t.ty + .5) * TILE; inp.e = true; if (c.cls === 'engineer') inp.r = true; }
+      if (t) { point = null; inp.ax = (t.tx + .5) * TILE; inp.ay = (t.ty + .5) * TILE; inp.e = true; if (c.cls === 'engineer') inp.rmb = true; }
       break;
     }
     case 'pickup': point = goal.p; field = fieldTo(g, idx(Math.floor(goal.p.x / TILE), Math.floor(goal.p.y / TILE)), clear); break;
@@ -436,7 +437,9 @@ export function pickMissileTarget(g) {
   const fighting = new Set((g.enemyShips || []).filter((s) => s.docked && !s.done).map((s) => s.id));
   const theirs = g.rooms.filter((r) => r.owner === 'them' && !r.gone && r.sys && r.sys.hp > 0 && fighting.has(r.esId));
   const order = ['weapons', 'shield', 'bridge', 'engine', 'quarters', 'core'];
-  theirs.sort((a, b) => order.indexOf(a.type) - order.indexOf(b.type));
+  // (anything not on the list, like a galley or their flag's display room, comes last)
+  const rank = (t) => { const i = order.indexOf(t); return i < 0 ? order.length : i; };
+  theirs.sort((a, b) => rank(a.type) - rank(b.type));
   return theirs[0] ? g.rooms.indexOf(theirs[0]) : null;
 }
 
@@ -456,6 +459,7 @@ function unstickFar(g, m) {
 
 export function mobTick(g, m, dt) {
   if (!m.alive) return;
+  if (m.dummy) { if (m.hurtT > 0) m.hurtT -= dt; return; }   // (the tutorial's training dummy just stands there)
   if (m.hurtT > 0) m.hurtT -= dt;
   // stuck inside a wall (one got rebuilt on it, it got knocked or spawned into rock) where bullets can't reach it:
   // it pops out to the nearest free spot, and if there's nowhere to go, the wall crushes it
@@ -797,8 +801,8 @@ function attack(g, m, t, w) {
   if (!g.grid.los(m.x, m.y, t.x, t.y, g.doors)) return;
   const team = m.wild ? 'wild' : 'enemy';
   switch (w.kind) {
-    case 'melee': damage(g, t, w.dmg * mul, { owner: m, team }); m.swingT = 0.2; g.fx({ t: 'claw', x: t.x, y: t.y, big: m.r > 18 }); if (m.hoarder || m.r > 22) { const n = norm(t.x - m.x, t.y - m.y); t.kx = (t.kx || 0) + n.x * 220; t.ky = (t.ky || 0) + n.y * 220; } break;
-    case 'bullet': fireBullet(g, m, angTo(m, t), { ...w, spread: w.spread ?? 0.08 }, team, { mul, acid: !!w.acid }); g.fx({ t: 'eshot', x: m.x, y: m.y, w: m.weapon }); break;
+    case 'melee': damage(g, t, w.dmg * mul, { owner: m, team }); m.swingT = 0.2; g.fx({ t: 'claw', x: t.x, y: t.y, big: m.r > 18, th: m.theme, mx: m.x, my: m.y }); if (m.hoarder || m.r > 22) { const n = norm(t.x - m.x, t.y - m.y); t.kx = (t.kx || 0) + n.x * 220; t.ky = (t.ky || 0) + n.y * 220; } break;
+    case 'bullet': fireBullet(g, m, angTo(m, t), { ...w, spread: w.spread ?? 0.08 }, team, { mul, acid: !!w.acid }); g.fx({ t: 'eshot', x: m.x, y: m.y, w: m.weapon, th: m.theme }); break;
     case 'flame':
       melee(g, m, { dmg: w.dmg * w.rate * mul, range: w.range, arc: 0.6 }, angTo(m, t), team);
       g.fx({ t: 'flame', x: m.x, y: m.y, a: angTo(m, t), r: w.range });

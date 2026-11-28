@@ -22,7 +22,48 @@ export function initAudio() {
     startMusic();
   } catch { ac = null; }
 }
-export function toggleMute() { muted = !muted; try { localStorage.setItem('doigo.muted', muted ? '1' : '0'); } catch {} if (master) master.gain.value = muted ? 0 : 0.5; return muted; }
+export function toggleMute() { muted = !muted; try { localStorage.setItem('doigo.muted', muted ? '1' : '0'); } catch {} if (master) master.gain.value = muted ? 0 : 0.5; if (themeEl) themeEl.muted = muted; return muted; }
+
+// ---- recorded sounds (the old games' sfx): fetched and decoded once, then played like the synth's,
+// from wherever at() says
+const bufs = new Map();   // url -> AudioBuffer | 'loading' | 'bad'
+export function playSample(url, vol = 0.8) {
+  if (!ac || muted) return;
+  const p = place;
+  const go = (buf) => {
+    const src = ac.createBufferSource(); src.buffer = buf;
+    src.playbackRate.value = 1 + (R() - 0.5) * 0.08;   // (never quite the same twice)
+    const g = ac.createGain(); g.gain.value = vol * (p ? p.vol : 1);
+    src.connect(g);
+    if (p?.pan && ac.createStereoPanner) { const sp = ac.createStereoPanner(); sp.pan.value = p.pan; g.connect(sp); sp.connect(sfxGain); } else g.connect(sfxGain);
+    src.start();
+  };
+  const b = bufs.get(url);
+  if (b instanceof AudioBuffer) return go(b);
+  if (b) return;   // (still loading, or it wouldn't decode)
+  bufs.set(url, 'loading');
+  fetch(url).then((r) => r.arrayBuffer()).then((a) => ac.decodeAudioData(a)).then((buf) => { bufs.set(url, buf); go(buf); }).catch(() => bufs.set(url, 'bad'));
+}
+
+// ---- a themed ship's music: while you're aboard one, its game's song plays and the synth fades out
+let themeEl = null, themeUrl = null;
+const THEME_VOL = 0.3;
+function fadeEl(el, to, ms, done) {
+  const from = el.volume, t0 = performance.now();
+  const step = () => { const k = Math.min(1, (performance.now() - t0) / ms); el.volume = Math.max(0, Math.min(1, from + (to - from) * k)); if (k < 1) requestAnimationFrame(step); else done?.(); };
+  step();
+}
+export function setThemeMusic(url) {
+  if (url === themeUrl) return;
+  themeUrl = url;
+  if (themeEl) { const old = themeEl; fadeEl(old, 0, 900, () => { old.pause(); old.src = ''; }); themeEl = null; }
+  if (musicGain && ac) musicGain.gain.setTargetAtTime(url ? 0.0001 : 0.12, ac.currentTime, 0.4);
+  if (!url) return;
+  const el = new Audio(url);
+  el.loop = true; el.volume = 0; el.muted = muted;
+  el.play().then(() => fadeEl(el, THEME_VOL, 1400)).catch(() => {});
+  themeEl = el;
+}
 export const isMuted = () => muted;
 
 // ---- where sounds come from

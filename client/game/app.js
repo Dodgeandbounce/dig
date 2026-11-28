@@ -10,15 +10,18 @@ import { moveActor } from '../shared/sim/combat.js';
 import { norm } from '../shared/sim/util.js';
 import { createRenderer } from './render.js';
 import { createUI } from './ui.js';
-import { initAudio, sfx, setIntensity, setJukebox, toggleMute, setListener, at } from './audio.js';
+import { initAudio, sfx, setIntensity, setJukebox, toggleMute, setListener, at, setThemeMusic } from './audio.js';
+import { themeSound, themeMusic } from './themes.js';
+import { tutorialSteps } from '../shared/sim/tutorial.js';
 import { roomCenter } from '../shared/sim/grid.js';
 import { drawCrew } from './sprites.js';
 
 const STEP = 1 / 30;
 const INPUT_MS = 50;
 
-export function launchSolo(host, { name = '', onExit, quick, submit } = {}) {
+export function launchSolo(host, { name = '', onExit, quick, submit, tutorial, skipBasics } = {}) {
   const wrap = mount(host);
+  if (tutorial && CLASSES[tutorial]) { initAudio(); return startTutorial(wrap, tutorial, !!skipBasics, name, onExit); }
   if (quick && CLASSES[quick]) { initAudio(); startSolo(wrap, { playerClass: quick, playerName: name }, onExit, name, submit); return; }
   showSplash(wrap, () => showClassSelect(wrap, name, (opts) => startSolo(wrap, opts, onExit, name, submit), onExit));
 }
@@ -106,6 +109,49 @@ function startSolo(wrap, opts, onExit, lobbyName, submit) {
       again: () => { ctl.stop(); launchSolo(wrap.parentElement, { name: lobbyName, onExit, submit }); },
     },
   });
+}
+
+/**
+ * A tutorial: the real game on a quiet ship, with a panel that says what to do next. Ends with
+ * onExit({ done }) (done = they finished every step). Returns { stop } for when the run launches.
+ */
+function startTutorial(wrap, cls, skipBasics, name, onExit) {
+  const g = new Game({ playerClass: ['pilot', 'engineer', 'urchid'].includes(cls) ? cls : 'pilot', playerName: name, tutorial: cls, tutorialSkipBasics: skipBasics });
+  let ended = false;
+  const end = (done) => { if (ended) return; ended = true; clearInterval(timer); ctl.stop(); onExit?.({ done }); };
+  const ctl = runSession(wrap, soloSession(g), { online: false, actions: { quit: () => end(false), again: () => end(false) } });
+  const panel = document.createElement('div');
+  panel.className = 'g-tut';
+  wrap.append(panel);
+  const steps = tutorialSteps(cls, skipBasics);
+  let shown = -1;
+  const draw = () => {
+    const st = g.tutorial;
+    if (!st) return;
+    if (st.done) {
+      if (shown === 'done') return; shown = 'done';
+      panel.innerHTML = `<div class="tut-head">🎓 Tutorial complete</div><p>You know how to play the <b>${CLASSES[cls].name}</b>. When the host launches the run, you'll be ready.</p><div class="row end"><button class="big" data-tut="back">Back to the lobby</button></div>`;
+      return;
+    }
+    if (shown === st.step) return; shown = st.step;
+    const s = steps[st.step];
+    panel.innerHTML = `<div class="tut-head">🎓 ${CLASSES[cls].name} tutorial <small>step ${st.step + 1} / ${steps.length}</small></div>
+      <h3>${s.title}</h3><p>${s.text}</p>
+      <div class="tut-bar"><i style="width:${Math.round((st.step / steps.length) * 100)}%"></i></div>
+      <div class="row end">${s.info ? '<button data-tut="next" class="big">Next ▸</button>' : '<button data-tut="skip" class="ghost">Skip this step</button>'}<button data-tut="exit" class="ghost">Exit tutorial</button></div>`;
+  };
+  panel.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-tut]'); if (!b) return;
+    const what = b.dataset.tut;
+    if (what === 'next') g.command(g.player, { t: 'tutorialNext' });
+    else if (what === 'skip') g.command(g.player, { t: 'tutorialSkip' });
+    else if (what === 'exit') end(false);
+    else if (what === 'back') end(true);
+    shown = -1; draw();
+  });
+  const timer = setInterval(draw, 150);
+  draw();
+  return { stop: () => { if (ended) return; ended = true; clearInterval(timer); ctl.stop(); } };
 }
 
 const runSummary = (g, extra) => g.runSummary(extra);
@@ -367,7 +413,9 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
   addEventListener('keydown', kd); addEventListener('keyup', ku);
   const cv = ui.canvas;
   const mm = (e) => { const r = cv.getBoundingClientRect(); mouse.x = e.clientX - r.left; mouse.y = e.clientY - r.top; };
-  const md = (e) => { initAudio(); if (e.button === 0) mouse.l = true; if (e.button === 2) { mouse.r = true; pressed.rmb = true; } };
+  // (a quick tap that starts and ends between two frames still counts as one shot / one swing)
+  let tapL = false, tapR = false;
+  const md = (e) => { initAudio(); if (e.button === 0) { mouse.l = true; tapL = true; } if (e.button === 2) { mouse.r = true; tapR = true; pressed.rmb = true; } };
   const mu = (e) => { if (e.button === 0) mouse.l = false; if (e.button === 2) mouse.r = false; };
   cv.addEventListener('mousemove', mm); cv.addEventListener('mousedown', md); addEventListener('mouseup', mu);
   cv.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -387,11 +435,12 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
       mx: (k('KeyD', 'ArrowRight') ? 1 : 0) - (k('KeyA', 'ArrowLeft') ? 1 : 0),
       my: (k('KeyS', 'ArrowDown') ? 1 : 0) - (k('KeyW', 'ArrowUp') ? 1 : 0),
       ax: Math.round(aim.x), ay: Math.round(aim.y),
-      fire: mouse.l && !ui.isOpen(), rmb: mouse.r && !ui.isOpen(),
+      fire: (mouse.l || tapL) && !ui.isOpen(), rmb: (mouse.r || tapR) && !ui.isOpen(),
       e: keys.has('KeyE') && !view.pilot, r: keys.has('KeyR') && !view.pilot, v: keys.has('KeyV') && !view.pilot, shift: keys.has('ShiftLeft') || keys.has('ShiftRight'),
       pressed: ui.isOpen() ? {} : { ...pressed },
     };
     for (const key in pressed) delete pressed[key];
+    tapL = tapR = false;
     return inp;
   }
 
@@ -426,8 +475,23 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
     if (uiT <= 0) { uiT = 0.1; ui.update(cur, me, view); }
     setIntensity(cur.phase === 'encounter' || cur.mobs.some((m) => m.alive && m.team === 'enemy') ? 1 : 0, cur.tier);
     setJukebox(cur.ship?.jukebox || 0);
+    themedShipAudio(cur, dt);
   }
   requestAnimationFrame(loop);
+
+  // Themed ships: step aboard one (or into its tunnel) and its game's music takes over; its crew
+  // mutter their lines now and then while they're around.
+  let tauntT = 4;
+  function themedShipAudio(g, dt) {
+    const es = me?.alive !== false && (g.enemyShips || []).find((s) => s.theme && s.docked && !s.gone && g.onEnemyShip(s, me));
+    setThemeMusic(es ? themeMusic(es.theme, es.id) : null);
+    tauntT -= dt;
+    if (tauntT > 0) return;
+    tauntT = 5 + Math.random() * 7;
+    let best = null, bd = 700 * 700;
+    for (const m of g.mobs) if (m.alive && m.theme) { const d = (m.x - me.x) ** 2 + (m.y - me.y) ** 2; if (d < bd) { bd = d; best = m; } }
+    if (best) themeSound(best.theme, 'taunt', best.x, best.y, { gap: 3000, vol: 0.8 });
+  }
 
   // Loops that come from the world itself: fires crackle (from wherever they are), repairs whirr like gears.
   let fireT = 0, gearT = 0;
@@ -451,7 +515,7 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
     ui.onFx(e, g, me);
     switch (e.t) {
       case 'shot': sfx.shot(e.w); break;
-      case 'eshot': sfx.eshot(e.w); break;
+      case 'eshot': if (!(e.th && Math.random() < 0.5 && themeSound(e.th, 'shoot', e.x, e.y, { gap: 180, vol: 0.6 }))) sfx.eshot(e.w); break;
       case 'swing': if (e.cls === 'trainer') sfx.whip(); else sfx.swing(e.cls); break;
       case 'dash': sfx.dash(); break;
       case 'caw': sfx.caw(); break;
@@ -459,7 +523,7 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
       case 'xp': if (e.crew === me.id) sfx.xp(); break;
       case 'meal': if (e.crew === me.id) sfx.eat(); break;
       case 'gunfound': sfx.gunfound(); break;
-      case 'hit': if (e.team !== 'crew') sfx.hit(); break;
+      case 'hit': if (e.team !== 'crew') { sfx.hit(); if (e.th) themeSound(e.th, 'hurt', e.x, e.y, { gap: 260, vol: 0.7 }); } break;
       case 'boom': sfx.boom(e.r); break;
       case 'pickup': sfx.pickup(e.kind); break;
       case 'clink': sfx.clink(); break;
@@ -478,7 +542,7 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
       case 'clang': sfx.clang(); break;
       case 'fixed': sfx.fixed(); break;
       case 'bang': sfx.bang(); break;
-      case 'claw': sfx.claw(e.big); break;
+      case 'claw': sfx.claw(e.big); if (e.th && Math.random() < 0.3) themeSound(e.th, 'taunt', e.mx ?? e.x, e.my ?? e.y, { gap: 2500, vol: 0.75 }); break;
       case 'flame': sfx.flame(); break;
       case 'vent': sfx.vent(); break;
       case 'capture': sfx.capture(); break;
@@ -490,7 +554,8 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
       case 'dfire': sfx.dfire(e.who, e.w); if (e.blocked) setTimeout(() => sfx.bubbleHit(), 560 + (e.delay || 0) * 1000); break;
       case 'impact': sfx.impact(); break;
       case 'down': sfx.deathYell(e.cls); break;
-      case 'die': sfx.creatureDie(e.voice, e.big); break;
+      case 'die': if (!(e.th && themeSound(e.th, 'die', e.x, e.y, { gap: 90 }))) sfx.creatureDie(e.voice, e.big); break;
+      case 'themedock': themeSound(e.theme, 'taunt', e.x, e.y, { gap: 0, vol: 1 }); break;
       case 'chomp': sfx.chomp(); break;
       case 'gulp': sfx.gulp(); break;
       case 'crunch': sfx.crunch(); break;

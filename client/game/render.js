@@ -5,13 +5,14 @@ import { idx, rw, rh } from '../shared/sim/grid.js';
 import { isBehind } from '../shared/sim/combat.js';
 import { drawCrew, drawMob, drawStation, drawRoomDecor, drawFurniture, shade, roundRect } from './sprites.js';
 import { furniturePlaces } from '../shared/sim/classes.js';
+import { drawDisplayRoom } from './themes.js';
 // (T.SAND is the island's beach)
 
 // the minimap's symbol for each kind of room
 const ROOM_SYMBOLS = {
   bridge: '🧭', engine: '⚙', weapons: '🚀', shield: '🛡', hall: '⛏', feeder: '⛏', lounge: '🌴', vault: '💎', kitchen: '🍳',
   closet: '🧹', armory: '🔫', farm: '🌽', lab: '⚗', kennel: '🦴', pen: '🐾', den: '🦎', bubbler: '💨', office: '🕶',
-  casino: '🎰', guardpost: '❄', storage: '📦', quarters: '🛏', power: '⚡', core: '☀', pod: '♥',
+  casino: '🎰', guardpost: '❄', storage: '📦', quarters: '🛏', power: '⚡', core: '☀', pod: '♥', display: '🏴',
 };
 
 export function createRenderer(canvas) {
@@ -349,6 +350,8 @@ export function createRenderer(canvas) {
       // furniture: the engine's turbine, the janitor's closet, bunk beds, the urchid's palms and pool
       if (room.owner === 'us') drawRoomDecor(ctxs, room, t, room.type === 'quarters' ? { colors: g.crew.map((c) => shade(CLASSES[c.cls].color, -25)) } : {});
       if (room.owner === 'us' && room.type === 'bridge') drawBridgeWindow(ctxs, g, room, t);
+      // their flag, in its display room (a themed ship's is its game's colours and crew)
+      if (room.type === 'display') drawDisplayRoom(ctxs, room, g.enemyShips?.find((s) => s.id === room.esId), t, TILE);
       if (room.sys || room.type === 'core' || room.type === 'pod') {
         const active = me && Math.hypot(me.x - room.station.x, me.y - room.station.y) < 46;
         const broken = room.sys && room.sys.hp <= 0;

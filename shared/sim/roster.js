@@ -1,6 +1,7 @@
 // The enemy roster: generated once per run. Random names, stats, builds, heights,
 // weapons, bodies and races. Each type belongs to a depth tier (0 = shallow, 4 = core).
-import { RACES, BUILDS, ENEMY_WEAPONS, NAME_A, NAME_B, CREATURES, BOSSES, HOARDER, THIEVES, EVENT_CREATURES, STARTER_MONSTERS, ENEMY_CREW, CLASSES } from './data.js';
+import { RACES, BUILDS, ENEMY_WEAPONS, NAME_A, NAME_B, CREATURES, BOSSES, HOARDER, THIEVES, EVENT_CREATURES, STARTER_MONSTERS, ENEMY_CREW, CLASSES, ENEMY_WEAPONS as EW, RUN_SCALE } from './data.js';
+import { THEMES } from './themes.js';
 
 export function makeRoster(rng) {
   const roster = [];
@@ -100,6 +101,13 @@ export function makeRoster(rng) {
     roster.push({ idx: roster.length, name: s.name, tier: 0, starter: s.id, elem: s.elem, special: true, race: s.id, body: s.body, color: s.color, eye: s.eye, build: 'squat',
       size: 0.95, hp: 70, speed: s.elem === 'electric' ? 175 : 140, dmgMul: 1.1, weapon: s.elem === 'water' ? 'spit' : s.elem === 'electric' ? 'claws' : 'club', role: 'brute', armor: 0, bounty: 0 });
   }
+  // the old games' crews: every themed ship's boarders (their stats scale with the depth when they spawn)
+  for (const T of THEMES) for (const s of T.mobs) {
+    const w = EW.find((x) => x.id === s.weapon) || EW[0];
+    roster.push({ idx: roster.length, name: s.name, tier: 0, theme: T.id, sprite: s.id, special: true, race: 'theme', body: 'sprite',
+      color: T.flag[0], eye: '#ffffff', build: 'lanky', size: s.size, hp: s.hp, speed: s.spd, dmgMul: s.dmg, weapon: w.id, role: w.role,
+      armor: 0, bounty: 6, rare: !!s.rare });
+  }
   return roster;
 }
 /** Regular boarders (the ones the level mix is made of). */
@@ -113,7 +121,7 @@ function jitterColor(hex, rng) {
 
 /** Tier for a level (1..12) and path. */
 export function tierFor(level, path) {
-  return Math.min(4, Math.floor((level - 1) / 6.2 + (path === 'brother' ? 0.5 : 0)));
+  return Math.min(4, Math.floor((level - 1) / (6.2 * RUN_SCALE) + (path === 'brother' ? 0.5 : 0)));
 }
 
 /**
@@ -123,7 +131,7 @@ export function tierFor(level, path) {
 export function levelMix(roster, level, path, rng) {
   const tier = tierFor(level, path);
   const pool = roster.filter((r) => isGrunt(r) && r.tier <= tier && r.tier >= tier - 1);
-  const n = Math.min(pool.length, 3 + Math.floor(level / 6) + rng.int(0, 1));
+  const n = Math.min(pool.length, 3 + Math.floor(level / (6 * RUN_SCALE)) + rng.int(0, 1));
   const picks = rng.shuffle([...pool]).slice(0, n);
   // the main ones get whole tens; the rest of the hundred is split up
   let w = picks.map(() => rng.int(1, 6));

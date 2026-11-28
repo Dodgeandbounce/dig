@@ -3,9 +3,9 @@
 import {
   CLASSES, ABILITIES, WEAPONS, CLASS_UPGRADES, UPGRADE_BASE_COST, SHIP_UPGRADES, BUYABLE_ROOMS, ROOMS, RECIPES, RESEARCH,
   NODE_TYPES, KM_PER_LEVEL, LEVELS, FOODS, SHIP_UP_MAX, CLASS_UP_MAX, xpCost, POWER_SYS, SHIP_GUNS, roomSize, SHIP_COLS, SHIP_ROWS,
-  TILE, SLOT_W, SLOT_H, STARTER_MONSTERS, FURNITURE, FURNITURE_SPOTS,
+  TILE, SLOT_W, SLOT_H, STARTER_MONSTERS, FURNITURE, FURNITURE_SPOTS, HEALTH_TREE, HEALTH_UP_MAX, HEALTH_VIT, HEALTH_THICK, HEALTH_MEND,
 } from '../shared/sim/data.js';
-import { interactTarget, DASH_COST, fixKey } from '../shared/sim/classes.js';
+import { interactTarget, DASH_COST, fixKey, healthOpen } from '../shared/sim/classes.js';
 import { speedFactor } from '../shared/sim/pilot.js';
 import { gunPeriod, ROUTE_AFK } from '../shared/sim/game.js';
 import { drawMob, drawCrew } from './sprites.js';
@@ -317,7 +317,7 @@ export function createUI(root, api) {
     if (me.cls === 'slots' && me.coinWinT > 0) extra.push(`<b class="good">WINNING STREAK ×${me.coinWinMul} (${Math.ceil(me.coinWinT)}s)</b>`);
     if (me.makeshift?.ammo > 0) extra.push(`<b class="good">Makeshift gun: ${me.makeshift.ammo} shots ${me.makeshift.away ? "(put away: X to draw it)" : "(LMB · X to swap back)"}</b>`);
     if (me.cls === 'urchid') extra.push('Contributes nothing. Cannot die. Living the dream.');
-    const ready = [0, 1, 2].some((k) => me.upgrades[k] < CLASS_UP_MAX && (me.xp || 0) >= xpCost(me.upgrades[k]));
+    const ready = [0, 1, 2].some((k) => me.upgrades[k] < CLASS_UP_MAX && (me.xp || 0) >= xpCost(me.upgrades[k])) || [0, 1, 2].some((k) => healthOpen(me, k) && (me.xp || 0) >= xpCost(me.tough?.[k] || 0));
     el.innerHTML = `
       <div class="who"><canvas class="portrait" width="56" height="56"></canvas>
         <div><b>${esc(me.name)}</b> <span class="muted">${def.name}</span>
@@ -534,7 +534,21 @@ export function createUI(root, api) {
       <div class="wallet-line"><span class="xp">✦ ${xp} XP</span> <span class="muted">· earned by doing your job: ${esc(xpHint(me.cls))}</span></div>
       <div class="grid2">${ups.map(([name, desc], k) => { const lvl = me.upgrades[k]; const cost = xpCost(lvl);
         return `<div class="item"><b>${name} <small>${'★'.repeat(lvl)}${'☆'.repeat(CLASS_UP_MAX - lvl)}</small></b><span>${desc}</span>${lvl >= CLASS_UP_MAX ? '<em>MAX</em>' : `<button ${xp >= cost ? '' : 'disabled'} data-act='${JSON.stringify({ t: 'classUpgrade', track: k })}'>★ for ${cost} XP</button>`}</div>`; }).join('')}</div>
+      ${healthTreeHtml(me, xp)}
       <div class="row end"><button data-act='{"close":1}'>Done</button></div>`;
+  }
+  /** The health tree: Vitality, then Thick Skin and Second Wind branching off it. */
+  function healthTreeHtml(me, xp) {
+    const t = me.tough || [0, 0, 0];
+    const now = [`❤ ${Math.round(me.maxHp)} max HP`, t[1] ? `🛡 -${Math.round(HEALTH_THICK * t[1] * 100)}% damage` : null, t[2] ? `✚ ${(HEALTH_MEND * t[2] * 100).toFixed(1)}%/s mend` : null].filter(Boolean).join(' · ');
+    const node = (k) => {
+      const N = HEALTH_TREE[k], lvl = t[k], cost = xpCost(lvl), open = healthOpen(me, k), locked = N.needs && t[N.needs[0]] < N.needs[1];
+      return `<div class="item hnode ${locked ? 'locked' : ''}"><b>${N.icon} ${N.name} <small>${'♥'.repeat(lvl)}${'♡'.repeat(HEALTH_UP_MAX - lvl)}</small></b><span>${esc(N.desc)}</span>${
+        lvl >= HEALTH_UP_MAX ? '<em>MAX</em>' : locked ? `<em class="muted">needs ${HEALTH_TREE[N.needs[0]].name} ${N.needs[1]}</em>`
+        : `<button ${open && xp >= cost ? '' : 'disabled'} data-act='${JSON.stringify({ t: 'healthUpgrade', node: k })}'>${N.icon} for ${cost} XP</button>`}</div>`;
+    };
+    return `<h3 class="htree-title">Health tree <small class="muted">${now}</small></h3>
+      <div class="htree">${node(0)}<div class="hbranch">${node(1)}${node(2)}</div></div>`;
   }
   function xpHint(cls) {
     return { pilot: 'flying the descent, gem veins, rallying', engineer: 'repairing anything', urchid: 'insulting people (barely)', guard: 'repairs, fights, guarding', chef: 'serving meals (more for more mouths)',

@@ -33,6 +33,7 @@ export const WORLD_STATUS = {
 
 /** Run outcome */
 export const RUN_STATUS = {
+  LOBBY: 'lobby',     // waiting to launch: everyone picks a starting class, runs tutorials, readies up
   ACTIVE: 'active',
   WON: 'won',
   LOST: 'lost',

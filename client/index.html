@@ -63,15 +63,42 @@
           <label>Crew size <span class="muted" id="max-label">4</span>
             <input name="maxPlayers" type="range" min="1" max="17" value="4">
           </label>
-          <label>You start as
+          <label>Your first pick (anyone can pick any class in the lobby)
             <select name="playerClass"><option value="pilot">Zap the Pilot</option><option value="engineer">Angie the Engineer</option><option value="urchid">Reeser the Urchid (troll class)</option></select>
           </label>
           <p class="warn small hidden" id="urchid-warn">⚠ TROLL CLASS. The Urchid contributes nothing, to anything, ever. You sit in a lounge chair, sip coconut juice and insult the crew. You can't die. Great for hanging out and watching the story.</p>
           <label class="check"><input name="allowPlayWithoutHost" type="checkbox">
             Crew can keep drilling while I'm away</label>
-          <button>Launch &amp; board</button>
+          <button>Open the lobby</button>
         </form>
-        <p class="muted small">You'll be the host. Friends who board take over a crew member (bots play the rest). Only the host can restart a run, shelve the ship, or destroy it.</p>
+        <p class="muted small">You'll be the host. Friends join your lobby, pick their classes and run the tutorials; you launch when everyone's ready. Bots play the rest of the crew. Only the host can restart a run, shelve the ship, or destroy it.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- A ship's lobby: before the run launches -->
+  <section id="screen-crew" class="screen hidden">
+    <div class="crew-lobby">
+      <div class="card">
+        <div class="row between"><h2 id="crew-ship">Ship</h2><span class="pill live">lobby</span></div>
+        <p class="muted small">Pick your starting class (one each), run the tutorials while you wait, and ready up. The host launches once everyone aboard is ready.</p>
+        <div id="crew-warn" class="tut-warn hidden"></div>
+        <ul id="crew-players" class="crew-players"></ul>
+        <div class="row crew-actions">
+          <button id="crew-ready" class="big">✔ I'm ready</button>
+          <button id="crew-launch" class="big solo hidden">🚀 Launch the run</button>
+          <button id="crew-leave" class="ghost">Leave</button>
+        </div>
+        <p id="crew-status" class="muted small"></p>
+      </div>
+      <div class="card side">
+        <h2>Your starting class</h2>
+        <div id="crew-classes" class="crew-classes"></div>
+        <hr>
+        <h2>🎓 Tutorials</h2>
+        <p class="muted small">A quiet ship and one step at a time: how to move, fight, fix and seal up, then everything your class does. You can run one for any class while you wait.</p>
+        <div class="row"><select id="tut-class"></select><button id="tut-go">▶ Run tutorial</button></div>
+        <ul id="tut-done" class="tut-done"></ul>
       </div>
     </div>
   </section>

@@ -1,3 +1,7 @@
 node_modules/
 data/
 *.tmp
+
+# raw media extracted from the old game zips (big); the game ships what it uses in client/assets/themes
+assets-src/*
+!assets-src/README.md

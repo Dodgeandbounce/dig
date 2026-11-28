@@ -1,3 +1,4 @@
+import { drawThemedMob } from './themes.js';
 // Procedural art. It's a world of foxes: every crew member is a fox (or a dog, a dinosaur,
 // or a literal slot machine), dressed for the job. Top-down, facing where they aim.
 
@@ -228,6 +229,8 @@ export function drawMob(ctx, m, type, t, opts = {}) {
   // stuck in a bubble: they go red with panic and their eyes go wide (and they wobble)
   const trapped = !!m.trapped;
   if (trapped) ctx.rotate(Math.sin(t * 9 + m.id) * 0.25);
+  // the old games' crews are their own sprites: upright, facing left or right
+  if (type.body === 'sprite') { drawThemedMob(ctx, m, type, t); ctx.restore(); return; }
   ctx.rotate(m.facing || 0);
   const col = m.angryT > 0 ? '#e03030' : trapped ? mix(type.color, '#ff2a2a', 0.55) : type.color;
   const walk = Math.sin(t * 12 + m.id) * 0.25;
@@ -476,7 +479,8 @@ export function drawStation(ctx, room, t, active, lux) {
       ctx.strokeStyle = `rgba(200,255,140,${glow})`; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(-14, 0); for (let k = 0; k < 8; k++) ctx.lineTo(-14 + k * 4, (k % 2 ? -4 : 4) * Math.sin(t * 20 + k)); ctx.stroke();
       break;
     }
-    default: break;
+    case 'flag': ctx.fillStyle = '#b8b0a0'; ctx.fillRect(-9, -9, 2, 18); ctx.fillStyle = `rgba(240,90,70,${0.5 + glow * 0.5})`; ctx.beginPath(); ctx.moveTo(-7, -9); ctx.lineTo(9, -5); ctx.lineTo(-7, -1); ctx.closePath(); ctx.fill(); break;
+      default: break;
   }
   ctx.restore();
 }
@@ -696,4 +700,4 @@ function palm(c, x, y, t, s = 1, flat = false) {
 
 const ICONS = { bridge: 'helm', engine: 'engine', weapons: 'missile', shield: 'bubble', hall: 'feeder', lounge: 'chair', vault: 'vault', kitchen: 'pot',
   closet: 'broom', armory: 'crate', farm: 'crop', lab: 'flask', kennel: 'bone', pen: 'cube', den: 'vent', bubbler: 'bubble', office: 'watch',
-  casino: 'slot', guardpost: 'staff', storage: 'crate', quarters: 'locker', corridor: null, power: 'power' };
+  casino: 'slot', guardpost: 'staff', storage: 'crate', quarters: 'locker', corridor: null, power: 'power', display: 'flag' };

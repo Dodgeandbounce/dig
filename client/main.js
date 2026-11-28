@@ -1,7 +1,7 @@
 import { Net, loadIdentity, saveIdentity } from './net.js';
 import { launchSolo, launchOnline } from './game/app.js';
 import { sfx, initAudio } from './game/audio.js';
-import { CLASSES } from './shared/sim/data.js';   // (main.js sits at the site root, next to /shared)
+import { CLASSES, CLASS_ORDER } from './shared/sim/data.js';   // (main.js sits at the site root, next to /shared)
 
 // menus sound like digging: hover a button for a scoop of dirt, click it for a shovel clank
 let hovered = null;
@@ -27,7 +27,7 @@ let online = null; // { worldId, ctl } while aboard an online ship
 // ---------- screens ----------
 function show(name) {
   if (playingSolo && name !== 'game') return; // lobby updates don't yank you out of a solo run
-  for (const s of ['name', 'lobby', 'game']) $(`screen-${s}`).classList.toggle('hidden', s !== name);
+  for (const s of ['name', 'lobby', 'crew', 'game']) $(`screen-${s}`).classList.toggle('hidden', s !== name);
   document.body.classList.toggle('playing', name === 'game');
 }
 function toast(text) {
@@ -87,6 +87,85 @@ function stopOnline() {
   $('screen-game').innerHTML = '';
 }
 
+// ---------- a ship's lobby (before launch) and the tutorials ----------
+const TUT_KEY = 'doigo.tutorials';
+const tutDone = () => { try { return new Set(JSON.parse(localStorage.getItem(TUT_KEY)) || []); } catch { return new Set(); } };
+const markTut = (cls) => { const s = tutDone(); s.add(cls); s.add('basics'); localStorage.setItem(TUT_KEY, JSON.stringify([...s])); };
+let lobbyWorld = null;      // the last lobby snapshot (kept while a tutorial runs)
+let tutorial = null;        // the running tutorial's controller
+function myLobby(w) { return w?.lobby?.players.find((p) => p.id === me); }
+function renderCrewLobby(w) {
+  lobbyWorld = w;
+  if (tutorial) return;     // (it's drawn again when the tutorial ends)
+  show('crew');
+  const mine = myLobby(w);
+  const done = tutDone();
+  // tell the others which tutorials we've run (once per change)
+  const doneList = [...done].sort();
+  if (mine && JSON.stringify(doneList) !== JSON.stringify([...(mine.tut || [])].sort())) net.send({ t: 'tutorials', done: doneList });
+  $('crew-ship').textContent = w.name;
+  const players = w.lobby.players;
+  $('crew-players').innerHTML = players.map((p) => {
+    const C = CLASSES[p.cls];
+    const tutOk = p.tut?.includes(p.cls);
+    return `<li class="${p.ready ? 'ready' : ''}"><b>${esc(p.name)}</b>${p.host ? '<span class="pill">host</span>' : ''}
+      <span class="cls" style="--c:${C?.color || '#888'}">${C ? esc(C.name) : 'picking…'}</span>
+      <span class="tut ${tutOk ? 'ok' : 'no'}" title="${tutOk ? 'Has run the tutorial for this class' : 'Has NOT run the tutorial for this class'}">${tutOk ? '🎓' : '⚠ no tutorial'}</span>
+      <span class="rdy">${p.ready ? '✔ ready' : 'not ready'}</span></li>`;
+  }).join('');
+  // the class picker: anything nobody else has
+  const taken = new Map(players.filter((p) => p.id !== me && p.cls).map((p) => [p.cls, p.name]));
+  $('crew-classes').innerHTML = CLASS_ORDER.map((k) => {
+    const C = CLASSES[k], who = taken.get(k);
+    return `<button class="cc ${mine?.cls === k ? 'on' : ''} ${C.troll ? 'troll' : ''}" data-cls="${k}" ${who ? 'disabled' : ''} style="--c:${C.color}" title="${esc(C.blurb)}">
+      <b>${esc(C.name)}</b><small>${who ? esc(who) : done.has(k) ? '🎓' : ''}</small></button>`;
+  }).join('');
+  // the warning: you haven't run the tutorial (for the basics, or for the class you picked)
+  const missing = [!done.has('basics') ? 'the basics' : null, mine?.cls && !done.has(mine.cls) ? `the ${CLASSES[mine.cls].name}` : null].filter(Boolean);
+  const warn = $('crew-warn');
+  warn.classList.toggle('hidden', !missing.length);
+  if (missing.length) warn.innerHTML = `⚠ <b>You haven't run the tutorial for ${missing.join(' or ')}.</b> You really should, before the run launches: it only takes a few minutes, and the whole crew is counting on you to know your job. <button id="tut-warn-go">▶ Run it now</button>`;
+  $('tut-warn-go')?.addEventListener('click', () => startTutorial(mine?.cls || 'pilot'));
+  // tutorials
+  const sel = $('tut-class');
+  const cur = sel.value || mine?.cls || 'pilot';
+  sel.innerHTML = CLASS_ORDER.map((k) => `<option value="${k}">${done.has(k) ? '🎓 ' : ''}${esc(CLASSES[k].name)}</option>`).join('');
+  sel.value = mine?.cls && !done.has(mine.cls) ? mine.cls : cur;
+  $('tut-done').innerHTML = done.size ? [...done].map((k) => `<li>🎓 ${k === 'basics' ? 'The basics' : esc(CLASSES[k]?.name || k)}</li>`).join('') : '<li class="muted">None yet.</li>';
+  // ready / launch
+  const isHost = w.hostId === me;
+  $('crew-ready').textContent = mine?.ready ? '✖ Not ready' : "✔ I'm ready";
+  $('crew-ready').classList.toggle('on', !!mine?.ready);
+  $('crew-launch').classList.toggle('hidden', !isHost);
+  $('crew-launch').disabled = !w.lobby.canLaunch;
+  const waiting = players.filter((p) => !p.ready).map((p) => p.name);
+  $('crew-status').textContent = waiting.length ? `Waiting for: ${waiting.join(', ')}` : isHost ? 'Everyone is ready. Launch when you like!' : 'Everyone is ready. Waiting for the host to launch.';
+}
+$('crew-classes').addEventListener('click', (e) => { const b = e.target.closest('[data-cls]'); if (b && !b.disabled) net.send({ t: 'pick', cls: b.dataset.cls }); });
+$('crew-ready').onclick = () => {
+  const mine = myLobby(lobbyWorld);
+  if (!mine?.ready && mine?.cls && !tutDone().has(mine.cls) && !confirm(`You haven't run the tutorial for the ${CLASSES[mine.cls].name}. You really should! Ready up anyway?`)) return;
+  net.send({ t: 'ready', ready: !mine?.ready });
+};
+$('crew-launch').onclick = () => net.send({ t: 'launch' });
+$('crew-leave').onclick = () => { net.send({ t: 'leave' }); setWorld(null); lobbyWorld = null; show('lobby'); };
+$('tut-go').onclick = () => startTutorial($('tut-class').value);
+function startTutorial(cls) {
+  if (tutorial || !CLASSES[cls]) return;
+  if (myLobby(lobbyWorld)?.ready) net.send({ t: 'ready', ready: false });   // (you're busy: not ready while you learn)
+  show('game');
+  tutorial = launchSolo($('screen-game'), {
+    tutorial: cls, skipBasics: tutDone().has('basics'), name: identity.name,
+    onExit: (res) => {
+      tutorial = null;
+      $('screen-game').innerHTML = '';
+      if (res?.done) { markTut(cls); toast(`🎓 Tutorial done: ${CLASSES[cls].name}`); }
+      if (lobbyWorld && currentWorldId) renderCrewLobby(lobbyWorld); else show(me ? 'lobby' : 'name');
+    },
+  });
+}
+function endTutorial() { if (!tutorial) return; tutorial.stop(); tutorial = null; $('screen-game').innerHTML = ''; }
+
 // ---------- connection ----------
 net.on('open', () => {
   $('conn').textContent = 'online'; $('conn').classList.add('ok');
@@ -108,7 +187,7 @@ net.on('error', (m) => {
   toast(m.message);
   if (m.message.includes('no longer exists') || m.message.includes('full')) { setWorld(null); stopOnline(); show('lobby'); }
 });
-net.on('left', (m) => { setWorld(null); stopOnline(); show('lobby'); if (m.reason) toast(m.reason); });
+net.on('left', (m) => { setWorld(null); endTutorial(); lobbyWorld = null; stopOnline(); show('lobby'); if (m.reason) toast(m.reason); });
 
 // ---------- name ----------
 $('name-form').addEventListener('submit', (e) => {
@@ -130,7 +209,8 @@ net.on('lobby', ({ worlds }) => {
   for (const w of worlds) {
     const li = document.createElement('li');
     const mine = w.hostId === me;
-    const pill = w.run.status === 'won' ? '<span class="pill won">won</span>'
+    const pill = w.run.status === 'lobby' ? '<span class="pill live">lobby: join in!</span>'
+      : w.run.status === 'won' ? '<span class="pill won">won</span>'
       : w.run.status === 'lost' ? '<span class="pill lost">lost</span>'
       : w.status === 'running' ? '<span class="pill live">live</span>'
       : `<span class="pill">${w.online ? 'waiting for host' : 'saved'}</span>`;
@@ -157,7 +237,7 @@ form.addEventListener('submit', (e) => {
   e.preventDefault();
   net.send({
     t: 'create', name: form.name.value, maxPlayers: Number(form.maxPlayers.value),
-    allowPlayWithoutHost: form.allowPlayWithoutHost.checked, playerClass: form.playerClass.value,
+    allowPlayWithoutHost: form.allowPlayWithoutHost.checked, playerClass: form.playerClass.value, lobby: true,
   });
   form.reset(); $('max-label').textContent = '4';
 });
@@ -166,6 +246,11 @@ form.addEventListener('submit', (e) => {
 net.on('world', ({ world: w }) => {
   if (playingSolo) return;
   setWorld(w.id);
+  // still in the lobby: pick classes, tutorials, ready up
+  if (w.run.status === 'lobby') { stopOnline(); renderCrewLobby(w); return; }
+  // launched (maybe while you were in a tutorial: it ends, the real thing starts)
+  if (tutorial) { endTutorial(); toast('🚀 The host launched the run!'); }
+  lobbyWorld = null;
   if (!online || online.worldId !== w.id) startOnline(w.id);
   online.ctl.meta(w);
 });

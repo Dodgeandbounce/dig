@@ -7,8 +7,10 @@ import {
   TRANSPONDER_NOTE, JOURNAL_TEXT, BROTHER_NOTES, ENDINGS, AGENT_BRIEFS, CREW_HP_MUL, BLAST_DOOR_HP, RING,
   roomSize, BRIDGE_W, POWER_BASE, POWER_PER_CORE, POWER_SYS, POWER_DEFAULT, SHIP_GUNS, GUN_SLOTS, GEMS, xpCost, XP_JOIN_PER_LEVEL,
   EARLY_WARNINGS, TRANSPONDER_PILOT, HOARDER, BOSSES, EVENTS, CANDY, STARTER_MONSTERS, MISSION_PAPERS, THIEVES, DEATH_LINES, DISTRESS_LINES,
-  ENEMY_CREW, ENEMY_CORE_CREW, ENEMY_EXTRA_CREW, FURNITURE, FURNITURE_SPOTS,
+  ENEMY_CREW, ENEMY_CORE_CREW, ENEMY_EXTRA_CREW, FURNITURE, FURNITURE_SPOTS, RUN_SCALE, HEALTH_TREE, HEALTH_MEND,
 } from './data.js';
+import { THEMES, THEME_BY_ID } from './themes.js';
+import { setupTutorial, tutorialNote, tutorialTick, advance as tutorialAdvance } from './tutorial.js';
 import { makeRng } from './rng.js';
 import { Grid, idx, inMap, buildRooms, buildRing, addDoor, slotRect, stationPos, roomTiles, wallTilesOf, roomCenter, roomPoint, rw, rh } from './grid.js';
 import { makeRoster, tierFor, levelMix, isGrunt } from './roster.js';
@@ -16,7 +18,7 @@ import {
   updateProjectiles, updatePickups, damage, hitTile, damageSystem, addMess, dropPickup, rainPickup, tickBuffs,
   addBuff, roomAt, tileOwner, healActor, explode, igniteRoom, updateFires, inOurBox, gainXp, addGems, gemType, buildAir, unstick,
 } from './combat.js';
-import { crewTick, interactTarget, say, spinSlots, quip, recalcCrewHp, autoSpendXp, ventTo } from './classes.js';
+import { crewTick, interactTarget, say, spinSlots, quip, recalcCrewHp, autoSpendXp, ventTo, healthOpen } from './classes.js';
 import { botInput, mobTick, rebuildFields, updateObjects, pickMissileTarget } from './ai.js';
 import { newDescent, descentTick, feeders, speedFactor } from './pilot.js';
 import { clamp, dist, uid } from './util.js';
@@ -32,7 +34,7 @@ const START_LAYOUT = [
 export const GAME_VERSION = 5;   // bump when saved games can't be loaded any more (map size, layout)
 
 export class Game {
-  constructor({ seed, playerClass = 'pilot', playerName, shipName, speed = 1 } = {}) {
+  constructor({ seed, playerClass = 'pilot', playerName, shipName, speed = 1, tutorial = null, tutorialSkipBasics = false } = {}) {
     this.v = GAME_VERSION;
     this.seed = seed ?? ((Math.random() * 2 ** 31) | 0);
     this.rng = makeRng(this.seed);
@@ -54,13 +56,14 @@ export class Game {
     this.roster = makeRoster(this.rng);
     this.level = 1;
     this.path = null;
-    this.transponderLevel = this.rng.int(10, 16);
+    this.transponderLevel = this.rng.int(Math.round(10 * RUN_SCALE), Math.round(16 * RUN_SCALE));
     this.transponderCode = String(this.rng.int(1000, 9999));
     this.noteIdx = 0;
     this.brotherIdx = 0;
     this.lastNoteLevel = 0;
     this.joe = { state: 'missing' };
-    this.soloLevel = this.rng.int(7, 21);   // the level where the Ship-Eater comes aboard alone
+    this.soloLevel = this.rng.int(Math.round(7 * RUN_SCALE), Math.round(21 * RUN_SCALE));
+    this.themesSeen = [];                    // which of the old games' ships we've met this run   // the level where the Ship-Eater comes aboard alone
     this.bossKind = this.rng.pick(BOSSES).id; // what's waiting at the core this run
     this.candyT = 25;                        // next candy drop
     this.trader = null;                      // a trader alongside (random event)
@@ -82,24 +85,36 @@ export class Game {
       rooms: {}, buildT: 0,
     };
     this.ourRooms = START_LAYOUT.map((r) => ({ ...r }));
-    // the Urchid gets an observatory lounge right behind the bridge (raised: it sees over everything)
-    if (playerClass === 'urchid') this.ourRooms.push({ type: 'lounge', sx: 6, sy: 1 });
+    // the Urchid comes with every ship, and gets an observatory lounge right behind the bridge (raised: it sees over everything)
+    this.ourRooms.push({ type: 'lounge', sx: 6, sy: 1 });
     this.layoutShip();
     this.ship.hull = this.ship.hullMax;
 
-    // crew: Zap the pilot and Angie the engie. (Urchid if the player wants story mode.)
+    // crew: Zap the pilot, Angie the engie, and the Urchid (always aboard; play it for story mode)
     this.addCrew('pilot', playerClass === 'pilot' ? playerName : null);
     this.addCrew('engineer', playerClass === 'engineer' ? playerName : null);
-    if (playerClass === 'urchid') this.addCrew('urchid', playerName);
+    this.addCrew('urchid', playerClass === 'urchid' ? playerName : null);
     this.player = this.crew.find((c) => c.cls === playerClass) || this.crew[0];
     this.player.human = true;
 
-    this.startBriefing();
+    // the tutorial: a quiet ship, one step at a time (see tutorial.js)
+    if (tutorial && CLASSES[tutorial]) {
+      // (what the first briefing would set up, minus the briefing: the ship just sits there)
+      this.mix = levelMix(this.roster, 1, this.path, this.rng); this.descent = newDescent(); this.drops = 0; this.air = buildAir(this, this.rng);
+      setupTutorial(this, tutorial, tutorialSkipBasics);
+    }
+    else this.startBriefing();
   }
 
   // -------------------------------------------------------------------------
   // events for the client
-  fx(e) { this.fxq.push(e); }
+  fx(e) {
+    this.fxq.push(e);
+    if (this.tutorial && (e.crew == null || e.crew === this.player?.id)) {
+      if (e.t === 'dash' || e.t === 'door') tutorialNote(this, 'use', e.t);
+      else if (e.t === 'ability') tutorialNote(this, 'use', e.id);
+    }
+  }
   log(kind, text) { this.logs.push({ at: this.time, kind, text }); if (this.logs.length > 60) this.logs.shift(); this.fx({ t: 'log', kind, text }); }
   drainFx() { const q = this.fxq; this.fxq = []; return q; }
   tip(key, text) {
@@ -129,7 +144,7 @@ export class Game {
     const c = {
       id: uid(), cls, name: (name || '').trim().slice(0, 16) || def.def, team: 'crew', human: false,
       x: home.station.x + 40 + this.rng.range(-20, 40), y: home.station.y + 60, r: cls === 'slots' ? 13 : cls === 'dog' ? 10 : 11,
-      hp, maxHp: hp, alive: true, downT: 0, wallet: 25, upgrades: [0, 0, 0],
+      hp, maxHp: hp, alive: true, downT: 0, wallet: 25, upgrades: [0, 0, 0], tough: [0, 0, 0],
       cd: { fire: 0, q: 0, f: 0, r: 0, g: 0, rmb: 0, space: 0 }, buffs: [], facing: 0, aim: { x: 0, y: 0 },
       stunT: 0, slowT: 0, kills: 0, repairs: 0, monsters: [], summonIdx: 0, wiggle: [], bot: {},
       form: 'staff', jar: 'poison', mineType: 'proximity', missionRank: 0, carrying: 0,
@@ -374,11 +389,12 @@ export class Game {
   spawnMob(typeIdx, x, y, opts = {}) {
     const ty = this.roster[typeIdx];
     // older types keep up a little, every level adds a bit, and each one is a bit random
-    const tierScale = (1 + Math.max(0, this.tier - ty.tier) * 0.3) * (1 + 0.02 * (this.level - 1)) * (opts.team === 'crew' ? 1 : this.rng.range(0.85, 1.2));
+    // (themed boarders' sheet stats are for the surface: they scale with the depth like the regular tiers do)
+    const tierScale = (ty.theme ? THEME_HP[this.tier] : 1 + Math.max(0, this.tier - ty.tier) * 0.3) * (1 + 0.02 * (this.level - 1) / RUN_SCALE) * (opts.team === 'crew' ? 1 : this.rng.range(0.85, 1.2));
     const hp = ty.hp * tierScale * (opts.hpMul || 1) * (this.storyMode && opts.team !== 'crew' ? 0.25 : 1) * (1 + 0.08 * Math.max(0, this.humanCount() - 1));
     const m = {
       id: uid(), type: typeIdx, team: opts.team || 'enemy', name: ty.name, x, y, r: 11 * ty.size, hp, maxHp: hp, alive: true,
-      speed: ty.speed, dmgMul: ty.dmgMul * tierScale * (opts.dmgMul || 1), weapon: ty.weapon, role: ty.role, armor: ty.armor,
+      speed: ty.speed, dmgMul: ty.dmgMul * (ty.theme ? THEME_DMG[this.tier] / THEME_HP[this.tier] : 1) * tierScale * (opts.dmgMul || 1), weapon: ty.weapon, role: ty.role, armor: ty.armor,
       atkT: this.rng.range(0.3, 1.2), facing: 0, defender: !!opts.defender, boss: !!ty.boss, isMonster: !!opts.isMonster, ownerId: opts.ownerId,
       marked: false, esId: opts.esId,
       // wild things (bugs crawling in through holes) attack everyone: us AND the boarders
@@ -389,6 +405,7 @@ export class Game {
     if (ty.hoarder) { m.hoarder = true; m.hp = m.maxHp = m.hp * (1 + 0.05 * this.level); m.fed = 0; }
     if (ty.thief) { m.thief = ty.thiefId; m.hacker = !!ty.hacker; }
     if (ty.event) m.event = ty.event;
+    if (ty.theme) m.theme = ty.theme;
     if (ty.officer) { m.officer = ty.officer; m.r = 11; }
     if (ty.walker) m.walker = true;
     if (m.team === 'enemy' && !m.boss && !m.wild && opts.markable !== false) {
@@ -463,7 +480,11 @@ export class Game {
         if (c.downT <= 0) this.respawn(c);
         continue;
       }
+      // the health tree's Second Wind: out of the fight for a few seconds, you mend
+      if (c.tough?.[2] && c.hp < c.maxHp && this.time - (c.lastHurtAt ?? -99) > 4) c.hp = Math.min(c.maxHp, c.hp + c.maxHp * HEALTH_MEND * c.tough[2] * dt);
+      if (c.tutIdle) continue;   // (in the tutorial the rest of the crew stands by)
       let inp = c.human ? (this.inputs.get(c.id) || {}) : botInput(this, c, dt);
+      if (this.tutorial && c.human) { for (const k of Object.keys(inp.pressed || {})) if (inp.pressed[k]) tutorialNote(this, 'press', k); if (inp.rmb) tutorialNote(this, 'press', 'rmb'); if (inp.r) tutorialNote(this, 'press', 'r'); }
       if (c.human && c.atHelm && this.phase === 'descent') {
         inp = { ...inp, mx: 0, my: 0, fire: false };
       }
@@ -814,7 +835,7 @@ export class Game {
   recruit(max = 2, how = 'signs on') {
     const have = new Set(this.crew.map((c) => c.cls));
     // the whole crew is aboard about 60% of the way down, so there's time to play with all of them
-    const next = CLASS_ORDER.filter((k) => !have.has(k) && k !== 'urchid' && CLASSES[k].unlock <= Math.ceil(this.level / 2.3) && CLASSES[k].unlock > 0);
+    const next = CLASS_ORDER.filter((k) => !have.has(k) && k !== 'urchid' && CLASSES[k].unlock <= Math.ceil(this.level / (2.3 * RUN_SCALE)) && CLASSES[k].unlock > 0);
     const n = Math.min(max, next.length, 17 - this.crew.length);
     for (let k = 0; k < n; k++) {
       const cls = next[k];
@@ -910,7 +931,7 @@ export class Game {
         const layout = enemyLayout('ship', Math.min(tier, 2), rng, this.ship.name, k, this.level);
         layout.name = sw.names[k % sw.names.length];
         layout.boardType = sw.type; layout.swarm = true;
-        layout.rooms.forEach((r) => { if (!['bridge', 'weapons'].includes(r.type) && !r.thin) r.type = 'quarters'; });
+        layout.rooms.forEach((r) => { if (!['bridge', 'weapons', 'display'].includes(r.type) && !r.thin) r.type = 'quarters'; });
         layout.boarders = Math.round(sw.each * (0.8 + 0.07 * this.crew.length)); layout.wave = sw.wave;
         layout.hull = Math.round(layout.hull * 0.6); layout.guns = []; layout.bubble = 0;
         layout.gunPeriod *= 1.6; layout.missilePeriod *= 2;
@@ -929,8 +950,8 @@ export class Game {
       if (this.path === 'brother' && rng.chance(0.4)) n++;
       if (opts.harder) n++;
       // the closer to the core, the more of them; a big ship has room for more to latch on
-      if (this.level >= 18 && rng.chance(0.5)) n++;
-      if (this.level >= 25 && rng.chance(0.5)) n++;
+      if (this.level >= 18 * RUN_SCALE && rng.chance(0.5)) n++;
+      if (this.level >= 25 * RUN_SCALE && rng.chance(0.5)) n++;
       const room = this.ourRooms.length >= 22 ? 6 : this.ourRooms.length >= 16 ? 5 : 4;
       n = Math.min(MAX_DOCKED, room, n);
     }
@@ -945,6 +966,7 @@ export class Game {
       layout.wave += Math.floor(crewN / 5);
       // several ships share the gunnery: each one fires less often
       layout.gunPeriod *= 0.7 + 0.3 * n; layout.missilePeriod *= 0.7 + 0.3 * n;
+      if (kind === 'ship' && rng.chance(THEMED_SHIP_CHANCE)) this.themeLayout(layout);
       const es = this.planEnemyShip(layout, kind, delay);
       if (!es) break;
       delay += rng.range(14, 26);
@@ -1023,6 +1045,7 @@ export class Game {
       gunT: this.rng.range(0, 2), gunPeriod: layout.gunPeriod, gunDmg: layout.gunDmg, missileT: 0, missilePeriod: layout.missilePeriod, missileDmg: layout.missileDmg,
       crewLeft: layout.boarders, spawnT: 2, wave: layout.wave, done: false, stolen: 0, surrendered: false, inbound: [],
       guns: (layout.guns || []).map((id) => ({ id, t: this.rng.range(0, 3), on: true })), rerouteT: 0,
+      theme: layout.theme || null, flag: layout.flag || makeFlag(this.rng),
     };
     this.enemyShips.push(es);
     return es;
@@ -1106,7 +1129,7 @@ export class Game {
       if ((kind === 'ship' || kind === 'boss') && !layout.solo && !layout.swarm) {
         // (their officers man the stations now; a few hired guns stand with them deeper down)
         const n = r.type === 'bridge' ? (tier >= 3 ? 1 : 0) : r.type === 'weapons' ? Math.floor(tier / 2) : r.type === 'shield' && tier >= 3 ? 1 : 0;
-        for (let k = 0; k < n; k++) this.spawnMob(this.pickType(true), p.x - 40 + k * 40, p.y, { defender: true, esId: es.id });
+        for (let k = 0; k < n; k++) this.spawnMob(themedBoarder(this, es) ?? this.pickType(true), p.x - 40 + k * 40, p.y, { defender: true, esId: es.id });
       }
       if (kind === 'derelict') {
         for (let k = 0; k < 2; k++) { const q = roomPoint(r, this.rng); this.objs.push({ id: uid(), kind: 'skeleton', x: q.x, y: q.y, a: this.rng() * 6 }); }
@@ -1133,6 +1156,7 @@ export class Game {
     if (this.crew.some((c) => c.cls === 'chameleon')) this.addVents(rooms, 'them');
     this.air = buildAir(this, this.rng, false);   // the docking stirs up the air (and it reaches into their ship now)
     if (kind === 'ship') {
+      if (es.theme) { this.log('alert', `🏴 A ship out of ${THEME_BY_ID[es.theme].game}: ${es.name}! Their flag hangs in their display room (tear it down for scrap).`); this.fx({ t: 'themedock', theme: es.theme, x: (dockX + .5) * TILE, y: (dockY + .5) * TILE }); }
       this.log('alert', `☠ ${es.name} has docked and blown a hole in our hull!`);
       const talkers = this.rng.shuffle(this.crew.filter((c) => c.alive)).slice(0, 2);
       for (const c of talkers) quip(this, c, 'dock', true);
@@ -1262,6 +1286,14 @@ export class Game {
   onSystemDestroyed(room) {
     if (room.owner === 'them') {
       const es = this.enemyShips.find((s) => s.id === room.esId);
+      // their flag comes down: a trophy (scrap from the display, and it rattles their crew)
+      if (room.type === 'display' && es && !room.flagDown) {
+        room.flagDown = true;
+        const scrap = 8 + this.tier * 6;
+        this.ship.scrap += scrap;
+        for (const m of this.mobs) if (m.alive && m.esId === es.id && m.team === 'enemy') m.dmgMul *= 0.9;
+        this.log('loot', `🏴 We tore down ${es.name}'s flag! +${scrap} scrap, and their crew loses heart (-10% damage).`);
+      }
       if (es && !es.done && es.kind === 'ship') {
         const mine = es.rooms.map((id) => this.rooms[id]);
         const alive = (t) => mine.some((r) => r.type === t && r.sys.hp > 0);
@@ -1397,6 +1429,17 @@ function trimPower(s) {
 // ---------------------------------------------------------------------------
 // enemy ship layouts
 /** Cut a ship layout down to its top `rows` decks, keeping a bridge (it has to be flown). */
+/** Every enemy dig-ship has a display room for its flag: a spare room becomes one, or the hull grows one. */
+function ensureDisplay(rooms) {
+  if (rooms.some((r) => r.type === 'display')) return;
+  const spare = ['corridor', 'kitchen', 'storage', 'lab', 'armory', 'kennel', 'closet'];
+  const qs = rooms.filter((r) => r.type === 'quarters' && !r.cw);
+  const cand = rooms.find((r) => !r.thin && !r.cw && spare.includes(r.type)) || (qs.length > 1 ? qs[1] : null);
+  if (cand) { cand.type = 'display'; cand.thin = null; return; }
+  const maxC = Math.max(...rooms.map((r) => r.c + (r.cw || 1) - 1));
+  const host = rooms.find((r) => !r.thin && r.c + (r.cw || 1) - 1 === maxC) || rooms.find((r) => !r.thin) || rooms[0];
+  rooms.push({ type: 'display', c: maxC + 1, r: host.r });
+}
 function trimLayout(layout, rows) {
   const had = new Set(layout.rooms.map((r) => r.type));
   layout.rooms = layout.rooms.filter((r) => r.r + (r.rh || 1) <= rows);
@@ -1409,6 +1452,7 @@ function trimLayout(layout, rows) {
   }
   // a crawlway left dangling at the end of the ship is just a room now
   for (const r of layout.rooms) if (r.thin) r.thin = null;
+  if (had.has('display')) ensureDisplay(layout.rooms);
   if (layout.airlock != null) layout.airlock = Math.min(layout.airlock, Math.max(...layout.rooms.map((r) => r.c)));
   return layout;
 }
@@ -1484,6 +1528,7 @@ function enemyLayout(kind, tier, rng, ourName, k = 0, level = 1) {
     }
     used.add(key(c, r)); rooms.push({ type, c, r });
   }
+  ensureDisplay(rooms);   // (every ship has a display room for its flag)
   // a thin crawlway's only job is to connect; make sure it still does (its neighbours are real rooms)
   const total = list.length;
   const v = () => rng.range(0.85, 1.2);
@@ -1496,6 +1541,42 @@ function enemyLayout(kind, tier, rng, ourName, k = 0, level = 1) {
     // lots of them, from the very start, and more every level down
     boarders: Math.round((26 + level * 2.2 + tier * 10 + total * 4) * rng.range(0.85, 1.25)), wave: 4 + Math.round(tier * 1.4) + (total >= 6 ? 1 : 0),
   };
+}
+
+// ---------------------------------------------------------------------------
+// themed ships: the old games' crews. About half the ships that dock are one of them (the ones we
+// haven't met yet first); the rest are the usual random diggers. Every ship flies a flag in its
+// display room: a themed ship its game's colours and emblem, a random one a random banner.
+const THEMED_SHIP_CHANCE = 0.5;
+const THEME_HP = [1, 1.8, 3.2, 5.1, 7.6];     // like the regular boarders' depth tiers (tier 0 = 1)
+const THEME_DMG = [1, 1.6, 2.45, 3.45, 4.7];
+const FLAG_SYMBOLS = ['skull', 'drill', 'pick', 'star', 'eye', 'mole', 'gem', 'bolt'];
+function hsl(h, s, l) {
+  s /= 100; l /= 100;
+  const k = (n) => (n + h / 30) % 12, a = s * Math.min(l, 1 - l), f = (n) => l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1));
+  return '#' + [f(0), f(8), f(4)].map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('');
+}
+function makeFlag(rng) {
+  const hue = rng.int(0, 359);
+  return { colors: [hsl(hue, 60, 30), hsl((hue + 180) % 360, 55, 55), hsl((hue + 90) % 360, 40, 80)], symbol: rng.pick(FLAG_SYMBOLS), stripes: rng.pick(['h', 'v', 'diag', 'cross']) };
+}
+Game.prototype.themeLayout = function (layout) {
+  const unseen = THEMES.filter((t) => !this.themesSeen.includes(t.id));
+  const T = this.rng.pick(unseen.length ? unseen : THEMES);
+  if (!this.themesSeen.includes(T.id)) this.themesSeen.push(T.id);
+  layout.theme = T.id;
+  layout.name = this.rng.pick(T.ships);
+  layout.flag = { theme: T.id, colors: T.flag };
+  return T;
+};
+/** A boarder off a themed ship: one of its game's crew (the big rare ones now and then). */
+function themedBoarder(g, es) {
+  if (!es.theme) return null;
+  const all = g.roster.filter((r) => r.theme === es.theme);
+  if (!all.length) return null;
+  const rare = all.filter((r) => r.rare), common = all.filter((r) => !r.rare);
+  const pool = rare.length && (!common.length || g.rng.chance(0.08)) ? rare : common;
+  return g.rng.pick(pool).idx;
 }
 
 // ---------------------------------------------------------------------------
@@ -1709,6 +1790,7 @@ function burrowIn(g, n, boarders = false) {
 // ---------------------------------------------------------------------------
 // phase logic
 const PHASES = {
+  tutorial: { update(g) { tutorialTick(g); } },
   briefing: {
     update(g) {
       if (g.storyOpen) return;
@@ -2015,7 +2097,7 @@ function shipFight(g, es, dt) {
       const q = mine.filter((r) => (r.type === 'quarters' || r.type === 'core') && r.sys.hp > 0);
       const from = q.length ? g.rng.pick(q) : mine[0];
       const n = Math.max(0, Math.min(es.crewLeft, es.wave, 70 - crowd));   // (never past the cap)
-      for (let k = 0; k < n; k++) { const p = roomPoint(from, g.rng); g.spawnMob(es.layout?.boardType ?? g.pickType(), p.x, p.y, { esId: es.id, wild: false, markable: !es.layout?.swarm }); }
+      for (let k = 0; k < n; k++) { const p = roomPoint(from, g.rng); g.spawnMob(es.layout?.boardType ?? themedBoarder(g, es) ?? g.pickType(), p.x, p.y, { esId: es.id, wild: false, markable: !es.layout?.swarm }); }
       es.crewLeft -= n;
       if (q.length === 0) es.crewLeft = Math.max(0, es.crewLeft - 2); // no quarters = fewer reinforcements
     }
@@ -2227,6 +2309,9 @@ function tallyRoute(g) {
 }
 
 const COMMANDS = {
+  // the tutorial's buttons (they do nothing outside one)
+  tutorialNext(g) { if (g.tutorial) g.tutorial.next = true; },
+  tutorialSkip(g) { if (g.tutorial) tutorialAdvance(g); },
   storyOk(g, c, cmd) {
     const s = g.storyOpen; if (!s) return;
     if (s.kind === 'distress') {
@@ -2554,6 +2639,17 @@ const COMMANDS = {
     recalcCrewHp(c);
     g.recalcShip();
     g.fx({ t: 'text', x: c.x, y: c.y - 24, text: `★ ${CLASS_UPGRADES[c.cls][k][0]} ${c.upgrades[k]}`, color: '#7cc8ff' });
+  },
+  /** A star in the health tree (Vitality, Thick Skin, Second Wind), paid for with XP like class stars. */
+  healthUpgrade(g, c, cmd) {
+    const k = cmd.node;
+    if (!Number.isInteger(k) || !healthOpen(c, k)) return;
+    c.tough ||= [0, 0, 0];
+    const cost = xpCost(c.tough[k]);
+    if ((c.xp || 0) < cost) return;
+    c.xp -= cost; c.tough[k]++; c.starHint = false;
+    recalcCrewHp(c);
+    g.fx({ t: 'text', x: c.x, y: c.y - 24, text: `${HEALTH_TREE[k].icon} ${HEALTH_TREE[k].name} ${c.tough[k]}`, color: '#ff8a8a' });
   },
   /** Take over any crew member nobody else is playing, any time. A bot keeps your old job going. */
   switchClass(g, c, cmd) {

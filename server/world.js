@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import { MIN_PLAYERS, MAX_PLAYERS, RUN_STATUS, WORLD_STATUS } from '../shared/constants.js';
 import { Game, COMMANDS } from '../shared/sim/game.js';
-import { CLASSES } from '../shared/sim/data.js';
+import { CLASSES, CLASS_ORDER } from '../shared/sim/data.js';
 import { encodeState, encodeGrid, packState } from '../shared/sim/netcode.js';
 import { serializeGame, deserializeGame } from './persist.js';
 
@@ -17,9 +17,9 @@ const ONLINE_STARTERS = ['pilot', 'engineer', 'urchid'];
 const BLOCKED = new Set(['pause']);
 const PRESS_KEYS = ['q', 'f', 'e', 'r', 'g', 'x', 'space', 'rmb'];
 
-function newRun(number) {
+function newRun(number, lobby = false) {
   return {
-    number, status: RUN_STATUS.ACTIVE, level: 1, depthKm: 0, hull: 100, phase: 'briefing',
+    number, status: lobby ? RUN_STATUS.LOBBY : RUN_STATUS.ACTIVE, level: 1, depthKm: 0, hull: 100, phase: 'briefing',
     elapsedMs: 0, startedAt: Date.now(), endedAt: null,
   };
 }
@@ -34,6 +34,8 @@ export class World {
     this.onRunEnd = onRunEnd;            // (world, summary) when a run is won, lost or abandoned (for the leaderboard)
     this.seats ||= {};                   // playerId -> crew id in the Game
     this.starter ||= 'pilot';
+    this.lobby ||= {};                   // playerId -> { cls, ready, tut: [classes they've done the tutorial for] }
+    this.useLobby ??= false;             // new ships wait in a lobby before they launch (and go back to it on restart)
     this.run = { ...newRun(this.run?.number || 1), ...this.run };
     this.speed = speed;
     this.rng = rng;
@@ -52,7 +54,7 @@ export class World {
     if (!this.game) this.game = this.#newGame();
   }
 
-  static create({ name, hostId, hostName, maxPlayers, allowPlayWithoutHost, playerClass }, opts) {
+  static create({ name, hostId, hostName, maxPlayers, allowPlayWithoutHost, playerClass, lobby = false }, opts) {
     const now = Date.now();
     const world = new World({
       id: randomUUID().slice(0, 8),
@@ -65,9 +67,10 @@ export class World {
       lastPlayedAt: now,
       members: {},
       seats: {},
-      run: newRun(1),
+      run: newRun(1, lobby),
       history: [],
       log: [],
+      useLobby: !!lobby,
     }, opts);
     world.addMember(hostId, hostName);
     world.event('system', `${hostName} commissioned the ship.`);
@@ -80,9 +83,9 @@ export class World {
 
   toJSON() {
     const { id, name, hostId, maxPlayers, allowPlayWithoutHost, starter, createdAt,
-      lastPlayedAt, members, seats, run, history, log } = this;
+      lastPlayedAt, members, seats, run, history, log, lobby, useLobby } = this;
     return { id, name, hostId, maxPlayers, allowPlayWithoutHost, starter, createdAt,
-      lastPlayedAt, members, seats, run, history, log };
+      lastPlayedAt, members, seats, run, history, log, lobby, useLobby };
   }
 
   saveGame() { this.gameDirty = false; return serializeGame(this.game); }
@@ -114,7 +117,10 @@ export class World {
   /** Derived lifecycle — never stored, so a reload can't leave a ghost "running" world. */
   get status() { return this.canTick ? WORLD_STATUS.RUNNING : WORLD_STATUS.SUSPENDED; }
 
+  get inLobby() { return this.run.status === RUN_STATUS.LOBBY; }
+
   get pausedReason() {
+    if (this.inLobby) return 'In the lobby';
     if (this.run.status !== RUN_STATUS.ACTIVE) return null;
     if (this.online.size === 0) return 'Nobody aboard';
     if (!this.hostOnline && !this.allowPlayWithoutHost) return 'Waiting for the host';
@@ -132,6 +138,8 @@ export class World {
     this.addMember(playerId, name);
     this.online.add(playerId);
     this.members[playerId].lastSeenAt = Date.now();
+    // waiting to launch: you get a spot in the lobby (a starting class nobody else has), not a crew member yet
+    if (this.inLobby) { this.#lobbySpot(playerId); this.event('system', `${name} joined the lobby.`); return; }
     const c = this.#seat(playerId);
     this.event('system', `${name} came aboard${c ? ` as ${c.name} the ${CLASSES[c.cls].name}` : ''}.`);
     if (c) this.game.log('crew', `👋 ${name} takes over ${c.name} the ${CLASSES[c.cls].name}.`);
@@ -141,6 +149,7 @@ export class World {
     if (!this.online.delete(playerId)) return;
     const m = this.members[playerId];
     if (m) m.lastSeenAt = Date.now();
+    if (this.inLobby) { if (this.lobby[playerId]) this.lobby[playerId].ready = false; this.event('system', `${m?.name ?? 'Someone'} left the lobby.`); this.dirty = true; return; }
     const c = this.crewOf(playerId);
     if (c) { c.human = false; c.bot = {}; c.atHelm = false; c.player = null; this.game.inputs.delete(c.id); }
     this.event('system', `${m?.name ?? 'Someone'} left the ship.`);
@@ -153,13 +162,83 @@ export class World {
     return id == null ? null : this.game.crew.find((c) => c.id === id) || null;
   }
 
+  // ---------- the lobby (before a run launches) ----------
+
+  /** Classes the other players in the lobby already picked. */
+  #taken(playerId) { return new Set(Object.entries(this.lobby).filter(([p, l]) => p !== playerId && this.online.has(p) && l.cls).map(([, l]) => l.cls)); }
+  #lobbySpot(playerId) {
+    const l = this.lobby[playerId] ||= { cls: null, ready: false, tut: [] };
+    l.ready = false;
+    const taken = this.#taken(playerId);
+    if (!l.cls || taken.has(l.cls)) {
+      const pref = [...(this.isHost(playerId) ? [this.starter] : []), 'pilot', 'engineer', ...CLASS_ORDER.filter((k) => k !== 'urchid'), 'urchid'];
+      l.cls = pref.find((k) => !taken.has(k)) || null;
+    }
+    this.dirty = true;
+    return l;
+  }
+  /** Pick a starting class (any of them; one player each). */
+  lobbyPick(playerId, cls) {
+    if (!this.inLobby || !this.online.has(playerId)) return { error: 'The run already launched' };
+    if (!CLASSES[cls]) return { error: 'No such class' };
+    if (this.#taken(playerId).has(cls)) return { error: `Someone already picked the ${CLASSES[cls].name}` };
+    const l = this.#lobbySpot(playerId);
+    l.cls = cls; l.ready = false;
+    return { ok: true };
+  }
+  lobbyReady(playerId, ready) {
+    if (!this.inLobby || !this.online.has(playerId)) return { error: 'The run already launched' };
+    const l = this.lobby[playerId] || this.#lobbySpot(playerId);
+    if (!l.cls) return { error: 'Pick a class first' };
+    l.ready = !!ready;
+    this.dirty = true;
+    if (ready) this.event('system', `${this.members[playerId]?.name} is ready (${CLASSES[l.cls].name}).`);
+    return { ok: true };
+  }
+  /** Which tutorials this player has run (their browser remembers; the lobby shows everyone who hasn't). */
+  lobbyTutorials(playerId, list) {
+    const l = this.lobby[playerId]; if (!l) return;
+    l.tut = (Array.isArray(list) ? list : []).filter((k) => k === 'basics' || CLASSES[k]).slice(0, 20);
+    this.dirty = true;
+  }
+  /** Who's still not ready (everyone aboard has to be). */
+  get notReady() { return [...this.online].filter((p) => !this.lobby[p]?.ready || !this.lobby[p]?.cls); }
+  /** The host launches once everyone aboard has picked a class and readied up. */
+  launch(playerId) {
+    if (!this.inLobby) return { error: 'Already launched' };
+    if (!this.isHost(playerId)) return { error: 'Only the host can launch' };
+    const waiting = this.notReady;
+    if (waiting.length) return { error: `Waiting for ${waiting.map((p) => this.members[p]?.name || '?').join(', ')} to ready up` };
+    const order = [...this.online].sort((a, b) => (this.isHost(b) ? 1 : 0) - (this.isHost(a) ? 1 : 0));
+    const hostCls = this.lobby[this.hostId]?.cls;
+    if (['pilot', 'engineer', 'urchid'].includes(hostCls)) this.starter = hostCls;
+    this.run = { ...newRun(this.run.number), status: RUN_STATUS.ACTIVE };
+    this.game = this.#newGame();
+    // everyone's starting class is aboard (with its room), and that's who they play
+    for (const p of order) {
+      const cls = this.lobby[p].cls;
+      if (!this.game.crew.some((c) => c.cls === cls)) { this.game.ensureRoomFor(cls); this.game.addCrew(cls); }
+      this.#seat(p, cls);
+      this.lobby[p].ready = false;
+    }
+    this.event('story', `Run #${this.run.number} launches with ${order.length} aboard. The drill spins up…`);
+    this.dirty = true; this.gameDirty = true;
+    return { ok: true };
+  }
+  lobbyView() {
+    return Object.keys(this.members).filter((p) => this.online.has(p)).map((p) => {
+      const l = this.lobby[p] || {};
+      return { id: p, name: this.members[p].name, host: this.isHost(p), cls: l.cls || null, ready: !!l.ready, tut: l.tut || [] };
+    });
+  }
+
   /** Put a player in control of a crew member: their old one, the host's starter class, any bot, or a new engineer. */
-  #seat(playerId) {
+  #seat(playerId, want = null) {
     const g = this.game;
     const name = this.members[playerId]?.name;
     const reserved = new Set(Object.entries(this.seats).filter(([p]) => p !== playerId && !this.online.has(p)).map(([, id]) => id));
     const free = (c) => !c.human && c.cls !== 'urchid';
-    let c = this.crewOf(playerId);
+    let c = want ? g.crew.find((x) => !x.human && x.cls === want && !reserved.has(x.id)) : this.crewOf(playerId);
     if (!c || c.human) c = null;
     if (!c && this.isHost(playerId)) c = g.crew.find((x) => !x.human && x.cls === this.starter && !reserved.has(x.id));
     c ||= g.crew.find((x) => free(x) && !reserved.has(x.id)) || g.crew.find(free);
@@ -245,6 +324,7 @@ export class World {
 
   command(playerId, cmd) {
     if (!this.online.has(playerId) || !cmd || typeof cmd !== 'object' || typeof cmd.t !== 'string') return { error: 'Bad command' };
+    if (this.inLobby) return { error: 'The run hasn\'t launched yet' };
     if (!Object.hasOwn(COMMANDS, cmd.t) || BLOCKED.has(cmd.t)) return { error: 'Unknown command' };
     if (this.run.status !== RUN_STATUS.ACTIVE) return { error: 'Run is over' };
     const c = this.crewOf(playerId);
@@ -272,8 +352,10 @@ export class World {
     if (old.status === RUN_STATUS.ACTIVE) { old.status = 'abandoned'; old.endedAt = Date.now(); if (this.game.level >= 3) this.#reportRun(); }
     this.history.unshift({ number: old.number, status: old.status, depthKm: Math.round(old.depthKm), level: old.level, score: old.score, endedAt: old.endedAt });
     this.history.length = Math.min(this.history.length, HISTORY_LIMIT);
-    this.run = newRun(old.number + 1);
+    this.run = newRun(old.number + 1, this.useLobby);
     this.game = this.#newGame();
+    // (a lobby ship goes back to the lobby: everyone picks again and readies up)
+    if (this.inLobby) { for (const p of this.online) this.#lobbySpot(p); this.seats = {}; this.event('story', `Run #${this.run.number}: back to the lobby. Pick your classes and ready up.`); return; }
     const order = [...this.online].sort((a, b) => (this.isHost(b) ? 1 : 0) - (this.isHost(a) ? 1 : 0));
     for (const p of order) this.#seat(p);
     this.event('story', `Run #${this.run.number} begins. The drill spins up…`);
@@ -357,6 +439,7 @@ export class World {
       })),
       history: this.history.slice(0, 10),
       log: this.log,
+      lobby: this.inLobby ? { players: this.lobbyView(), canLaunch: this.notReady.length === 0 } : null,
     };
   }
 }

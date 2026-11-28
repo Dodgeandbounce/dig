@@ -1,5 +1,5 @@
 // Movement, weapons, projectiles, explosions, destructible tiles and systems, pickups.
-import { T, TILE, TILE_HP, WEAPONS, ENEMY_WEAPONS, CLASSES, SLOT_W, SLOT_H, BULLET_SLOW, GEMS, GEM_ORDER, MAP_W, MAP_H, CLASS_UP_MAX, xpCost, CANDY, DEATH_LINES } from './data.js';
+import { T, TILE, TILE_HP, WEAPONS, ENEMY_WEAPONS, CLASSES, SLOT_W, SLOT_H, BULLET_SLOW, GEMS, GEM_ORDER, MAP_W, MAP_H, CLASS_UP_MAX, xpCost, CANDY, DEATH_LINES, HEALTH_THICK } from './data.js';
 import { idx, inMap, rw, rh, roomCenter } from './grid.js';
 import { clamp, norm, dist, dist2, angTo, angDiff, uid } from './util.js';
 
@@ -136,11 +136,13 @@ export function damage(g, t, amt, src = {}) {
   if (t.acidT > 0) mul += 0.3;
   if (t.armor) mul -= t.armor;
   if (t.reinforced) mul -= 0.5;
+  if (t.tough?.[1]) mul -= HEALTH_THICK * t.tough[1];   // (the health tree's Thick Skin)
   amt *= Math.max(0.1, mul);
+  if (t.team === 'crew') t.lastHurtAt = g.time;
   if (t.cls && t.hp > t.maxHp * 0.3 && t.hp - amt <= t.maxHp * 0.3 && t.hp - amt > 0) g.quip?.(t, 'hurt');
   t.hp -= amt;
   t.hurtT = 0.15;
-  g.fx({ t: 'hit', x: t.x, y: t.y, team: t.team, amt: Math.round(amt) });
+  g.fx({ t: 'hit', x: t.x, y: t.y, team: t.team, amt: Math.round(amt), th: t.theme });
   if (t.cloaked && t.team === 'crew') t.cloakBreak = 1;
   if (src.owner && t.team === 'enemy') t.lastHitBy = src.owner;
   if (t.hp <= 0) {
@@ -215,7 +217,7 @@ export function killMob(g, m, src = {}) {
   if (src.kind === 'jorbal') { dropPickup(g, m.x2 ?? m.x, m.y2 ?? m.y, 'food', 1, g.rng.pick(['grub', 'shroom', 'fish', 'spice'])); }
   addMess(g, m.x, m.y, 'gore', 1);
   // every species has its own strange death yell (voice: a number the sound engine turns into a cry)
-  g.fx({ t: 'die', x: m.x, y: m.y, color: type.color, size: m.r, voice: voiceOf(type), big: m.r > 22 });
+  g.fx({ t: 'die', x: m.x, y: m.y, color: type.color, size: m.r, voice: voiceOf(type), big: m.r > 22, th: m.theme });
   if (m.boss) g.bossDied();
 }
 /** A stable "voice" per species: same kind, same scream. */
@@ -270,7 +272,9 @@ export function damageSystem(g, room, amt, src) {
   const before = room.sys.hp;
   room.sys.hp = Math.max(0, room.sys.hp - amt);
   if (before > 0 && room.sys.hp === 0) {
-    g.log('alert', `${room.owner === 'us' ? '' : 'Enemy '}${room.name} system destroyed!`);
+    // (a system that keeps getting patched and knocked out again only gets announced every so often)
+    if (!(room.downLogAt > g.time - 20)) g.log('alert', `${room.owner === 'us' ? '' : 'Enemy '}${room.name} system destroyed!`);
+    room.downLogAt = g.time;
     g.fx({ t: 'boom', x: room.station.x, y: room.station.y, r: 50 });
     g.onSystemDestroyed?.(room);
   }

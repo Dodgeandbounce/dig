@@ -301,3 +301,25 @@
 .g-credits .roll p { margin: .2rem 0; }
 .g-credits .scores { position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); pointer-events: auto; padding: .4rem .9rem; border-radius: 10px; background: rgba(36,24,15,.92); border: 1px solid #f4c542; color: #f4e2c4; cursor: pointer; }
 @keyframes credits { from { transform: translateY(0); } to { transform: translateY(-260%); } }
+
+/* the health tree (Tab): Vitality on top, Thick Skin and Second Wind branching off it */
+.g-card .htree-title { margin: 1rem 0 .3rem; font-size: .95rem; color: #ff9a9a; }
+.g-card .htree-title small { font-weight: normal; font-size: .78rem; margin-left: .4rem; }
+.g-card .htree { display: grid; gap: .5rem; }
+.g-card .htree > .hnode { border-color: rgba(255, 120, 120, .45); }
+.g-card .hbranch { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; position: relative; padding-top: .55rem; }
+.g-card .hbranch::before { content: ''; position: absolute; top: 0; left: 25%; right: 25%; height: .55rem; border: 2px solid rgba(255, 120, 120, .35); border-bottom: none; border-radius: 6px 6px 0 0; }
+.g-card .hnode.locked { opacity: .55; }
+.g-card .hnode small { color: #ff7a7a; letter-spacing: 1px; }
+@media (max-width: 720px) { .g-card .hbranch { grid-template-columns: 1fr; } }
+
+/* the tutorial's step panel */
+.dig .g-tut { position: absolute; left: 50%; top: 64px; transform: translateX(-50%); width: min(560px, 92vw); z-index: 30;
+  background: rgba(22, 16, 12, .94); border: 1px solid #f4a340; border-radius: 10px; padding: .75rem .9rem; color: #f3e6d4; box-shadow: 0 6px 24px rgba(0, 0, 0, .5); }
+.dig .g-tut .tut-head { font-weight: 700; color: #f4c542; display: flex; justify-content: space-between; align-items: baseline; }
+.dig .g-tut .tut-head small { color: #b8a890; font-weight: normal; }
+.dig .g-tut h3 { margin: .35rem 0 .2rem; font-size: 1.05rem; }
+.dig .g-tut p { margin: 0 0 .5rem; line-height: 1.4; font-size: .92rem; }
+.dig .g-tut .tut-bar { height: 5px; background: rgba(255, 255, 255, .1); border-radius: 3px; overflow: hidden; margin-bottom: .55rem; }
+.dig .g-tut .tut-bar i { display: block; height: 100%; background: #7cc46a; transition: width .3s; }
+.dig .g-tut .row { display: flex; gap: .5rem; justify-content: flex-end; }
