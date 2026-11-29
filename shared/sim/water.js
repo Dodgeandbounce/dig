@@ -43,15 +43,16 @@ export function toggleHose(g, c, room) {
   if (c.hose != null) { dropHose(g, c); return; }
   const ri = g.rooms.indexOf(room);
   if (ri < 0 || !room.hose) return;
-  const other = g.crew.find((o) => o.hose === ri && o !== c);
-  if (other) { g.fx({ t: 'text', x: c.x, y: c.y - 20, text: `${other.name} has it`, color: '#ccc' }); return; }
-  c.hose = ri;
+  // somebody's already on it: grab on behind them (two on a hose: it doesn't throw you around so much)
+  const lead = g.crew.find((o) => o.hose === ri && o !== c && o.hoseHelp == null);
+  c.hose = ri; c.hoseHelp = lead ? lead.id : null;
+  if (lead) { g.fx({ t: 'text', x: c.x, y: c.y - 20, text: `helping ${lead.name} hold the hose`, color: '#80c8ff' }); g.fx({ t: 'hosegrab', crew: c.id }); return; }
   g.fx({ t: 'text', x: c.x, y: c.y - 20, text: hosePressure(g) ? 'fire hose! (hold the mouse to spray)' : 'no water in the vat!', color: '#80c8ff' });
   g.fx({ t: 'hosegrab', crew: c.id });
 }
 export function dropHose(g, c) {
   if (c.hose == null) return;
-  c.hose = null; c.hosing = 0;
+  c.hose = null; c.hosing = 0; c.hoseHelp = null;
   g.fx({ t: 'hosedrop', crew: c.id });
 }
 
@@ -67,6 +68,18 @@ export function hoseTick(g, c, inp, dt) {
     if (dist(c, a0) > WATER.hoseLen + 40) { dropHose(g, c); g.fx({ t: 'text', x: c.x, y: c.y - 20, text: 'the hose snaps back to its reel', color: '#ccc' }); return; }
   }
   if (c.hosing > 0) c.hosing -= dt;
+  // holding on behind somebody: brace them (stay just behind the nozzle), no spraying of your own
+  if (c.hoseHelp != null) {
+    const lead = g.crew.find((o) => o.id === c.hoseHelp);
+    if (!lead || lead.hose !== c.hose || !lead.alive) { c.hoseHelp = null; return; }   // (they let go: it's yours now)
+    if (lead.hosing > 0) {
+      const bx = lead.x - Math.cos(lead.hoseA || 0) * 28, by = lead.y - Math.sin(lead.hoseA || 0) * 28;
+      const d = Math.hypot(bx - c.x, by - c.y);
+      if (d > 4) moveActor(g, c, (bx - c.x) * Math.min(1, dt * 6), (by - c.y) * Math.min(1, dt * 6));
+      c.facing = lead.hoseA || c.facing;
+    }
+    return;
+  }
   if (!inp.fire) return;
   const s = g.ship;
   if (!hosePressure(g)) {
@@ -102,9 +115,13 @@ export function hoseTick(g, c, inp, dt) {
     m.kx = (m.kx || 0) + Math.cos(a) * push * dt * 3; m.ky = (m.ky || 0) + Math.sin(a) * push * dt * 3;
     if (m.burning) m.burning = 0;
   }
-  // and kicks back (it's a firehose)
-  const kick = WATER.kick + WATER.kickPer * (s.up?.pump || 0);
-  moveActor(g, c, -Math.cos(a) * kick * dt, -Math.sin(a) * kick * dt);
+  // and kicks back HARD (it's a firehose). Every extra pair of hands on it takes a lot of that away.
+  const helpers = g.crew.filter((o) => o !== c && o.alive && o.hose === c.hose && o.hoseHelp === c.id && dist(o, c) < 90).length;
+  const kick = (WATER.kick + WATER.kickPer * (s.up?.pump || 0)) / (1 + 1.4 * helpers);
+  // (alone, it bucks and snakes about too)
+  const wob = helpers ? 0 : Math.sin(g.time * 13 + c.id) * kick * 0.35;
+  moveActor(g, c, (-Math.cos(a) * kick - Math.sin(a) * wob) * dt, (-Math.sin(a) * kick + Math.cos(a) * wob) * dt);
+  c.hoseKick = helpers ? 0.3 : 1;
 }
 
 // ---------------------------------------------------------------------------

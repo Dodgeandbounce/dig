@@ -1,6 +1,6 @@
 # Do I Go?
 
-A 1–17 player co-op defense game about racing a drill-ship to the center of the earth (6,371 km down). Zap is coming of age. His brother Joe went first and left notes. Do I go?
+A 1–17 player co-op defense game about racing a drill-ship to the center of the earth (somewhere past 6,000 km down: every run it's a different distance). Zap is coming of age. His brother Joe went first and left notes. Do I go?
 
 There are two ways to play right now:
 

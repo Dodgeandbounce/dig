@@ -10,7 +10,7 @@ import { moveActor } from '../shared/sim/combat.js';
 import { norm } from '../shared/sim/util.js';
 import { createRenderer } from './render.js';
 import { createUI } from './ui.js';
-import { initAudio, sfx, setIntensity, setJukebox, toggleMute, setListener, at, setThemeMusic } from './audio.js';
+import { initAudio, sfx, setIntensity, setJukebox, toggleMute, setListener, at, setThemeMusic, ambient, setVolume, getVolumes } from './audio.js';
 import { themeSound, themeMusic } from './themes.js';
 import { tutorialSteps } from '../shared/sim/tutorial.js';
 import { roomCenter } from '../shared/sim/grid.js';
@@ -350,7 +350,7 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
     game: () => session.game(), me: () => me,
     cmd: (c) => session.cmd(c),
     chat: (text) => session.chat?.(text),
-    sfx,
+    sfx, getVolumes, setVolume,
     online, isHost,
     ui: (what, act) => {
       if (what === 'upgrades') ui.openModal('upgrades');
@@ -378,7 +378,14 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
   const keys = new Set();
   const pressed = {};
   const mouse = { x: 0, y: 0, l: false, r: false };
-  const blocking = () => ui.isOpen() && !['panel'].includes(ui.kind());
+  // a menu that pauses the game (solo: Esc, help, upgrades, crew) blocks the controls: there's nothing to defend
+  // against. Any other menu (a station, the port, a vote, the trader...) stays open while you move, shoot and
+  // use abilities: click past it onto the game to fight.
+  const PAUSING = ['help', 'pause', 'upgrades', 'crew'];
+  const blocking = () => ui.isOpen() && !online && PAUSING.includes(ui.kind());
+  let clankT = 0;
+  /** Trying to fight while a menu is in the way: a clank, and a reminder. */
+  const menuClank = () => { sfx.clank?.(); if (performance.now() - clankT > 2500) { clankT = performance.now(); ui.toast('🔧 A menu is open (Esc closes it)'); } };
   const onKey = (e, down) => {
     if (e.target.tagName === 'INPUT') return;
     if (!me) return;
@@ -404,6 +411,7 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
       if (k === 'KeyL' && !ui.isOpen()) { session.cmd({ t: 'seal' }); return; }
       if (k === 'KeyE' && view.pilot) { session.cmd({ t: 'helm', on: false }); return; }
       if (k === 'KeyE' && ui.kind() === 'panel') { ui.closeModal(); return; }
+      if (['KeyQ', 'KeyF', 'KeyR', 'KeyG', 'Space'].includes(k) && blocking()) { menuClank(); return; }
       if (['KeyQ', 'KeyF', 'KeyE', 'KeyR', 'KeyG', 'KeyX', 'Space'].includes(k)) pressed[{ KeyQ: 'q', KeyF: 'f', KeyE: 'e', KeyR: 'r', KeyG: 'g', KeyX: 'x', Space: 'space' }[k]] = true;
     }
     if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(k)) e.preventDefault();
@@ -415,7 +423,7 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
   const mm = (e) => { const r = cv.getBoundingClientRect(); mouse.x = e.clientX - r.left; mouse.y = e.clientY - r.top; };
   // (a quick tap that starts and ends between two frames still counts as one shot / one swing)
   let tapL = false, tapR = false;
-  const md = (e) => { initAudio(); if (e.button === 0) { mouse.l = true; tapL = true; } if (e.button === 2) { mouse.r = true; tapR = true; pressed.rmb = true; } };
+  const md = (e) => { initAudio(); if (blocking()) { menuClank(); return; } if (e.button === 0) { mouse.l = true; tapL = true; } if (e.button === 2) { mouse.r = true; tapR = true; pressed.rmb = true; } };
   const mu = (e) => { if (e.button === 0) mouse.l = false; if (e.button === 2) mouse.r = false; };
   cv.addEventListener('mousemove', mm); cv.addEventListener('mousedown', md); addEventListener('mouseup', mu);
   cv.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -435,9 +443,9 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
       mx: (k('KeyD', 'ArrowRight') ? 1 : 0) - (k('KeyA', 'ArrowLeft') ? 1 : 0),
       my: (k('KeyS', 'ArrowDown') ? 1 : 0) - (k('KeyW', 'ArrowUp') ? 1 : 0),
       ax: Math.round(aim.x), ay: Math.round(aim.y),
-      fire: (mouse.l || tapL) && !ui.isOpen(), rmb: (mouse.r || tapR) && !ui.isOpen(),
+      fire: (mouse.l || tapL), rmb: (mouse.r || tapR),
       e: keys.has('KeyE') && !view.pilot, r: keys.has('KeyR') && !view.pilot, v: keys.has('KeyV') && !view.pilot, shift: keys.has('ShiftLeft') || keys.has('ShiftRight'),
-      pressed: ui.isOpen() ? {} : { ...pressed },
+      pressed: { ...pressed },
     };
     for (const key in pressed) delete pressed[key];
     tapL = tapR = false;
@@ -477,7 +485,7 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
     setJukebox(cur.ship?.jukebox || 0);
     themedShipAudio(cur, dt);
     // somebody nearby on the fire hose: the rush of it
-    if (cur.crew.some((c) => c.hosing > 0 && Math.hypot(c.x - me.x, c.y - me.y) < 520)) sfx.hose();
+    if (cur.crew.some((c) => c.hosing > 0 && Math.hypot(c.x - me.x, c.y - me.y) < 520)) ambient(() => sfx.hose());
   }
   requestAnimationFrame(loop);
 
@@ -507,11 +515,11 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
       let best = null, bd = 700 * 700;
       const fires = g.objs.filter((o) => o.kind === 'fire');
       for (const o of fires) { const d = (o.x - me.x) ** 2 + (o.y - me.y) ** 2; if (d < bd) { bd = d; best = o; } }
-      if (best) { const pickOne = fires.length > 1 && Math.random() < 0.4 ? fires[(Math.random() * fires.length) | 0] : best; at(pickOne.x, pickOne.y); sfx.burn(Math.min(1, fires.length / 6)); at(null); }
+      if (best) { const pickOne = fires.length > 1 && Math.random() < 0.4 ? fires[(Math.random() * fires.length) | 0] : best; at(pickOne.x, pickOne.y); ambient(() => sfx.burn(Math.min(1, fires.length / 6))); at(null); }
     }
     if (gearT <= 0) {
       gearT = 0.11;
-      for (const c of g.crew) if (c.repairing > 0 && c.alive && Math.hypot(c.x - me.x, c.y - me.y) < 520) { at(c.x, c.y); sfx.gear(); at(null); break; }
+      for (const c of g.crew) if (c.repairing > 0 && c.alive && Math.hypot(c.x - me.x, c.y - me.y) < 520) { at(c.x, c.y); ambient(() => sfx.gear()); at(null); break; }
     }
   }
 
@@ -526,6 +534,16 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
       case 'caw': sfx.caw(); break;
       case 'backstab': sfx.stab(); break;
       case 'xp': if (e.crew === me.id) sfx.xp(); break;
+      case 'roomclean': sfx.hallelujah(); break;
+      case 'blessing': sfx.chorus(); break;
+      case 'giggle': sfx.giggle(); break;
+      case 'splash': sfx.splash(); break;
+      case 'plasmahit': sfx.plasma(); break;
+      case 'plasmadown': sfx.plasma(); sfx.boom?.(60); break;
+      case 'gold': sfx.gold(); break;
+      case 'goldraid': sfx.alarm?.(); break;
+      case 'flag': sfx.flag(); break;
+      case 'rested': if (e.crew === me.id) { sfx.rested(); ui.toast('😴 Fully rested! Back to it.'); } break;
       case 'meal': if (e.crew === me.id) sfx.eat(); break;
       case 'gunfound': sfx.gunfound(); break;
       case 'hit': if (e.team !== 'crew') { sfx.hit(); if (e.th) themeSound(e.th, 'hurt', e.x, e.y, { gap: 260, vol: 0.7 }); } break;

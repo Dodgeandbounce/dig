@@ -22,6 +22,8 @@ export const LEVELS = 36;         // descents from the surface to the core (a bi
 export const RUN_SCALE = LEVELS / 30;
 export const EARTH_KM = 6371;
 export const KM_PER_LEVEL = EARTH_KM / LEVELS;
+// how far it really is to the bottom: at least 6,000 km, but every run it's different (and nobody's told)
+export const MIN_KM = 6000, MAX_KM = 7600, EXTRA_LEVELS = 4;
 
 export const SPLASH = 'another insane game by commanderstitch, right, yeah that guy again... what an urchid';
 
@@ -29,7 +31,8 @@ export const SPLASH = 'another insane game by commanderstitch, right, yeah that 
 // Tiles
 // DEBRIS: wreckage that blocks the way until somebody clears (repairs) it.
 // SAND: the beach of the island at the center of the world (walkable, only at the very end).
-export const T = { VOID: 0, FLOOR: 1, WALL: 2, DOOR: 3, TUNNEL: 4, BREACH: 5, RUBBLE: 6, HULL: 7, ICE: 8, DEBRIS: 9, SAND: 10 };
+// SEA: the shallows round the island (swimmable: slow, splashy and giggly).
+export const T = { VOID: 0, FLOOR: 1, WALL: 2, DOOR: 3, TUNNEL: 4, BREACH: 5, RUBBLE: 6, HULL: 7, ICE: 8, DEBRIS: 9, SAND: 10, SEA: 11 };
 export const TILE_HP = { [T.WALL]: 90, [T.HULL]: 140, [T.DOOR]: 60, [T.ICE]: 40, [T.DEBRIS]: 50 };
 export const BLAST_DOOR_HP = 220;
 
@@ -388,6 +391,7 @@ export const SHIP_UPGRADES = {
   tank:    { name: 'Fuel Tank',        cost: 50,  desc: '+40 max fuel' },
   vat:     { name: 'Bigger Water Vat', cost: 55,  desc: '+120 water in the vat (the hoses run on it)' },
   pump:    { name: 'Hose Pump',        cost: 65,  desc: 'The hoses spray harder and reach further' },
+  racks:   { name: 'Power Racks',      cost: 85,  desc: '+1 power cell per level, and every 2 levels the racks in the crew rooms take one more' },
 };
 
 // ---------------------------------------------------------------------------
@@ -402,11 +406,22 @@ export const WATER = {
   range: 150, rangePer: 30,      // how far the stream reaches (px)
   douse: 3.2,                    // how fast the stream kills a fire (an extinguisher: 0.6)
   hoseLen: 9 * 32,               // how far you can drag a hose from its reel
-  kick: 95, kickPer: 15,         // the kickback (it's a firehose)
+  kick: 330, kickPer: 40,        // the kickback (it's a FIREHOSE: hold on tight, or get a friend to grab it too)
   price: 0.6, ration: 2 / 3,     // coins a unit at ports, and how full they'll fill it
 };
 // Spilt milk (from the milkshake monsters): it puts fires out, hurts whoever stands in it, and dries up.
 export const MILK = { life: 22, dps: 6, r: 26 };
+export const GIGGLES = ['hee hee hee!', 'WHEEE!', '*splash splash*', 'hahaha the water is WARM', 'tee hee!', "I'm a fish! blub blub", '*giggles*', 'cannonball!!', 'hehehe', 'the dirt is off me finally hahaha'];
+// A spotless ship (every last bit of dirt gone, after it got properly messy): the whole ship glows blue,
+// the choir sings, and everyone gets +2 stars on everything for the next 8 stops. It can only happen again
+// once those 8 stops have run out.
+export const BLESSING = { stars: 2, stops: 8, minMess: 8 };
+// Gold bars: chests of them sit in enemy vaults (about 6 a chest). One bar is worth 10 gems' worth.
+// Gold aboard is noticed: the next stretch of tunnel, a trader turns up to buy it, and thieves and hackers
+// come to take it, in ships wrapped in plasma shields that no gun or missile gets through.
+export const GOLD = { bars: [5, 7], gemsPerBar: 10, plasma: 240, plasmaPer: 110, steal: 2 };
+/** What one gold bar is worth (10 gems, at this depth's usual gem value). */
+export const goldBarValue = (tier) => Math.round(GOLD.gemsPerBar * [2.2, 3.4, 5, 7, 9][Math.max(0, Math.min(4, tier | 0))]);
 
 export const POWER_BASE = 5;
 export const POWER_PER_CORE = 3;
@@ -416,19 +431,58 @@ export const POWER_SYS = {
   weapons: { name: 'Weapons',          max: 14, desc: 'Each installed gun needs its power to fire. Unpowered guns shut down.' },
   systems: { name: 'Internal systems', max: 3, desc: 'Feeders, doors and the lab. More cells, more pickups and faster research.' },
   kitchen: { name: 'Galley',           max: 3, desc: 'Better cooking gear: meals heal more, cook faster, and the fancy recipes need it.' },
+  // racks in the crew's own rooms: power them and the room's job gets better (no room, no rack)
+  armory:  { name: 'Armory racks',     max: 3, room: 'armory', desc: 'Each cell: +6% weapon damage for the whole crew.' },
+  farm:    { name: 'Farm grow-lamps',  max: 3, room: 'farm',   desc: 'Each cell: crops grow 30% faster.' },
+  closet:  { name: 'Cleaning gear',    max: 3, room: 'closet', desc: 'Each cell: sweeping goes 35% faster.' },
+  vault:   { name: 'Vault locks',      max: 3, room: 'vault',  desc: 'Each cell: +15% room in the vault.' },
+  crew:    { name: 'Class-room racks', max: 4, desc: "Each cell: +5% damage and 5% faster abilities for everyone (powers the racks in every crew member's room)." },
 };
-export const POWER_DEFAULT = { engine: 1, shield: 1, weapons: 1, systems: 1, kitchen: 1 };
+/** Most cells a system can take: Power Racks (ship upgrade) add one to every crew room's rack every 2 levels. */
+export const powerMax = (s, k) => (POWER_SYS[k]?.max || 0) + ((POWER_SYS[k]?.room || k === 'crew') ? Math.floor((s?.up?.racks || 0) / 2) : 0);
+export const POWER_DEFAULT = { engine: 1, shield: 1, weapons: 1, systems: 1, kitchen: 1, armory: 0, farm: 0, closet: 0, vault: 0, crew: 0 };
 
 // Ship guns. The D-gun comes with the ship. The rest are found in enemy wrecks or bought at ports,
 // sit in storage, and the missile technician installs them in the weapons bay. Each one needs power.
+// `rarity`: how often one turns up (lots of the plain ones keep you alive; the fancy ones are rare finds).
+// `look`: what the turret bolted to the outside of the hull looks like.
 export const SHIP_GUNS = {
-  dgun:  { name: 'D-Gun',          power: 1, period: 5,   dmg: 18, shots: 1, cost: 0,   desc: 'The old reliable. Bubbles stop it.' },
-  flak:  { name: 'Flak Battery',   power: 1, period: 4.5, dmg: 6,  shots: 4, cost: 160, desc: 'Four quick shells. Strips bubbles fast.' },
-  burst: { name: 'Burst Cannon',   power: 2, period: 7,   dmg: 14, shots: 3, cost: 220, desc: 'Three heavy rounds in a row.' },
-  ion:   { name: 'Ion Lance',      power: 2, period: 8,   dmg: 10, shots: 1, bubbleDmg: 3, sysMul: 2.5, cost: 240, desc: 'Drains 3 bubbles per hit and fries systems.' },
-  rail:  { name: 'Rail Driver',    power: 3, period: 11,  dmg: 70, shots: 1, pierce: true, cost: 320, desc: 'Goes straight through bubbles. Huge hit, slow reload.' },
-  fire:  { name: 'Fire Gun',       power: 2, period: 9,   dmg: 8,  shots: 1, fire: true, cost: 260, trader: true, desc: 'Only from traders. Sets fires all over the room it hits: they have to put them out.' },
+  dgun:     { name: 'D-Gun',           power: 1, period: 5,   dmg: 18, shots: 1, cost: 0,   rarity: 'common',    look: 'cannon',  desc: 'The old reliable. Bubbles stop it.' },
+  pea:      { name: 'Pea Shooter',     power: 1, period: 3,   dmg: 6,  shots: 2, cost: 90,  rarity: 'common',    look: 'twin',    desc: 'Cheap and cheerful: two little pops every few seconds.' },
+  scatter:  { name: 'Scatter Gun',     power: 1, period: 5.5, dmg: 4,  shots: 5, cost: 120, rarity: 'common',    look: 'flak',    desc: 'Five pellets. Every one knocks a bubble down.' },
+  flak:     { name: 'Flak Battery',    power: 1, period: 4.5, dmg: 6,  shots: 4, cost: 160, rarity: 'uncommon',  look: 'flak',    desc: 'Four quick shells. Strips bubbles fast.' },
+  popper:   { name: 'Bubble Popper',   power: 1, period: 6,   dmg: 3,  shots: 2, bubbleDmg: 2, cost: 170, rarity: 'uncommon', look: 'needle', desc: 'Made for bubbles: every needle pops two of them.' },
+  mortar:   { name: 'Mortar',          power: 2, period: 9,   dmg: 32, shots: 1, sysMul: 1.6, cost: 210, rarity: 'uncommon', look: 'mortar', desc: 'Lobs a fat shell: wrecks the room it lands in.' },
+  burst:    { name: 'Burst Cannon',    power: 2, period: 7,   dmg: 14, shots: 3, cost: 220, rarity: 'uncommon',  look: 'triple',  desc: 'Three heavy rounds in a row.' },
+  ion:      { name: 'Ion Lance',       power: 2, period: 8,   dmg: 10, shots: 1, bubbleDmg: 3, sysMul: 2.5, cost: 240, rarity: 'rare', look: 'dish', desc: 'Drains 3 bubbles per hit and fries systems.' },
+  tesla:    { name: 'Tesla Coil',      power: 2, period: 7,   dmg: 9,  shots: 3, sysMul: 3, cost: 290, rarity: 'rare',  look: 'coil',    desc: 'Arcs of lightning that fry whatever system they touch.' },
+  fire:     { name: 'Fire Gun',        power: 2, period: 9,   dmg: 8,  shots: 1, fire: true, cost: 260, trader: true, rarity: 'rare', look: 'nozzle', desc: 'Only from traders. Sets fires all over the room it hits: they have to put them out.' },
+  napalm:   { name: 'Napalm Lobber',   power: 2, period: 10,  dmg: 10, shots: 2, fire: true, cost: 300, rarity: 'rare', look: 'nozzle', desc: 'Two blobs of burning jelly: fires everywhere they land.' },
+  rail:     { name: 'Rail Driver',     power: 3, period: 11,  dmg: 70, shots: 1, pierce: true, cost: 320, rarity: 'rare', look: 'rail', desc: 'Goes straight through bubbles. Huge hit, slow reload.' },
+  gatling:  { name: 'Gatling Battery', power: 3, period: 8,   dmg: 5,  shots: 12, cost: 380, rarity: 'epic',   look: 'gatling', desc: 'Twelve rounds in one long BRRRT. Shreds bubbles and hull alike.' },
+  drilltorp:{ name: 'Drill Torpedo',   power: 3, period: 14,  dmg: 60, shots: 1, pierce: true, sysMul: 2, cost: 420, rarity: 'epic', look: 'torpedo', desc: 'Bores straight through bubbles and deep into a room.' },
+  plasma:   { name: 'Plasma Lance',    power: 4, period: 15,  dmg: 95, shots: 1, pierce: true, bubbleDmg: 2, cost: 520, rarity: 'legendary', look: 'lance', desc: 'The big one. Ignores bubbles, then pops two more for good measure.' },
 };
+/** How likely each rarity is to turn up (deeper down the good stuff gets a bit less rare). */
+export const GUN_RARITY = {
+  common:    { w: 10,  deep: 0,    color: '#c8c0b0', name: 'common' },
+  uncommon:  { w: 5,   deep: 0.15, color: '#7cd67c', name: 'uncommon' },
+  rare:      { w: 2,   deep: 0.35, color: '#6aa8ff', name: 'rare' },
+  epic:      { w: 0.7, deep: 0.5,  color: '#d07cff', name: 'epic' },
+  legendary: { w: 0.22,deep: 0.6,  color: '#ffc840', name: 'legendary' },
+};
+/** A random gun (never the D-gun), weighted by rarity. `tier` = how deep (0-4). `not`: ids to leave out. */
+export function rollGun(rng, tier = 0, not = [], trader = false) {
+  const w = {};
+  for (const [id, G] of Object.entries(SHIP_GUNS)) {
+    if (id === 'dgun' || not.includes(id) || (G.trader && !trader)) continue;
+    const R = GUN_RARITY[G.rarity] || GUN_RARITY.common;
+    // (each rarity's share is split between its guns, so adding more rare guns doesn't make rares common)
+    const same = Object.entries(SHIP_GUNS).filter(([k, x]) => k !== 'dgun' && x.rarity === G.rarity && (!x.trader || trader)).length;
+    w[id] = R.w * (1 + R.deep * tier) / same;
+  }
+  return Object.keys(w).length ? rng.weighted(w) : 'pea';
+}
 export const GUN_SLOTS = 3;           // guns the weapons bay starts with (+1 per extra weapons bay, +1 per rack extension: up to 10)
 
 // ---------------------------------------------------------------------------
@@ -447,6 +501,23 @@ export const GEM_ORDER = Object.keys(GEMS);
 // ---------------------------------------------------------------------------
 // Food & recipes (Chef)
 export const FOODS = ['grub', 'shroom', 'fish', 'spice'];
+// The chef's own market at ports: proper ingredients (what they're good for is on the label).
+export const CHEF_FOODS = {
+  egg:    { name: 'Cave Eggs',    icon: '🥚', price: 6,  boosts: 'armor, healing' },
+  cheese: { name: 'Glow Cheese',  icon: '🧀', price: 8,  boosts: 'armor' },
+  flour:  { name: 'Rock Flour',   icon: '🌾', price: 5,  boosts: 'max health (baking)' },
+  honey:  { name: 'Worm Honey',   icon: '🍯', price: 7,  boosts: 'speed, faster abilities' },
+  meat:   { name: 'Mole Steak',   icon: '🥩', price: 10, boosts: 'damage' },
+  pepper: { name: 'Lava Peppers', icon: '🌶', price: 6,  boosts: 'trigger speed, damage' },
+  butter: { name: 'Bat Butter',   icon: '🧈', price: 5,  boosts: 'healing (everything tastes better)' },
+};
+// Galley gear: the stovetop comes with every galley. Ovens bake, grills grill: each one unlocks its recipes,
+// and stands in the galley once it's bought.
+export const KITCHEN_GEAR = {
+  stove: { name: 'Stovetop', icon: '🍳', cost: 0,   desc: 'Comes with the galley. Pan-fried and stewed meals.' },
+  oven:  { name: 'Oven',     icon: '🔥', cost: 140, desc: 'Baked meals: breads, cakes and pies (big heals, max health).' },
+  grill: { name: 'Grill',    icon: '♨',  cost: 170, desc: 'Grilled meats: the big damage meals.' },
+};
 // heal: HP the meal gives back when it lands (the better the food, the more). power: galley cells it needs.
 export const RECIPES = [
   { id: 'skewers', name: 'Fried Grub Skewers', needs: { grub: 2 }, heal: 25, power: 0, buff: { dmg: 0.25 }, side: { speed: -0.1 }, dur: 60, text: '+25% damage, a bit greasy (-10% speed)' },
@@ -455,7 +526,20 @@ export const RECIPES = [
   { id: 'chili',   name: 'Magma Chili',        needs: { grub: 1, shroom: 1, spice: 1 }, heal: 50, power: 1, buff: { cd: 0.3 }, side: { armor: -0.1 }, dur: 60, text: 'Abilities recharge 30% faster, take 10% more damage' },
   { id: 'stew',    name: 'Class-Special Stew', needs: { crops: 1, fish: 1, grub: 1 }, heal: 65, power: 1, buff: { special: 1 }, side: { speed: -0.05 }, dur: 75, text: "Boosts each class's speciality (+40%)" },
   { id: 'feast',   name: "Farmer's Feast",     needs: { crops: 2, spice: 1 }, heal: 90, power: 2, buff: { dmg: 0.2, speed: 0.15, regen: 1 }, side: {}, dur: 90, text: 'A bit of everything. Farm-fresh, no downside.' },
+  // from the chef's market (stovetop)
+  { id: 'omelette', name: 'Glow Omelette',    gear: 'stove', needs: { egg: 2, cheese: 1 }, heal: 40, power: 0, buff: { armor: 0.15 }, side: {}, dur: 70, text: 'Take 15% less damage' },
+  { id: 'buttergrub', name: 'Butter-Fried Grubs', gear: 'stove', needs: { grub: 2, butter: 1 }, heal: 55, power: 0, buff: { dmg: 0.2, regen: 1 }, side: { speed: -0.05 }, dur: 60, text: '+20% damage, a little regen (a bit heavy)' },
+  // oven
+  { id: 'bread',    name: 'Rock Bread',       gear: 'oven', needs: { flour: 2, butter: 1 }, heal: 50, power: 1, buff: { maxhp: 0.15 }, side: {}, dur: 90, text: '+15% max health' },
+  { id: 'honeycake',name: 'Honey Cakes',      gear: 'oven', needs: { flour: 2, honey: 1, egg: 1 }, heal: 60, power: 1, buff: { speed: 0.15, cd: 0.2 }, side: {}, dur: 75, text: '+15% speed, abilities 20% faster' },
+  { id: 'pie',      name: 'Dirt Farm Pie',    gear: 'oven', needs: { flour: 1, crops: 1, egg: 1 }, heal: 85, power: 1, buff: { regen: 2.5, maxhp: 0.1 }, side: {}, dur: 80, text: 'Regenerate 2.5 HP/s, +10% max health' },
+  // grill
+  { id: 'steak',    name: 'Lava Steak',       gear: 'grill', needs: { meat: 2, pepper: 1 }, heal: 55, power: 1, buff: { dmg: 0.35 }, side: { speed: -0.05 }, dur: 70, text: '+35% damage (meat sweats: -5% speed)' },
+  { id: 'kebab',    name: 'Mole Kebabs',      gear: 'grill', needs: { meat: 1, shroom: 1, pepper: 1 }, heal: 50, power: 1, buff: { rate: 0.2, dmg: 0.1 }, side: {}, dur: 65, text: 'Fire 20% faster, +10% damage' },
+  { id: 'bbq',      name: 'Core BBQ Platter', gear: 'grill', needs: { meat: 2, honey: 1, crops: 1 }, heal: 110, power: 2, buff: { dmg: 0.25, armor: 0.1, regen: 1 }, side: {}, dur: 90, text: 'The works: +25% damage, 10% armor, regen' },
 ];
+/** Which galley gear a recipe needs (the old ones are all stovetop). */
+export const recipeGear = (r) => r.gear || 'stove';
 
 // ---------------------------------------------------------------------------
 // Research (Scientist)
@@ -561,6 +645,7 @@ export const EVENT_CREATURES = [
   { id: 'tentacle',   name: 'Tentacle Thing', body: 'squid',   color: '#6a2a6a', eye: '#f0ff60', size: 1.5, hp: 120, speed: 90,  dmg: 1.4, weapon: 'harpoon' },
   { id: 'burrower',   name: 'Burrowing Worm', body: 'worm',    color: '#c08070', eye: '#101010', size: 1.7, hp: 220, speed: 110, dmg: 1.6, weapon: 'drill' },
   { id: 'strawberry', name: 'Giant Strawberry', body: 'berry', color: '#e02840', eye: '#fff0a0', size: 1.6, hp: 90,  speed: 210, dmg: 1.3, weapon: 'claws' },
+  { id: 'plasmagen',  name: 'Plasma Generator', body: 'plasmagen', color: '#60ffb0', eye: '#c080ff', size: 1.7, hp: 260, speed: 0,   dmg: 0.6, weapon: 'claws', armor: 0.2 },
   { id: 'milkshake',  name: 'Giant Milkshake', body: 'shake',  color: '#f4b8c8', eye: '#3a2020', size: 1.9, hp: 170, speed: 70,  dmg: 1.1, weapon: 'club', armor: 0.15 },
   { id: 'virus',      name: 'Screaming Virus', body: 'virus',  color: '#90e040', eye: '#ff2020', size: 0.7, hp: 14,  speed: 120, dmg: 0.6, weapon: 'claws' },
 ];

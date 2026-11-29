@@ -2,9 +2,33 @@
 // thump, explosions roll, wrenches ring, fires crackle) rather than arcade bleeps, and every one is a
 // little different each time. Sounds in the world come from where they happen: panned left/right and
 // quieter the further away they are (call at(x, y) before playing one).
-let ac = null, master = null, musicGain = null, sfxGain = null;
+let ac = null, master = null, musicGain = null, sfxGain = null, ambGain = null;
 let muted = false;
 try { muted = localStorage.getItem('doigo.muted') === '1'; } catch {}
+// volume sliders (the Esc menu): master, sound effects, music, ambience (fires, gears, the hose). 1 = normal, up to 2.
+const VOL_KEY = 'doigo.volume';
+const MASTER = 0.8, MUSIC = 0.17;
+const vol = { master: 1, sfx: 1, music: 1, amb: 1 };
+try { Object.assign(vol, JSON.parse(localStorage.getItem(VOL_KEY) || '{}')); } catch {}
+let curOut = null;   // which bus the sound being played right now goes to (null: the effects bus)
+export const getVolumes = () => ({ ...vol });
+export function setVolume(kind, v) {
+  if (!(kind in vol)) return;
+  vol[kind] = Math.max(0, Math.min(2, +v || 0));
+  try { localStorage.setItem(VOL_KEY, JSON.stringify(vol)); } catch {}
+  applyVolumes();
+}
+function applyVolumes() {
+  if (!ac) { if (themeEl) themeEl.volume = THEME_VOL * vol.music * vol.master; return; }
+  const now = ac.currentTime;
+  master.gain.setTargetAtTime(muted ? 0 : MASTER * vol.master, now, 0.03);
+  sfxGain.gain.setTargetAtTime(vol.sfx, now, 0.03);
+  ambGain.gain.setTargetAtTime(vol.amb, now, 0.03);
+  musicGain.gain.setTargetAtTime(themeUrl ? 0.0001 : MUSIC * vol.music, now, 0.03);
+  if (themeEl) themeEl.volume = Math.min(1, THEME_VOL * vol.music * vol.master);
+}
+/** Play some sounds on the ambience bus (fires crackling, gears, the hose) instead of the effects one. */
+export function ambient(fn) { const was = curOut; curOut = ambGain; try { fn(); } finally { curOut = was; } }
 const last = new Map();
 const R = Math.random;
 const jit = (v, j = 0.08) => v * (1 + (R() - 0.5) * 2 * j);
@@ -14,15 +38,16 @@ export function initAudio() {
   if (ac) { if (ac.state === 'suspended') ac.resume(); return; }
   try {
     ac = new (window.AudioContext || window.webkitAudioContext)();
-    master = ac.createGain(); master.gain.value = muted ? 0 : 0.5; master.connect(ac.destination);
+    master = ac.createGain(); master.gain.value = muted ? 0 : MASTER * vol.master; master.connect(ac.destination);
     // a gentle compressor so explosions don't flatten everything else
     const comp = ac.createDynamicsCompressor(); comp.threshold.value = -16; comp.ratio.value = 4; comp.attack.value = 0.003; comp.release.value = 0.2;
-    sfxGain = ac.createGain(); sfxGain.gain.value = 1; sfxGain.connect(comp); comp.connect(master);
-    musicGain = ac.createGain(); musicGain.gain.value = 0.12; musicGain.connect(master);
+    sfxGain = ac.createGain(); sfxGain.gain.value = vol.sfx; sfxGain.connect(comp); comp.connect(master);
+    ambGain = ac.createGain(); ambGain.gain.value = vol.amb; ambGain.connect(comp);
+    musicGain = ac.createGain(); musicGain.gain.value = MUSIC * vol.music; musicGain.connect(master);
     startMusic();
   } catch { ac = null; }
 }
-export function toggleMute() { muted = !muted; try { localStorage.setItem('doigo.muted', muted ? '1' : '0'); } catch {} if (master) master.gain.value = muted ? 0 : 0.5; if (themeEl) themeEl.muted = muted; return muted; }
+export function toggleMute() { muted = !muted; try { localStorage.setItem('doigo.muted', muted ? '1' : '0'); } catch {} if (master) master.gain.value = muted ? 0 : MASTER * vol.master; if (themeEl) themeEl.muted = muted; return muted; }
 
 // ---- recorded sounds (the old games' sfx): fetched and decoded once, then played like the synth's,
 // from wherever at() says
@@ -35,7 +60,8 @@ export function playSample(url, vol = 0.8) {
     src.playbackRate.value = 1 + (R() - 0.5) * 0.08;   // (never quite the same twice)
     const g = ac.createGain(); g.gain.value = vol * (p ? p.vol : 1);
     src.connect(g);
-    if (p?.pan && ac.createStereoPanner) { const sp = ac.createStereoPanner(); sp.pan.value = p.pan; g.connect(sp); sp.connect(sfxGain); } else g.connect(sfxGain);
+    const bus = curOut || sfxGain;
+    if (p?.pan && ac.createStereoPanner) { const sp = ac.createStereoPanner(); sp.pan.value = p.pan; g.connect(sp); sp.connect(bus); } else g.connect(bus);
     src.start();
   };
   const b = bufs.get(url);
@@ -47,7 +73,7 @@ export function playSample(url, vol = 0.8) {
 
 // ---- a themed ship's music: while you're aboard one, its game's song plays and the synth fades out
 let themeEl = null, themeUrl = null;
-const THEME_VOL = 0.3;
+const THEME_VOL = 0.4;
 function fadeEl(el, to, ms, done) {
   const from = el.volume, t0 = performance.now();
   const step = () => { const k = Math.min(1, (performance.now() - t0) / ms); el.volume = Math.max(0, Math.min(1, from + (to - from) * k)); if (k < 1) requestAnimationFrame(step); else done?.(); };
@@ -57,11 +83,11 @@ export function setThemeMusic(url) {
   if (url === themeUrl) return;
   themeUrl = url;
   if (themeEl) { const old = themeEl; fadeEl(old, 0, 900, () => { old.pause(); old.src = ''; }); themeEl = null; }
-  if (musicGain && ac) musicGain.gain.setTargetAtTime(url ? 0.0001 : 0.12, ac.currentTime, 0.4);
+  if (musicGain && ac) musicGain.gain.setTargetAtTime(url ? 0.0001 : MUSIC * vol.music, ac.currentTime, 0.4);
   if (!url) return;
   const el = new Audio(url);
   el.loop = true; el.volume = 0; el.muted = muted;
-  el.play().then(() => fadeEl(el, THEME_VOL, 1400)).catch(() => {});
+  el.play().then(() => fadeEl(el, Math.min(1, THEME_VOL * vol.music * vol.master), 1400)).catch(() => {});
   themeEl = el;
 }
 export const isMuted = () => muted;
@@ -105,8 +131,9 @@ function tone({ f = 440, f2, type = 'square', dur = 0.1, vol = 0.2, attack = 0.0
   if (filter) { const bq = ac.createBiquadFilter(); bq.type = filter; bq.frequency.setValueAtTime(f * k, t); if (f2 && isNoise) bq.frequency.exponentialRampToValueAtTime(Math.max(40, f2 * k), t + dur); if (q) bq.Q.value = q; node.connect(bq); node = bq; }
   node.connect(g);
   const p = pan ?? place?.pan ?? 0;
-  if (p && ac.createStereoPanner) { const sp = ac.createStereoPanner(); sp.pan.value = p; g.connect(sp); sp.connect(out || sfxGain); }
-  else g.connect(out || sfxGain);
+  const bus = out || curOut || sfxGain;
+  if (p && ac.createStereoPanner) { const sp = ac.createStereoPanner(); sp.pan.value = p; g.connect(sp); sp.connect(bus); }
+  else g.connect(bus);
   src.start(t, isNoise ? R() * 1.5 : 0); src.stop(t + dur + 0.02);
 }
 const nz = (o) => tone({ ...o, noise: true });
@@ -160,10 +187,29 @@ function yell({ f0 = 300, slide = 0.6, dur = 0.6, vowel = 'a', vib = 6, vibDepth
   for (const [f, q, k] of [[f1, 5, 1], [f2, 7, 0.6]]) { const bq = ac.createBiquadFilter(); bq.type = 'bandpass'; bq.frequency.value = f; bq.Q.value = q; const gg = ac.createGain(); gg.gain.value = k * 3; osc.connect(bq); bq.connect(gg); gg.connect(mix); }
   mix.connect(g);
   const p = place?.pan ?? 0;
-  if (p && ac.createStereoPanner) { const sp = ac.createStereoPanner(); sp.pan.value = p; g.connect(sp); sp.connect(sfxGain); } else g.connect(sfxGain);
+  const bus = curOut || sfxGain;
+  if (p && ac.createStereoPanner) { const sp = ac.createStereoPanner(); sp.pan.value = p; g.connect(sp); sp.connect(bus); } else g.connect(bus);
   osc.start(t); lfo.start(t); osc.stop(t + dur + 0.05); lfo.stop(t + dur + 0.05);
   if (breath) nz({ f: f2, dur: dur * 0.8, vol: vol * breath, filter: 'bandpass', q: 1.5, delay });
 }
+/** One singer in the ship's choir: a steady note with a little vibrato, on a vowel. */
+function sing(f, dur, vowel = 'a', vol = 0.06, delay = 0) {
+  if (!ac || muted) return;
+  const t = ac.currentTime + delay;
+  const osc = ac.createOscillator(); osc.type = 'sawtooth'; osc.frequency.setValueAtTime(f * 0.985, t); osc.frequency.linearRampToValueAtTime(f, t + 0.06);
+  const lfo = ac.createOscillator(), lg = ac.createGain(); lfo.frequency.value = 5 + R() * 1.2; lg.gain.value = f * 0.012; lfo.connect(lg); lg.connect(osc.frequency);
+  const g = ac.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + 0.05); g.gain.setValueAtTime(vol, t + dur * 0.75); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  const [f1, f2] = VOWELS[vowel] || VOWELS.a;
+  for (const [ff, q, k] of [[f1, 6, 1], [f2, 8, 0.5]]) { const bq = ac.createBiquadFilter(); bq.type = 'bandpass'; bq.frequency.value = ff; bq.Q.value = q; const gg = ac.createGain(); gg.gain.value = k * 3; osc.connect(bq); bq.connect(gg); gg.connect(g); }
+  g.connect(curOut || sfxGain);
+  osc.start(t); lfo.start(t); osc.stop(t + dur + 0.05); lfo.stop(t + dur + 0.05);
+}
+/** The whole choir on one syllable: a chord (semitones over the root), with an octave below. */
+function choir(root, chord, dur, vowel, vol, delay) {
+  for (const s of chord) { const f = root * Math.pow(2, s / 12); sing(f, dur, vowel, vol, delay); sing(f * 1.003, dur, vowel, vol * 0.6, delay + 0.01); }
+  sing(root / 2, dur, vowel === 'i' ? 'e' : vowel, vol * 0.9, delay);
+}
+const HALLE = ['a', 'e', 'u', 'a'];   // hal-le-lu-jah
 // each class dies in its own voice
 const DEATH_VOICE = {
   pilot: { f0: 330, vowel: 'o', slide: 0.45 }, engineer: { f0: 380, vowel: 'a', slide: 0.5 }, guard: { f0: 260, vowel: 'a', slide: 0.4 },
@@ -223,6 +269,41 @@ export const sfx = {
   nova() { for (let k = 0; k < 8; k++) tone({ f: 1800 + R() * 2400, type: 'sine', dur: 0.12, vol: 0.05, delay: k * 0.025 }); nz({ f: 5000, dur: 0.3, vol: 0.08, filter: 'highpass' }); },
   nuke() { explosion(200); tone({ f: 60, f2: 25, type: 'sine', dur: 1.6, vol: 0.3 }); nz({ f: 300, f2: 60, dur: 2, vol: 0.18, filter: 'lowpass', delay: 0.2 }); },
   coconut() { if (throttle('coco', 80)) { tone({ f: 420, f2: 300, type: 'triangle', dur: 0.06, vol: 0.12 }); nz({ f: 1200, dur: 0.05, vol: 0.08, filter: 'bandpass', q: 3 }); } },
+  /** Trying to fight with a menu open (it's in the way): a dull clank. */
+  clank() { if (!throttle('clank', 250)) return; const was = place; place = null; metal(170, 0.35, 0.14); nz({ f: 500, f2: 120, dur: 0.12, vol: 0.12, filter: 'lowpass' }); place = was; },
+  /** Healed all the way up in a bed: a contented sigh and a little chime. */
+  rested() { const was = place; place = null; yell({ f0: 260, slide: 0.7, dur: 0.7, vowel: 'a', vol: 0.06, wave: 'sine', vib: 3, breath: 0.6 }); [784, 988, 1175].forEach((f, k) => tone({ f, type: 'sine', dur: 0.5, vol: 0.05, delay: 0.35 + k * 0.12, j: 0 })); place = was; },
+  /** A room scrubbed spotless: glints, a sweep of light upward, and a short "hallelujah". */
+  hallelujah() {
+    if (!throttle('halle', 900)) return;
+    for (let k = 0; k < 7; k++) tone({ f: 2600 + R() * 2600, type: 'sine', dur: 0.18, vol: 0.035, delay: k * 0.05, j: 0 });
+    const was = place; place = null;
+    [[0, 0.22], [4, 0.14], [7, 0.14], [12, 0.7]].forEach(([s, d], k) => choir(294 * Math.pow(2, s / 12), [0, 4, 7], d + 0.06, HALLE[k], 0.018, 0.15 + [0, 0.22, 0.36, 0.5][k]));
+    place = was;
+  },
+  /** The entire ship is spotless: the whole Hallelujah Chorus (well, the bit everyone knows), full choir. */
+  chorus() {
+    const was = place; place = null;
+    const D = 294, T = 0.34;   // (D major, the old public-domain tune's key)
+    // "Hal-le-lu-jah!" ×2 (long, short, short, long), then a third time higher, then the big one
+    const phrase = (at, root, chord) => [[0, 1.5], [1.5, 0.5], [2, 1], [3, 1.6]].forEach(([b, d], k) => choir(root, chord, d * T, HALLE[k], 0.02, at + b * T));
+    phrase(0, D, [0, 4, 7]); phrase(5 * T, D * Math.pow(2, 5 / 12), [0, 4, 7]); phrase(10 * T, D * Math.pow(2, 7 / 12), [0, 4, 7, 10]);
+    [[0, 0.8], [1, 0.8], [2, 0.8], [3, 3]].forEach(([b, d], k) => choir(D * 2, [0, 4, 7], d * T * 1.4, HALLE[k], 0.024, 15 * T + b * T * 1.1));
+    for (let k = 0; k < 4; k++) tone({ f: 73, f2: 72, type: 'sine', dur: 1.2, vol: 0.12, delay: k * 5 * T, j: 0 });   // organ pedal
+    for (let k = 0; k < 18; k++) tone({ f: 2000 + R() * 4000, type: 'sine', dur: 0.25, vol: 0.025, delay: R() * 6, j: 0 });
+    place = was;
+  },
+  /** Somebody splashing about in the sea, giggling. */
+  giggle() { if (!throttle('giggle', 500)) return; const f = 500 + R() * 300; for (let k = 0; k < 4 + (R() * 3 | 0); k++) yell({ f0: f * (1 + 0.08 * Math.sin(k)), slide: 0.85, dur: 0.11, vowel: k % 2 ? 'i' : 'e', vol: 0.05, wave: 'triangle', vib: 18, vibDepth: 0.06, breath: 0.4, delay: k * 0.13 }); },
+  splash() { if (!throttle('splash', 160)) return; nz({ f: 2400, f2: 400, dur: 0.3, vol: 0.12, filter: 'lowpass' }); for (let k = 0; k < 4; k++) tone({ f: 600 + R() * 900, f2: 300, type: 'sine', dur: 0.06, vol: 0.04, delay: 0.05 + k * 0.05 }); },
+  /** A shot fizzling on a plasma shield. */
+  plasma() { if (!throttle('plasma', 120)) return; tone({ f: 120, f2: 240, type: 'sawtooth', dur: 0.25, vol: 0.06, filter: 'lowpass' }); nz({ f: 5000, f2: 2000, dur: 0.2, vol: 0.06, filter: 'bandpass', q: 2 }); },
+  /** Gold bars: a heavy, rich clunk. */
+  gold() { metal(620, 0.5, 0.07); metal(930, 0.4, 0.05); tone({ f: 140, f2: 90, type: 'sine', dur: 0.15, vol: 0.15 }); },
+  /** Their flag, ours now: a flap and a little brass. */
+  flag() { nz({ f: 900, f2: 300, dur: 0.25, vol: 0.08, filter: 'bandpass', q: 1 }); [392, 494, 587, 784].forEach((f, k) => tone({ f, type: 'sawtooth', dur: 0.2, vol: 0.05, delay: 0.15 + k * 0.1, filter: 'lowpass' })); },
+  /** A turret swinging round onto its target. */
+  servo() { if (throttle('servo', 300)) tone({ f: 300, f2: 420, type: 'square', dur: 0.12, vol: 0.02, filter: 'lowpass' }); },
   /** A secret power unlocked: a little fanfare. */
   /** A new crew member: a drum hit and a rising brass stab. */
   arrival() { explosion(30); tone({ f: 110, f2: 55, type: 'sine', dur: 0.5, vol: 0.25 }); [392, 523, 659, 784].forEach((f, k) => tone({ f, type: 'sawtooth', dur: 0.35, vol: 0.06, delay: 0.15 + k * 0.08, filter: 'lowpass' })); },
@@ -373,7 +454,7 @@ export const sfx = {
 // between sections, and every layer of the earth has its own scale, so it keeps changing.
 let intensity = 0, depth = 0, beatTimer = null, step = 0, section = 0, jukebox = 0;
 export function setIntensity(v, tier) { intensity = v; if (tier != null) depth = Math.max(0, Math.min(4, tier)); }
-/** The jukebox from a Deep City: 0 off, else which song. It plays over the calm music (a fight drowns it out). */
+/** The jukebox from a Deep City: 0 off, else which song. It replaces the ship's music, fights and all. */
 export function setJukebox(song) { jukebox = song | 0; }
 // the jukebox songs: [bass line, chord roots, swing?, beat] in semitones over A (110 Hz)
 const SONGS = [null,
@@ -381,20 +462,22 @@ const SONGS = [null,
   { name: 'Mole Disco', bass: [0, 12, 0, 12, 3, 15, 5, 17], chords: [0, 0, 3, 3, 5, 5, 3, 3], third: 3, swing: false, kick: 4, snare: [4, 12], hats: true },
   { name: 'Lava Lounge', bass: [0, 7, 10, 7, 5, 12, 3, 7], chords: [0, 0, 5, 5, 3, 3, 7, 7], third: 3, swing: false, kick: 16, snare: [10], bossa: true },
 ];
-function jukeboxTick() {
+const JB = 1.7;   // (the jukebox is louder than the background music: it's a jukebox)
+function jukeboxTick(fight) {
   const S = SONGS[jukebox]; if (!S) return false;
+  if (fight && step % 2 === 1) mtone(6000, 0.02, 'square', 0.05, true);   // a fight: hats on every off-beat
   const A = 110, bar = (step >> 4) % 8, b = step % 16;
   // bass on the beat (and the off-beat for the disco)
-  if (b % 4 === 0 || (S.hats && b % 4 === 2)) mtone(hz(A / 2, S.bass[(step >> 2) % S.bass.length]), 0.22, 'triangle', 0.22);
-  if (b % S.kick === 0) mtone(55, 0.14, 'sine', 0.45);
-  if (S.snare.includes(b)) mtone(1800, 0.08, 'square', 0.08, true);
+  if (b % 4 === 0 || (S.hats && b % 4 === 2)) mtone(hz(A / 2, S.bass[(step >> 2) % S.bass.length]), 0.22, 'triangle', 0.22 * JB);
+  if (b % (fight ? 4 : S.kick) === 0) mtone(55, 0.14, 'sine', 0.45 * JB);
+  if (S.snare.includes(b)) mtone(1800, 0.08, 'square', 0.08 * JB, true);
   if (S.hats && b % 2 === 1) mtone(7000, 0.02, 'square', 0.04, true);
   if (S.bossa && [0, 3, 6, 10, 12].includes(b)) mtone(1200, 0.03, 'square', 0.05, true);
   // chords: stabs on 2 and 4 for the swing, pads for the others
   const root = S.chords[bar], tri = [0, S.third, 7];
-  if (S.swing ? (b === 4 || b === 12) : b === 0) for (const s of tri) mtone(hz(A * 2, root + s), S.swing ? 0.25 : 1.6, S.swing ? 'square' : 'sine', S.swing ? 0.035 : 0.05);
+  if (S.swing ? (b === 4 || b === 12) : b === 0) for (const s of tri) mtone(hz(A * 2, root + s), S.swing ? 0.25 : 1.6, S.swing ? 'square' : 'sine', (S.swing ? 0.035 : 0.05) * JB);
   // a little tune on top, from the chord
-  if ((S.swing ? [0, 3, 6, 10] : [0, 6, 8, 14]).includes(b) && R() < 0.75) mtone(hz(A * 4, root + tri[(R() * 3) | 0] + (R() < 0.3 ? 12 : 0)), 0.18, 'triangle', 0.07);
+  if ((S.swing ? [0, 3, 6, 10] : [0, 6, 8, 14]).includes(b) && R() < 0.75) mtone(hz(A * 4, root + tri[(R() * 3) | 0] + (R() < 0.3 ? 12 : 0)), 0.18, 'triangle', 0.07 * JB);
   return true;
 }
 // shallow: bright minor pentatonic; deeper: darker modes; the core: tense phrygian with a flat second
@@ -421,13 +504,13 @@ function startMusic() {
       const fight = intensity > 0.5;
       // kick / pulse
       if (step % (fight ? 2 : 4) === 0) mtone(fight ? 60 : 50, 0.12, 'sine', 0.5);
-      if (fight) {
+      if (jukebox && jukeboxTick(fight)) {
+        // (the jukebox is playing: it replaces the ship's own music)
+      } else if (fight) {
         if (step % 4 === 2) mtone(200, 0.05, 'square', 0.12, true);        // snare-ish
         if (step % 2 === 1 && R() < 0.7) mtone(6000, 0.02, 'square', 0.05, true); // hats
         if (step % 4 === 0) mtone(hz(root, scale[[0, 0, 3, 4][section] % scale.length]), 0.18, 'sawtooth', 0.12); // bass line
         if (section % 2 === 1 && step % 2 === 0) mtone(hz(root * 4, scale[motif[(step / 2) % motif.length | 0] % scale.length]), 0.1, 'square', 0.05);
-      } else if (jukeboxTick()) {
-        // (the jukebox is playing: it replaces the calm music)
       } else {
         // calm: a slow melody from the motif, sometimes a soft chord
         if (step % 8 === 0) mtone(hz(root * 2, scale[motif[(step / 8) % motif.length | 0] % scale.length]), 0.7, 'triangle', 0.2);
@@ -435,7 +518,7 @@ function startMusic() {
         if (section === 3 && step % 4 === 2 && R() < 0.4) mtone(hz(root * 8, scale[(R() * scale.length) | 0]), 0.15, 'triangle', 0.04);
       }
     }
-    beatTimer = setTimeout(tick, intensity > 0.5 ? 140 - depth * 6 : jukebox ? (jukebox === 3 ? 150 : jukebox === 2 ? 118 : 135) : 260 - depth * 10);
+    beatTimer = setTimeout(tick, jukebox && SONGS[jukebox] ? (jukebox === 3 ? 150 : jukebox === 2 ? 118 : 135) : intensity > 0.5 ? 140 - depth * 6 : 260 - depth * 10);
   };
   tick();
 }

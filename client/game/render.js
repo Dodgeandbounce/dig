@@ -1,11 +1,12 @@
 // Draws the game: dirt, both ships, doors, breaches, gadgets, foxes, enemies, effects,
 // fog of war, and the pilot's tunnel view.
-import { T, TILE, MAP_W, MAP_H, ROOMS, SLOT_W, SLOT_H, CLASSES, GEMS, TILE_HP } from '../shared/sim/data.js';
+import { T, TILE, MAP_W, MAP_H, ROOMS, SLOT_W, SLOT_H, CLASSES, GEMS, TILE_HP, SHIP_GUNS, GUN_RARITY } from '../shared/sim/data.js';
 import { idx, rw, rh } from '../shared/sim/grid.js';
 import { isBehind } from '../shared/sim/combat.js';
 import { drawCrew, drawMob, drawStation, drawRoomDecor, drawFurniture, shade, roundRect } from './sprites.js';
 import { furniturePlaces } from '../shared/sim/classes.js';
-import { drawDisplayRoom } from './themes.js';
+import { drawDisplayRoom, drawFlag } from './themes.js';
+import { ourMounts, theirMounts, mountFor } from '../shared/sim/turrets.js';
 import { createDebris } from './debris.js';
 // (T.SAND is the island's beach)
 
@@ -24,6 +25,8 @@ export function createRenderer(canvas) {
   const ripples = []; // dog sense
   const tracers = []; // ship-to-ship fire
   let flash = 0, flashColor = '255,60,40';
+  const halos = [];   // a room scrubbed spotless: a column of blue light rising, and glints
+  let blessGlow = 0;  // the whole ship spotless: it glows bright blue (then a soft glow while the blessing lasts)
   // Lighting: everything is dark except what you can see (line of sight from your fox, like the
   // old top-down shooters), lit up further by muzzle flashes, explosions, fires and consoles.
   const lights = [];                 // short-lived: { x, y, r, a, col, life, max }
@@ -100,6 +103,13 @@ export function createRenderer(canvas) {
         texts.push(txt(e.x, e.y - 30, 'CRASH!', '#ffd0e0', 1.3, 16));
         break;
       }
+      case 'roomclean': { const r = g?.rooms?.[e.room]; if (r) halos.push({ x0: r.x0 * TILE, y0: r.y0 * TILE, w: rw(r) * TILE, h: rh(r) * TILE, life: 1.8, max: 1.8 }); light(e.x, e.y, 260, 1, '120,200,255', 0.6); texts.push(txt(e.x, e.y - 20, '✨ SPOTLESS ✨', '#bfe8ff', 1.6, 15)); break; }
+      case 'blessing': blessGlow = 1; flash = 0.8; flashColor = '120,190,255'; if (g?.box) { const B = g.box; for (let k = 0; k < 90; k++) parts.push(p((B.x0 + R() * (B.x1 - B.x0)) * TILE, (B.y0 + R() * (B.y1 - B.y0)) * TILE, (R() - .5) * 40, -60 - R() * 120, 1.6 + R(), R() < .5 ? '#bfe8ff' : '#ffffff', 3)); } break;
+      case 'splash': for (let k = 0; k < (e.small ? 4 : 12); k++) { const a = -Math.PI / 2 + (R() - .5) * 2.4, s = 50 + R() * (e.small ? 60 : 140); parts.push(p(e.x, e.y, Math.cos(a) * s, Math.sin(a) * s, 0.5, R() < .5 ? '#bfe8ff' : '#ffffff', 2.5, true)); } break;
+      case 'giggle': texts.push(txt(e.x + (R() - .5) * 20, e.y - 34, R() < .5 ? 'hee hee!' : 'tee hee!', '#ffe0f0', 1, 11)); break;
+      case 'plasmadown': light(e.x, e.y, 300, 1, '150,255,190', 0.6); for (let k = 0; k < 40; k++) { const a = R() * 7, s = 60 + R() * 220; parts.push(p(e.x, e.y, Math.cos(a) * s, Math.sin(a) * s, 0.7, R() < .5 ? '#c080ff' : '#80ffc0', 3)); } texts.push(txt(e.x, e.y - 40, '⚡ SHIELD DOWN ⚡', '#a0ffd0', 1.8, 16)); break;
+      case 'gold': for (let k = 0; k < 16; k++) { const a = R() * 7, s = 60 + R() * 120; parts.push(p(e.x, e.y, Math.cos(a) * s, Math.sin(a) * s - 60, 0.8, R() < .5 ? '#ffd84a' : '#fff4b0', 3, true)); } light(e.x, e.y, 160, 0.9, '255,216,74', 0.3); break;
+      case 'flag': parts.push({ ring: true, x: e.x, y: e.y, r: 6, R: 70, life: 0.6, max: 0.6, color: '255,216,74' }); break;
       case 'hiss': for (let k = 0; k < 6; k++) parts.push(p(e.x + (R() - .5) * 16, e.y, (R() - .5) * 30, -50 - R() * 50, 0.9, 'rgba(235,235,245,.55)', 5 + R() * 3)); break;
       case 'wave': parts.push({ ring: true, x: e.x, y: e.y, r: 12, R: e.r, life: 0.6, max: 0.6, color: '120,200,255' }); for (let k = 0; k < 30; k++) { const a = R() * 7, s = e.r * (1 + R()); parts.push(p(e.x, e.y, Math.cos(a) * s, Math.sin(a) * s, 0.5, R() < .5 ? '#a0d8ff' : '#e0f4ff', 4)); } break;
       case 'nova': parts.push({ ring: true, x: e.x, y: e.y, r: 10, R: e.r, life: 0.5, max: 0.5, color: '190,240,255' }); light(e.x, e.y, e.r * 1.5, 0.7, '170,230,255', 0.3); for (let k = 0; k < 24; k++) { const a = R() * 7, s = e.r * 1.6 * R(); parts.push(p(e.x, e.y, Math.cos(a) * s, Math.sin(a) * s, 0.6, '#d8f4ff', 2.5)); } break;
@@ -120,7 +130,7 @@ export function createRenderer(canvas) {
       case 'fixed': texts.push(txt(e.x, e.y - 10, 'fixed!', '#7cc46a', 1, 11)); break;
       case 'sweep': parts.push(p(e.x, e.y, (R() - .5) * 60, -40, 0.4, '#b0a080', 3)); break;
       case 'impact': flash = 0.5; flashColor = '255,80,40'; cam.shake = Math.min(16, cam.shake + 8); break;
-      case 'dfire': tracers.push({ who: e.who, w: e.w, gun: e.gun, from: e.from, blocked: e.blocked, miss: e.miss, room: e.room, delay: e.delay || 0, life: e.w === 'missile' ? 1.2 : 0.8, max: e.w === 'missile' ? 1.2 : 0.8 }); if (e.who === 'them' && !e.blocked && !e.miss) { flash = 0.25; cam.shake += 4; } break;
+      case 'dfire': tracers.push({ who: e.who, w: e.w, gun: e.gun, from: e.from, blocked: e.blocked, plasma: e.plasma, mi: e.mi, miss: e.miss, room: e.room, delay: e.delay || 0, life: e.w === 'missile' ? 1.2 : 0.8, max: e.w === 'missile' ? 1.2 : 0.8 }); if (e.who === 'them' && !e.blocked && !e.miss) { flash = 0.25; cam.shake += 4; } break;
       case 'shipdie': cam.shake = 20; flash = 0.6; flashColor = '255,200,120'; break;
       case 'bossdie': cam.shake = 30; flash = 1; flashColor = '255,240,180'; break;
       case 'gameover': flash = 1; flashColor = '0,0,0'; break;
@@ -327,11 +337,17 @@ export function createRenderer(canvas) {
         case T.RUBBLE: { const room = g.rooms[ri]; ctxs.fillStyle = room ? shade(ROOMS[room.type]?.color || '#333', -10) : '#2a2622'; ctxs.fillRect(px, py, TILE, TILE);
           ctxs.fillStyle = '#6a625a'; for (let k = 0; k < 5; k++) ctxs.fillRect(px + ((k * 13 + x * 7) % 26), py + ((k * 17 + y * 5) % 26), 5, 4);
           const prog = g.rebuild?.get(i); if (prog) { ctxs.fillStyle = '#7cc46a'; ctxs.fillRect(px + 2, py + TILE - 5, (TILE - 4) * Math.min(1, prog / 60), 3); } break; }
+        case T.SEA: { // the shallows: lighter, clear water over sand, little waves
+          ctxs.fillStyle = 'rgba(70,170,210,.55)'; ctxs.fillRect(px, py, TILE, TILE);
+          const ph = Math.sin(t * 1.8 + x * 0.6 + y * 0.4);
+          ctxs.strokeStyle = 'rgba(255,255,255,.22)'; ctxs.lineWidth = 1.5; ctxs.beginPath(); ctxs.moveTo(px + 4 + ph * 3, py + 14); ctxs.quadraticCurveTo(px + 14 + ph * 3, py + 9, px + 24 + ph * 3, py + 14); ctxs.stroke();
+          break;
+        }
         case T.SAND: { // the beach: warm sand, a few shells, foam where it meets the sea
           ctxs.fillStyle = (x * 7 + y * 3) % 5 ? '#e8d09a' : '#e2c88e'; ctxs.fillRect(px, py, TILE, TILE);
           ctxs.fillStyle = 'rgba(190,150,90,.35)'; ctxs.fillRect(px + ((x * 13 + y * 7) % 24) + 2, py + ((x * 5 + y * 11) % 24) + 2, 3, 2);
           if ((x * 31 + y * 17) % 23 === 0) { ctxs.fillStyle = '#fff4e8'; ctxs.beginPath(); ctxs.arc(px + 16, py + 16, 3, 0, Math.PI); ctxs.fill(); }
-          for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (G.get(x + dx, y + dy) === T.VOID) {
+          for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (G.get(x + dx, y + dy) === T.VOID || G.get(x + dx, y + dy) === T.SEA) {
             const w = 3 + Math.sin(t * 2 + x * 0.7 + y * 0.5) * 2;
             ctxs.fillStyle = 'rgba(255,255,255,.55)';
             if (dx) ctxs.fillRect(dx > 0 ? px + TILE - w : px, py, w, TILE); else ctxs.fillRect(px, dy > 0 ? py + TILE - w : py, TILE, w);
@@ -383,6 +399,8 @@ export function createRenderer(canvas) {
       if (room.owner === 'us' && room.type === 'bridge') drawBridgeWindow(ctxs, g, room, t);
       // their flag, in its display room (a themed ship's is its game's colours and crew)
       if (room.type === 'display') drawDisplayRoom(ctxs, room, g.enemyShips?.find((s) => s.id === room.esId), t, TILE);
+      // our trophies: the flags we've stolen, hung along the crew quarters' back wall (or the bottom of the farm)
+      if (room.owner === 'us' && g.ship.flags?.length && room === trophyRoom(g)) drawTrophies(ctxs, room, g.ship.flags);
       if (room.sys || room.type === 'core' || room.type === 'pod') {
         const active = me && Math.hypot(me.x - room.station.x, me.y - room.station.y) < 46;
         const broken = room.sys && room.sys.hp <= 0;
@@ -470,6 +488,11 @@ export function createRenderer(canvas) {
         if (rk > 0) { // gun kick: pushed back a couple of pixels for a moment
           const ox = Math.cos(a.facing || 0) * rk * 30, oy = Math.sin(a.facing || 0) * rk * 30;
           ctxs.save(); ctxs.translate(-ox, -oy); drawCrew(ctxs, a, t, { own: a === me }); ctxs.restore();
+        } else if (a.swimming) { // in the sea: just the top half bobs above the water, ripples round it
+          const bob = Math.sin(t * 3 + a.id) * 2;
+          ctxs.save(); ctxs.beginPath(); ctxs.rect(a.x - 40, a.y - 60, 80, 60 + 2); ctxs.clip();
+          drawCrew(ctxs, { ...a, y: a.y + 6 + bob }, t, { own: a === me }); ctxs.restore();
+          for (let k = 0; k < 2; k++) { const rr = ((t * 14 + k * 9 + a.id) % 18) + 10; ctxs.strokeStyle = `rgba(255,255,255,${0.5 - rr / 40})`; ctxs.lineWidth = 1.5; ctxs.beginPath(); ctxs.ellipse(a.x, a.y + 4, rr, rr * 0.4, 0, 0, 7); ctxs.stroke(); }
         } else drawCrew(ctxs, a, t, { own: a === me });
         continue;
       }
@@ -561,6 +584,20 @@ export function createRenderer(canvas) {
       ctxs.fillText(left.toFixed(1), c.x + c.r + 12, c.y - c.r - 4);
       if (inWall) { ctxs.font = 'bold 9px system-ui'; ctxs.fillStyle = '#ffb0b0'; ctxs.fillText('IN A WALL', c.x, c.y + c.r + 16); }
     }
+    // the janitor: a little green arrow to the nearest bit of dirt or grime (handy for the ones off-screen)
+    if (me?.cls === 'mrclean' && me.alive) {
+      let best = null, bd = Infinity;
+      for (const o of g.objs) if (o.kind === 'mess') { const d = (o.x - me.x) ** 2 + (o.y - me.y) ** 2; if (d < bd) { bd = d; best = o; } }
+      const d = Math.sqrt(bd);
+      if (best && d > 46) {
+        const a = Math.atan2(best.y - me.y, best.x - me.x), rr = Math.min(58, d - 14);
+        ctxs.save(); ctxs.translate(me.x + Math.cos(a) * rr, me.y + Math.sin(a) * rr); ctxs.rotate(a);
+        ctxs.fillStyle = `rgba(90,255,130,${0.65 + 0.3 * Math.sin(t * 6)})`; ctxs.strokeStyle = 'rgba(10,60,20,.8)'; ctxs.lineWidth = 1.5;
+        ctxs.beginPath(); ctxs.moveTo(11, 0); ctxs.lineTo(-5, -7); ctxs.lineTo(-1, 0); ctxs.lineTo(-5, 7); ctxs.closePath(); ctxs.fill(); ctxs.stroke();
+        ctxs.restore();
+        ctxs.font = 'bold 8px system-ui'; ctxs.textAlign = 'center'; ctxs.fillStyle = '#8affa8'; ctxs.fillText(`dirt ${Math.round(d / TILE)}m`, me.x + Math.cos(a) * (rr + 16), me.y + Math.sin(a) * (rr + 16));
+      }
+    }
     // 013: an arrow pointing the way to the mark
     if (me?.cls === 'agent' && me.alive) {
       const mark = g.mobs.find((m) => m.alive && m.marked);
@@ -574,6 +611,28 @@ export function createRenderer(canvas) {
           ctxs.font = '9px system-ui'; ctxs.textAlign = 'center'; ctxs.fillStyle = '#f4c542'; ctxs.fillText(`MARK ${Math.round(d / TILE)}m`, me.x + Math.cos(a) * (rr + 18), me.y + Math.sin(a) * (rr + 18));
         }
       }
+    }
+
+    // a room scrubbed spotless: light rises up through it, glints sparkle (and the choir sings, in the audio)
+    for (const h of halos) {
+      h.life -= dt;
+      const k = 1 - h.life / h.max, a = Math.max(0, Math.min(1, h.life / h.max * 1.5));
+      const yy = h.y0 + h.h * (1 - k * 1.4);
+      const gr = ctxs.createLinearGradient(0, yy - 80, 0, yy + 80);
+      gr.addColorStop(0, 'rgba(120,200,255,0)'); gr.addColorStop(0.5, `rgba(150,215,255,${0.45 * a})`); gr.addColorStop(1, 'rgba(120,200,255,0)');
+      ctxs.fillStyle = gr; ctxs.fillRect(h.x0, Math.max(h.y0, yy - 80), h.w, 160);
+      for (let n = 0; n < 6; n++) { // glints: little four-pointed stars
+        const gx = h.x0 + ((n * 97 + Math.floor(k * 6) * 31) % h.w), gy = h.y0 + ((n * 61 + Math.floor(k * 6) * 17) % h.h), s = 3 + 5 * Math.abs(Math.sin(t * 9 + n));
+        ctxs.strokeStyle = `rgba(255,255,255,${a})`; ctxs.lineWidth = 1.5; ctxs.beginPath(); ctxs.moveTo(gx - s, gy); ctxs.lineTo(gx + s, gy); ctxs.moveTo(gx, gy - s); ctxs.lineTo(gx, gy + s); ctxs.stroke();
+      }
+    }
+    for (let k = halos.length - 1; k >= 0; k--) if (halos[k].life <= 0) halos.splice(k, 1);
+    // the blessing: the whole ship glows blue (bright at first, then softly while it lasts)
+    if (g.box && (blessGlow > 0 || g.blessing?.left > 0)) {
+      const B = g.box, a = Math.max(blessGlow * 0.45, g.blessing?.left > 0 ? 0.06 + 0.03 * Math.sin(t * 2) : 0);
+      ctxs.fillStyle = `rgba(110,180,255,${a})`; ctxs.fillRect(B.x0 * TILE, B.y0 * TILE, (B.x1 - B.x0 + 1) * TILE, (B.y1 - B.y0 + 1) * TILE);
+      ctxs.strokeStyle = `rgba(170,220,255,${Math.min(0.9, a * 2.5)})`; ctxs.lineWidth = 6; ctxs.strokeRect(B.x0 * TILE - 4, B.y0 * TILE - 4, (B.x1 - B.x0 + 1) * TILE + 8, (B.y1 - B.y0 + 1) * TILE + 8);
+      blessGlow = Math.max(0, blessGlow - dt * 0.18);
     }
 
     // floating texts
@@ -1215,7 +1274,14 @@ export function createRenderer(canvas) {
       case 'tnt': c.fillStyle = '#c02020'; for (let k = -1; k <= 1; k++) c.fillRect(o.x + k * 5 - 2, o.y - 8, 4, 16); c.fillStyle = '#fff'; c.font = 'bold 10px system-ui'; c.textAlign = 'center'; c.fillText(Math.ceil(o.t), o.x, o.y - 14); break;
       case 'cloud': { const col = o.sub === 'poison' ? '160,80,230' : o.sub === 'acid' ? '190,240,60' : o.sub === 'buff' ? '255,210,80' : '180,180,180'; for (let k = 0; k < 5; k++) { c.fillStyle = `rgba(${col},${0.12 * Math.min(1, o.t)})`; c.beginPath(); c.arc(o.x + Math.sin(t + k * 1.3) * 20, o.y + Math.cos(t * 0.8 + k) * 16, o.r * 0.6, 0, 7); c.fill(); } break; }
       case 'crate':
-        if (o.island || o.heavy) { // a treasure chest (island) or a heavy strongbox (their vault)
+        if (o.gold) { // a chest of gold bars: lid propped open, the bars stacked inside, glinting
+          c.fillStyle = '#6a3a1a'; c.fillRect(o.x - 15, o.y - 6, 30, 16);
+          c.fillStyle = '#4a2810'; c.fillRect(o.x - 15, o.y - 16, 30, 8);
+          for (let k = 0; k < Math.min(6, o.bars || 6); k++) { const bx = o.x - 12 + (k % 3) * 8, by = o.y - 7 - Math.floor(k / 3) * 4; c.fillStyle = '#e8b830'; c.fillRect(bx, by, 7, 4); c.fillStyle = '#fff0a0'; c.fillRect(bx + 1, by, 5, 1); }
+          c.fillStyle = '#c8962a'; c.fillRect(o.x - 15, o.y - 1, 30, 2); c.fillRect(o.x - 2, o.y - 3, 4, 5);
+          if (Math.sin(t * 4 + o.x) > 0.5) { c.fillStyle = '#ffffff'; c.fillRect(o.x - 4 + Math.sin(t) * 8, o.y - 12, 2, 2); }
+          light(o.x, o.y, 70, 0.5, '255,210,80', 0.02);
+        } else if (o.island || o.heavy) { // a treasure chest (island) or a heavy strongbox (their vault)
           c.fillStyle = o.island ? '#8a5a2a' : '#5a5a60'; c.fillRect(o.x - 12, o.y - 8, 24, 16);
           c.fillStyle = o.island ? '#a06a30' : '#6a6a72'; c.fillRect(o.x - 12, o.y - 10, 24, 6);
           c.fillStyle = '#e0b030'; c.fillRect(o.x - 12, o.y - 4, 24, 2); c.fillRect(o.x - 2, o.y - 6, 4, 6);
@@ -1282,7 +1348,7 @@ export function createRenderer(canvas) {
       case 'cube': c.fillStyle = '#fff'; c.fillRect(q.x - 4, q.y - 4, 8, 8); break;
       case 'jar': case 'bomb': case 'lob': {
         c.fillStyle = 'rgba(0,0,0,.3)'; c.beginPath(); c.ellipse(q.x, q.y + 3, 4, 2, 0, 0, 7); c.fill();
-        c.fillStyle = q.kind === 'bomb' ? '#222' : q.jar === 'acid' ? '#c0f040' : q.jar === 'explosive' ? '#ff6020' : q.jar === 'buff' ? '#f4c542' : '#a050e0';
+        c.fillStyle = q.sub === 'grenade' ? '#4a5a2a' : q.sub === 'coconut' ? '#6a4a2a' : q.kind === 'bomb' ? '#222' : q.jar === 'acid' ? '#c0f040' : q.jar === 'explosive' ? '#ff6020' : q.jar === 'buff' ? '#f4c542' : '#a050e0';
         c.beginPath(); c.arc(q.x, q.y - (q.z || 0), 5, 0, 7); c.fill(); break;
       }
       case 'bubble':
@@ -1433,21 +1499,131 @@ export function createRenderer(canvas) {
     c.fillStyle = '#ffe0e0'; c.beginPath(); c.arc(16, 0, 2.5, 0, 7); c.fill();
     c.restore();
   }
+  function trophyRoom(g) {
+    return g.rooms.find((r) => r.owner === 'us' && r.type === 'quarters' && !r.gone) || g.rooms.find((r) => r.owner === 'us' && r.type === 'farm' && !r.gone) || null;
+  }
+  function drawTrophies(c, room, flags) {
+    const farm = room.type === 'farm';
+    const W = rw(room) * TILE, x0 = room.x0 * TILE + 40, y = farm ? (room.y0 + rh(room)) * TILE - 46 : room.y0 * TILE + 36;
+    const per = Math.max(1, Math.floor((W - 80) / 34));
+    flags.forEach((f, i) => {
+      const row = Math.floor(i / per), col = i % per;
+      c.save(); c.translate(x0 + col * 34, y + row * 30 * (farm ? -1 : 1)); c.scale(0.38, 0.38);
+      drawFlag(c, 0, 0, f, t + i, false);
+      c.restore();
+    });
+    c.fillStyle = 'rgba(255,216,74,.7)'; c.font = 'bold 8px system-ui'; c.textAlign = 'left';
+    c.fillText(`🏴 ${flags.length} STOLEN FLAG${flags.length > 1 ? 'S' : ''}`, x0 - 10, farm ? y + 34 : y - 16);
+  }
+  // ---- turrets: every gun is bolted to the outside of its hull, swings onto its target, and kicks when it fires
+  const turretA = new Map(), tRecoil = new Map();
+  const tkey = (who, esId, mi) => (who === 'us' ? 'us' : esId) + ':' + mi;
+  function turretAim(g, who, es) {
+    if (who === 'us') {
+      const r = g.rooms[g.ship.missileTarget];
+      if (r && r.station && (g.enemyShips || []).some((s) => s.id === r.esId && s.docked && !s.gone)) return r.station;
+      const f = (g.enemyShips || []).find((s) => s.docked && !s.gone && !s.done);
+      return f ? domeOf(g, 'them', f) && { x: domeOf(g, 'them', f).cx, y: domeOf(g, 'them', f).cy } : null;
+    }
+    const r = g.rooms[es.tgt];
+    if (r && r.owner === 'us' && r.station) return r.station;
+    const d = domeOf(g, 'us'); return d ? { x: d.cx, y: d.cy } : null;
+  }
+  function drawTurrets(c, g, dt) {
+    const fighting = g.phase === 'encounter' || g.phase === 'aftermath';
+    const sets = [['us', null, ourMounts(g)]];
+    for (const es of g.enemyShips || []) if (es.docked && !es.gone && es.kind !== 'pod' && es.kind !== 'derelict') sets.push(['them', es, theirMounts(g, es)]);
+    for (const [who, es, list] of sets) {
+      const aim = fighting ? turretAim(g, who, es) : null;
+      for (const m of [...list, list.m]) {
+        if (!m) continue;
+        const key = tkey(who, es?.id, m.i);
+        const rest = m.up ? -Math.PI / 2 : Math.PI / 2;
+        // a dead turret droops; a live one swings toward whatever it's aiming at
+        const want = !m.on ? rest + (m.up ? 0.9 : -0.9) : aim ? Math.atan2(aim.y - m.y, aim.x - m.x) : rest;
+        let a = turretA.get(key) ?? rest;
+        let da = Math.atan2(Math.sin(want - a), Math.cos(want - a));
+        a += da * Math.min(1, dt * (m.on ? 4 : 1.5));
+        turretA.set(key, a);
+        const rc = tRecoil.get(key) || 0;
+        if (rc > 0) tRecoil.set(key, Math.max(0, rc - dt * 4));
+        drawTurret(c, m, a, rc, who === 'them', !m.on);
+        if (!m.on && Math.random() < dt * 3) parts.push({ ...p(m.x + (Math.random() - .5) * 8, m.y, (Math.random() - .5) * 20, -20 - Math.random() * 20, 1.4, 'rgba(60,60,60,.5)', 6), smoke: true });
+        if (!m.on && Math.random() < dt * 0.8) parts.push(p(m.x, m.y, (Math.random() - .5) * 80, (Math.random() - .5) * 80, 0.3, '#ffd060', 2));
+      }
+    }
+  }
+  /** One turret: a base on the hull and its barrels (every gun looks different), pointing along `a`. */
+  function drawTurret(c, m, a, rc, enemy, dead) {
+    const G = SHIP_GUNS[m.id] || {}, look = m.launcher ? 'launcher' : G.look || 'cannon';
+    const metal = dead ? '#3a3634' : enemy ? '#8a5a48' : '#9aa6b2', dark = dead ? '#262321' : enemy ? '#4a2a20' : '#4a5560';
+    const ring = dead ? '#2a2422' : !enemy && G.rarity && G.rarity !== 'common' ? (GUN_RARITY[G.rarity]?.color || '#ccc') : dark;
+    c.save(); c.translate(m.x, m.y); c.scale(1.5, 1.5);   // (big enough to see what each one is)
+    // the base: a half-dome on the hull plate
+    c.fillStyle = dark; c.beginPath(); c.arc(0, 0, 11, 0, 7); c.fill();
+    c.strokeStyle = ring; c.lineWidth = 2.5; c.beginPath(); c.arc(0, 0, 10, 0, 7); c.stroke();
+    c.rotate(a); c.translate(-rc * 6, 0);
+    c.fillStyle = metal; c.strokeStyle = dark; c.lineWidth = 1;
+    const bar = (y, len, w) => { c.fillRect(4, y - w / 2, len, w); c.strokeRect(4, y - w / 2, len, w); };
+    switch (look) {
+      case 'twin': bar(-3, 15, 3); bar(3, 15, 3); break;
+      case 'flak': for (const y of [-4.5, -1.5, 1.5, 4.5]) bar(y, 11, 2.2); break;
+      case 'needle': bar(0, 22, 2); c.beginPath(); c.arc(8, 0, 4, 0, 7); c.fill(); c.fillStyle = '#9fe8ff'; c.fillRect(24, -1, 3, 2); break;
+      case 'mortar': c.fillRect(2, -6, 12, 12); c.strokeRect(2, -6, 12, 12); c.fillStyle = '#111'; c.fillRect(12, -4, 3, 8); break;
+      case 'triple': for (const y of [-4, 0, 4]) bar(y, 16, 3); break;
+      case 'dish': c.beginPath(); c.arc(4, 0, 10, -1.2, 1.2); c.lineWidth = 3; c.strokeStyle = metal; c.stroke(); c.fillStyle = dead ? '#444' : '#80d0ff'; c.beginPath(); c.arc(12, 0, 2.5, 0, 7); c.fill(); bar(0, 8, 2); break;
+      case 'coil': bar(0, 14, 4); c.strokeStyle = dead ? '#555' : '#d0a040'; c.lineWidth = 1.5; c.beginPath(); for (let k = 0; k <= 6; k++) c.lineTo(5 + k * 2, k % 2 ? -4 : 4); c.stroke(); c.fillStyle = dead ? '#444' : `rgba(160,200,255,${0.6 + 0.4 * Math.sin(t * 20)})`; c.beginPath(); c.arc(20, 0, 3.5, 0, 7); c.fill(); break;
+      case 'nozzle': bar(0, 13, 6); c.fillStyle = dark; c.fillRect(15, -4, 4, 8); if (!dead) { c.fillStyle = `rgba(255,140,40,${0.5 + 0.4 * Math.sin(t * 17)})`; c.beginPath(); c.arc(21, 0, 2.5, 0, 7); c.fill(); } break;
+      case 'rail': bar(-3.5, 24, 2.4); bar(3.5, 24, 2.4); if (!dead) { c.fillStyle = `rgba(120,200,255,${0.25 + 0.2 * Math.sin(t * 9)})`; c.fillRect(6, -2, 22, 4); } break;
+      case 'gatling': { const spin = t * (rc > 0 ? 40 : 2); for (let k = 0; k < 4; k++) { const y = Math.sin(spin + k * 1.57) * 4; bar(y, 17, 2); } c.fillStyle = dark; c.fillRect(4, -6, 4, 12); break; }
+      case 'torpedo': c.fillRect(2, -5, 16, 10); c.strokeRect(2, -5, 16, 10); c.fillStyle = dead ? '#555' : '#c0c0c8'; c.beginPath(); c.moveTo(18, -5); c.lineTo(25, 0); c.lineTo(18, 5); c.fill(); break;
+      case 'lance': bar(0, 28, 5); if (!dead) { c.fillStyle = `rgba(200,120,255,${0.5 + 0.4 * Math.sin(t * 12)})`; c.fillRect(8, -1.5, 24, 3); c.beginPath(); c.arc(32, 0, 3.5, 0, 7); c.fill(); } break;
+      case 'launcher': c.fillRect(-2, -7, 16, 14); c.strokeRect(-2, -7, 16, 14); c.fillStyle = dead ? '#444' : enemy ? '#8a3a2a' : '#e04020'; for (const y of [-3.5, 3.5]) { c.beginPath(); c.moveTo(14, y - 2.5); c.lineTo(19, y); c.lineTo(14, y + 2.5); c.fill(); } break;
+      default: bar(0, 18, 6); c.fillStyle = dark; c.fillRect(19, -4, 3, 8);
+    }
+    c.restore();
+    if (dead) { c.fillStyle = `rgba(255,60,40,${0.4 + 0.4 * Math.sin(t * 6 + m.x)})`; c.beginPath(); c.arc(m.x, m.y, 2.2, 0, 7); c.fill(); }
+  }
+  /** A thieves' ship's plasma shield: a crackling green-violet shell that stops every gun and missile. */
+  function plasmaDome(g, es) { const d = domeOf(g, 'them', es); return d && { ...d, rx: d.rx + 34, ry: d.ry + 34 }; }
+  function drawPlasma(c, g) {
+    for (const es of g.enemyShips || []) {
+      if (!es.docked || es.gone || !(es.plasma > 0)) continue;
+      const d = plasmaDome(g, es); if (!d) continue;
+      c.save();
+      for (let k = 0; k < 3; k++) {
+        c.strokeStyle = `rgba(${k === 1 ? '190,90,255' : '90,255,170'},${0.25 + 0.15 * Math.sin(t * 5 + k)})`; c.lineWidth = 3 - k * 0.6;
+        c.beginPath();
+        for (let s = 0; s <= 64; s++) { const an = s / 64 * Math.PI * 2, j = 1 + 0.012 * Math.sin(an * 9 + t * 7 + k * 2); c.lineTo(d.cx + Math.cos(an) * d.rx * j, d.cy + Math.sin(an) * d.ry * j); }
+        c.stroke();
+      }
+      c.fillStyle = 'rgba(120,255,190,.05)'; c.beginPath(); c.ellipse(d.cx, d.cy, d.rx, d.ry, 0, 0, 7); c.fill();
+      c.restore();
+    }
+  }
   function drawTracers(c, g, dt) {
     drawDomes(c, g);
+    drawPlasma(c, g);
+    drawTurrets(c, g, dt);
     const ourW = g.rooms.find((r) => r.owner === 'us' && r.type === 'weapons');
     for (const tr of tracers) {
       if (tr.delay > 0) { tr.delay -= dt; continue; }
+      if (!tr.fired) {   // (the turret kicks back and flashes the moment it fires)
+        tr.fired = true;
+        if (tr.mi != null) tRecoil.set(tkey(tr.who, tr.who === 'us' ? null : tr.from, tr.mi), 1);
+      }
       tr.life -= dt;
       const es = tr.who === 'them' ? (g.enemyShips || []).find((s) => s.id === tr.from) : (tr.room != null && g.rooms[tr.room] ? (g.enemyShips || []).find((s) => s.id === g.rooms[tr.room].esId) : g.enemyShip);
       if (!es || es.gone || !es.docked) continue;
       const theirW = es.rooms.map((i) => g.rooms[i]).find((r) => r && r.type === 'weapons') || g.rooms[es.rooms?.[0]];
       if (!ourW || !theirW) continue;
       const k = 1 - tr.life / tr.max;
-      const a = tr.who === 'us' ? ourW.station : theirW.station;
+      const mount = tr.mi == null ? null : mountFor(tr.who === 'us' ? ourMounts(g) : theirMounts(g, es), tr.mi);
+      const a = mount ? { x: mount.x, y: mount.y } : tr.who === 'us' ? ourW.station : theirW.station;
+      if (mount && !tr.flashed) { tr.flashed = true; light(a.x, a.y, 80, 1, tr.gun === 'plasma' ? '200,120,255' : '255,200,120', 0.12); for (let n = 0; n < 5; n++) parts.push(p(a.x, a.y, (Math.random() - .5) * 90, (Math.random() - .5) * 90, 0.25, '#ffe0a0', 2.5)); }
       let b = tr.who === 'us' ? (tr.room != null && g.rooms[tr.room] ? g.rooms[tr.room].station : theirW.station) : (tr.room != null && g.rooms[tr.room] ? g.rooms[tr.room].station : ourW.station);
       // a shell the bubble stops never gets inside it
-      const dome = domeOf(g, tr.who === 'us' ? 'them' : 'us', es);
+      const dome = tr.plasma ? plasmaDome(g, es) : domeOf(g, tr.who === 'us' ? 'them' : 'us', es);
       if (tr.blocked && dome) b = enterDome(a, b, dome);
       if (tr.miss) b = { x: b.x + (tr.who === 'us' ? 0 : 160), y: b.y + 220 * (tr.who === 'us' ? -1 : 1) };
       const f = Math.min(1, k / 0.72), ang = Math.atan2(b.y - a.y, b.x - a.x);
@@ -1458,13 +1634,34 @@ export function createRenderer(canvas) {
           if (Math.random() < 0.9) parts.push({ ...p(x - Math.cos(ang) * 22, y - Math.sin(ang) * 22, (Math.random() - .5) * 30, (Math.random() - .5) * 30, 0.7, 'rgba(170,160,150,.55)', 8), smoke: true });
           light(x, y, 90, 0.7, '255,160,60', 0.05);
         } else {
-          c.strokeStyle = 'rgba(255,90,80,.25)'; c.lineWidth = 3; c.beginPath(); c.moveTo(x - Math.cos(ang) * 50, y - Math.sin(ang) * 50); c.lineTo(x, y); c.stroke();
-          drawShell(c, x, y, ang, tr.gun === 'rail' ? 1.4 : tr.gun === 'flak' ? 0.7 : 1);
-          light(x, y, 60, 0.6, '255,80,80', 0.05);
+          const look = SHIP_GUNS[tr.gun]?.look;
+          if (look === 'coil') { // lightning: a jagged bolt all the way from the coil
+            c.strokeStyle = 'rgba(180,210,255,.9)'; c.lineWidth = 2; c.beginPath(); c.moveTo(a.x, a.y);
+            for (let s = 1; s <= 8; s++) { const q = s / 8 * f; c.lineTo(a.x + (b.x - a.x) * q + (Math.random() - .5) * 18, a.y + (b.y - a.y) * q + (Math.random() - .5) * 18); }
+            c.stroke(); light(x, y, 90, 0.8, '160,200,255', 0.06);
+          } else if (look === 'nozzle') { // a blob of burning jelly
+            c.fillStyle = '#ff7020'; c.beginPath(); c.arc(x, y, 7, 0, 7); c.fill(); c.fillStyle = '#ffe060'; c.beginPath(); c.arc(x, y, 3.5, 0, 7); c.fill();
+            parts.push(p(x, y, (Math.random() - .5) * 40, (Math.random() - .5) * 40, 0.4, '#ff9030', 4)); light(x, y, 80, 0.8, '255,130,40', 0.06);
+          } else if (look === 'lance' || look === 'rail') { // a beam
+            c.strokeStyle = look === 'lance' ? 'rgba(200,120,255,.85)' : 'rgba(140,210,255,.8)'; c.lineWidth = look === 'lance' ? 6 : 3.5;
+            c.beginPath(); c.moveTo(x - Math.cos(ang) * 110, y - Math.sin(ang) * 110); c.lineTo(x, y); c.stroke();
+            c.strokeStyle = '#fff'; c.lineWidth = 1.5; c.beginPath(); c.moveTo(x - Math.cos(ang) * 80, y - Math.sin(ang) * 80); c.lineTo(x, y); c.stroke();
+            light(x, y, 110, 1, look === 'lance' ? '200,120,255' : '140,210,255', 0.08);
+          } else {
+            c.strokeStyle = 'rgba(255,90,80,.25)'; c.lineWidth = 3; c.beginPath(); c.moveTo(x - Math.cos(ang) * 50, y - Math.sin(ang) * 50); c.lineTo(x, y); c.stroke();
+            drawShell(c, x, y, ang, look === 'gatling' || look === 'twin' ? 0.55 : look === 'flak' ? 0.7 : look === 'torpedo' || look === 'mortar' ? 1.3 : 1);
+            light(x, y, 60, 0.6, '255,80,80', 0.05);
+          }
         }
       } else if (!tr.done) {
         tr.done = true;
-        if (tr.blocked && dome) {
+        if (tr.blocked && tr.plasma && dome) {
+          // a plasma shield: it fizzles into nothing in a green-violet crackle
+          light(b.x, b.y, 140, 1, '150,255,190', 0.3);
+          for (let n = 0; n < 18; n++) { const aa = Math.random() * 7, sp = 40 + Math.random() * 160; parts.push(p(b.x, b.y, Math.cos(aa) * sp, Math.sin(aa) * sp, 0.5, n % 2 ? '#c080ff' : '#80ffc0', 2.5)); }
+          texts.push(txt(b.x, b.y - 14, 'PLASMA SHIELD', '#a0ffd0', 1.1, 12));
+          onFx({ t: 'plasmahit', x: b.x, y: b.y }, g);
+        } else if (tr.blocked && dome) {
           // the shell dissolves in a flash, and the bubble ripples out from where it struck
           ripples2.push({ x: b.x, y: b.y, cx: dome.cx, cy: dome.cy, rx: dome.rx, ry: dome.ry, life: 0.9, max: 0.9 });
           light(b.x, b.y, 120, 1, '160,230,255', 0.25);

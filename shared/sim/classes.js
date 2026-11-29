@@ -1,6 +1,6 @@
 // Every class's kit: primary fire, abilities, passives, and E-interactions.
 import { T, TILE, TILE_HP, CLASSES, WEAPONS, ABILITIES, INSULTS, JARGON, DOG_BARKS, CHEF_LINES, LINES, CLASS_UP_MAX, xpCost, CREW_HP_MUL, LIGHTNING, FURNITURE_SPOTS, JUKEBOX_SONGS, HEALTH_TREE, HEALTH_UP_MAX, HEALTH_VIT } from './data.js';
-import { idx, inMap } from './grid.js';
+import { idx, inMap, roomCenter } from './grid.js';
 import {
   moveActor, melee, fireBullet, spawnProj, explode, damage, stat, addBuff, healActor, roomAt,
   hostiles, popBubble, airAt, addMess, dropPickup, damageSystem, hitTile, tileOwner, extinguish, gainXp, unstick, collides, downCrew,
@@ -30,12 +30,13 @@ export function autoSpendXp(g, c) {
   if (c.cls === 'urchid' && !c.human) { /* the urchid upgrades its chair, obviously */ }
   c.tough ||= [0, 0, 0];
   for (let guard = 0; guard < 40; guard++) {
-    const k = [0, 1, 2].filter((t) => c.upgrades[t] < CLASS_UP_MAX).sort((a, b) => c.upgrades[a] - c.upgrades[b])[0];
-    const classStars = c.upgrades.reduce((a, b) => a + b, 0), healthStars = c.tough.reduce((a, b) => a + b, 0);
+    const B = c.bless || 0;   // (the spotless ship's blessing: its extra stars don't count)
+    const k = [0, 1, 2].filter((t) => c.upgrades[t] - B < CLASS_UP_MAX).sort((a, b) => c.upgrades[a] - c.upgrades[b])[0];
+    const classStars = c.upgrades.reduce((a, b) => a + b, 0) - 3 * B, healthStars = c.tough.reduce((a, b) => a + b, 0);
     const h = c.cls !== 'urchid' && healthStars * 3 < classStars ? healthPick(c) : null;
     if (h != null && (c.xp || 0) >= xpCost(c.tough[h])) { c.xp -= xpCost(c.tough[h]); c.tough[h]++; recalcCrewHp(c); continue; }
-    if (k === undefined || (c.xp || 0) < xpCost(c.upgrades[k])) break;
-    c.xp -= xpCost(c.upgrades[k]); c.upgrades[k]++;
+    if (k === undefined || (c.xp || 0) < xpCost(c.upgrades[k] - B)) break;
+    c.xp -= xpCost(c.upgrades[k] - B); c.upgrades[k]++;
     recalcCrewHp(c);
   }
   botSecrets(g, c);
@@ -100,6 +101,7 @@ export function crewSpeed(g, c, inp) {
   if (c.slowT > 0) sp *= 0.5;
   if (c.cls === 'farmer' && c.carrying) sp *= 1 - 0.06 * c.carrying;
   if (c.phased) sp *= 1.6;   // the empty dimension has no friction
+  if (c.swimming) sp *= 0.6;  // (paddling about in the island's shallows)
   return sp;
 }
 
@@ -110,7 +112,7 @@ export function walksFreely(g, c) {
 
 export function crewTick(g, c, inp, dt) {
   const def = CLASSES[c.cls];
-  for (const k in c.cd) if (c.cd[k] > 0) c.cd[k] -= dt * (1 + stat(c, 'cd'));
+  for (const k in c.cd) if (c.cd[k] > 0) c.cd[k] -= dt * (1 + stat(c, 'cd') + 0.05 * (g.pw ? g.pw('crew') : 0));
   if (c.coinWinT > 0) c.coinWinT -= dt;
   if (c.swingT > 0) c.swingT -= dt;
   if (c.spraying > 0) c.spraying -= dt;
@@ -208,7 +210,7 @@ export function crewTick(g, c, inp, dt) {
 
 function primary(g, c, w, inp) {
   const ang = c.facing;
-  let mul = 1 + stat(c, 'dmg') + (g.ship.research.has('skilltree') ? 0.1 : 0);
+  let mul = 1 + stat(c, 'dmg') + (g.ship.research.has('skilltree') ? 0.1 : 0) + (g.pw ? 0.06 * g.pw('armory') + 0.05 * g.pw('crew') : 0);
   if (c.special) mul += 0.4;
   const rateMul = 1 + stat(c, 'rate');
   const up = c.upgrades;
@@ -315,6 +317,7 @@ function chainLightning(g, c, ang, mul) {
   }
 }
 
+const GRENADE_RANGE = 330;
 function lob(g, c, tx, ty, kind, extra) {
   const d = Math.min(WEAPONS.jar.range, Math.hypot(tx - c.x, ty - c.y));
   const a = Math.atan2(ty - c.y, tx - c.x);
@@ -463,8 +466,11 @@ const ABILITY_FNS = {
     }
   },
   grenade(g, c) {
-    const a = c.facing;
-    spawnProj(g, { kind: 'grenade', x: c.x, y: c.y, vx: Math.cos(a) * 420, vy: Math.sin(a) * 420, dmg: 48 * (1 + 0.25 * c.upgrades[1]), radius: 80, team: 'crew', owner: c, life: 1.6, r: 5 });
+    // lobbed in an arc, so it sails over walls and lands where you aim (like the jars), then goes off
+    const aim = c.aim || { x: c.x + Math.cos(c.facing) * 240, y: c.y + Math.sin(c.facing) * 240 };
+    const d = Math.min(GRENADE_RANGE, Math.hypot(aim.x - c.x, aim.y - c.y)), a = Math.atan2(aim.y - c.y, aim.x - c.x);
+    spawnProj(g, { kind: 'lob', sub: 'grenade', sx: c.x, sy: c.y, tx: c.x + Math.cos(a) * d, ty: c.y + Math.sin(a) * d, x: c.x, y: c.y, dur: 0.45 + d / 650, team: 'crew', owner: c, life: 5,
+      dmg: 48 * (1 + 0.25 * c.upgrades[1]), radius: 80 });
   },
   tnt(g, c) { const p = inFront(c, 16); g.objs.push({ id: uid(), kind: 'tnt', owner: c.id, x: p.x, y: p.y, t: 3, dmg: 110 * (1 + 0.25 * c.upgrades[1]) }); say(g, c, 'FIRE IN THE HOLE!'); },
   // the pitchfork: short jabs that always shove things back. Hold RMB and nothing gets close.
@@ -690,11 +696,16 @@ export function interactTarget(g, c) {
     if (f.type === 'bed') return { kind: 'bed', obj: f, label: c.resting ? 'Get up' : 'Lie down in the bed (heals fast)' };
     if (f.type === 'jukebox') return { kind: 'jukebox', obj: f, label: `Jukebox: ${JUKEBOX_SONGS[g.ship.jukebox || 0]} → ${JUKEBOX_SONGS[((g.ship.jukebox || 0) + 1) % JUKEBOX_SONGS.length]}` };
   }
+  // a torn-down enemy flag: take it home as a trophy
+  {
+    const ri = roomAt(g, c), room = g.rooms[ri];
+    if (room && room.type === 'display' && room.owner === 'them' && room.flagDown && !room.flagTaken && dist(c, roomCenter(room)) < 80) return { kind: 'flag', obj: room, label: 'Steal their flag (a trophy for our crew quarters)' };
+  }
   // journal / Joe / crates
   for (const o of g.objs) {
     if ((o.kind === 'journal' || o.kind === 'crate') && dist(o, c) < 40) {
       if (o.heavy && c.cls === 'chameleon') return { kind: 'none', obj: o, label: 'Way too heavy for you. Get someone through the vault door (C4).' };
-      return { kind: o.kind, obj: o, label: o.kind === 'journal' ? 'Read the journal' : o.island ? 'Open the treasure chest' : o.heavy ? 'Haul out the vault loot' : 'Loot crate' };
+      return { kind: o.kind, obj: o, label: o.kind === 'journal' ? 'Read the journal' : o.gold ? `Open the chest: ${o.bars} GOLD BARS!` : o.island ? 'Open the treasure chest' : o.heavy ? 'Haul out the vault loot' : 'Loot crate' };
     }
   }
   for (const room of g.rooms) if (room.hose && room.owner === 'us' && !room.gone && dist(room.hose, c) < 40) {
@@ -786,6 +797,7 @@ function interactPress(g, c) {
       break;
     case 'journal': g.readJournal(c, it.obj); break;
     case 'crate': g.lootCrate(c, it.obj); break;
+    case 'flag': g.takeFlag(c, it.obj); break;
     case 'vent':
       // players get the vent map and choose; bots just pop out somewhere
       if (c.human) g.fx({ t: 'panel', crew: c.id, panel: 'vents', room: null, vent: it.obj.id });
@@ -857,7 +869,7 @@ function interactHold(g, c, dt) {
 function sweep(g, c, dt) {
   const janitor = c.cls === 'mrclean';
   for (const o of g.objs) if (o.kind === 'mess' && dist(o, c) < 34) {
-    o.sweep = (o.sweep || 0) + dt * (janitor ? 1.6 + 1.6 * c.upgrades[1] : 0.35);
+    o.sweep = (o.sweep || 0) + dt * (janitor ? 1.6 + 1.6 * c.upgrades[1] : 0.35) * (1 + 0.35 * (g.pw ? g.pw('closet') : 0));
     if (o.sweep >= 1) { o.sweep = 0; o.amt--; if (janitor) c.wallet += 2; g.stats.cleaned++; gainXp(g, c, janitor ? 1.5 : 0.6); if (o.amt <= 0) g.objs.splice(g.objs.indexOf(o), 1); g.fx({ t: 'sweep', x: o.x, y: o.y }); }
     return true;
   }
@@ -996,7 +1008,11 @@ function passive(g, c, dt) {
   // lying in a bed: heal fast (walking off gets you up)
   if (c.resting) {
     if (!c.alive || c.moving || Math.hypot(c.x - c.resting.x, c.y - c.resting.y) > 10) c.resting = null;
-    else { c.hp = Math.min(c.maxHp, c.hp + dt * 9); if (c.stam != null) c.stam = Math.min(c.stamMax || 100, c.stam + dt * 20); }
+    else {
+      const was = c.hp;
+      c.hp = Math.min(c.maxHp, c.hp + dt * 9); if (c.stam != null) c.stam = Math.min(c.stamMax || 100, c.stam + dt * 20);
+      if (was < c.maxHp && c.hp >= c.maxHp) { g.fx({ t: 'rested', crew: c.id, x: c.x, y: c.y }); g.fx({ t: 'text', x: c.x, y: c.y - 30, text: '😴 Fully rested!', color: '#a0ffb0' }); }
+    }
   }
   if (c.spinT > 0) { // whirlwind
     c.spinT -= dt; c.spinTick -= dt;

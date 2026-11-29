@@ -17,6 +17,57 @@ document.addEventListener('click', (e) => {
 }, true);
 
 const $ = (id) => document.getElementById(id);
+
+// ---------- the splash: a ship blows up, dirt flies everywhere, DO I GO? ----------
+(function splash() {
+  let seen = false; try { seen = sessionStorage.getItem('doigo.splashed') === '1'; } catch {}
+  const el = $('splash'); if (!el || seen) return;
+  el.classList.remove('hidden');
+  const cv = $('splash-cv'), c = cv.getContext('2d');
+  let W = 0, H = 0, dpr = 1, run = true, boomT = 0.6, last = performance.now();
+  const parts = [], chunks = [];
+  const fit = () => { dpr = Math.min(2, devicePixelRatio || 1); W = cv.width = innerWidth * dpr; H = cv.height = innerHeight * dpr; };
+  fit(); addEventListener('resize', fit);
+  const boom = () => {
+    const x = W * 0.5, y = H * 0.24;
+    for (let k = 0; k < 260; k++) { const a = Math.random() * Math.PI * 2, s = (80 + Math.random() * 900) * dpr; parts.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 220 * dpr, r: (2 + Math.random() * 7) * dpr, life: 1.2 + Math.random() * 1.8, max: 2.6, col: Math.random() < 0.7 ? `hsl(${205 + Math.random() * 20},${40 + Math.random() * 30}%,${18 + Math.random() * 30}%)` : `hsl(200,100%,${60 + Math.random() * 30}%)` }); }
+    for (let k = 0; k < 14; k++) { const a = Math.random() * Math.PI * 2, s = (150 + Math.random() * 500) * dpr; chunks.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 300 * dpr, a: 0, va: (Math.random() - 0.5) * 12, w: (14 + Math.random() * 34) * dpr, h: (8 + Math.random() * 16) * dpr, life: 2.4 }); }
+  };
+  const ship = (x, y, s, t) => { // a little blue drill-ship, juddering as it digs
+    c.save(); c.translate(x + Math.sin(t * 40) * 2 * dpr, y); c.scale(s, s);
+    c.fillStyle = '#1b4f8a'; c.fillRect(-70, -26, 130, 52); c.fillStyle = '#2f7fd0'; c.fillRect(-62, -18, 30, 16); c.fillRect(-24, -18, 30, 16);
+    c.fillStyle = '#7cc8ff'; c.beginPath(); c.moveTo(60, -26); c.lineTo(110, 0); c.lineTo(60, 26); c.fill();
+    c.strokeStyle = '#0a2a50'; c.lineWidth = 3; for (let k = 0; k < 4; k++) { c.beginPath(); c.moveTo(66 + k * 11, -22 + k * 5 + ((t * 60) % 5)); c.lineTo(66 + k * 11, 22 - k * 5); c.stroke(); }
+    c.restore();
+  };
+  let t = 0;
+  const frame = (now) => {
+    if (!run) return;
+    const dt = Math.min(0.05, (now - last) / 1000); last = now; t += dt;
+    const gr = c.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, '#020a18'); gr.addColorStop(1, '#06244a');
+    c.fillStyle = gr; c.fillRect(0, 0, W, H);
+    // the dirt strata, scrolling up
+    for (let k = 0; k < 9; k++) { const y = ((k * H / 8 - t * 40 * dpr) % (H + 80) + H + 80) % (H + 80) - 40; c.fillStyle = `rgba(30,90,160,${0.05 + 0.03 * (k % 3)})`; c.fillRect(0, y, W, 18 * dpr); }
+    boomT -= dt;
+    if (boomT > 0 && boomT < 3.6) ship(W * 0.5, H * 0.24, dpr * (1.2 + 0.1 * Math.sin(t * 3)), t);
+    if (boomT <= 0) { boom(); boomT = 4.2; flash = 1; }
+    for (const p of parts) { if (p.life <= 0) continue; p.life -= dt; p.vy += 520 * dpr * dt; p.vx *= 0.99; p.x += p.vx * dt; p.y += p.vy * dt; c.globalAlpha = Math.max(0, Math.min(1, p.life)); c.fillStyle = p.col; c.beginPath(); c.arc(p.x, p.y, p.r, 0, 7); c.fill(); }
+    for (const q of chunks) { if (q.life <= 0) continue; q.life -= dt; q.vy += 600 * dpr * dt; q.x += q.vx * dt; q.y += q.vy * dt; q.a += q.va * dt; c.globalAlpha = Math.max(0, Math.min(1, q.life)); c.save(); c.translate(q.x, q.y); c.rotate(q.a); c.fillStyle = '#1b4f8a'; c.fillRect(-q.w / 2, -q.h / 2, q.w, q.h); c.fillStyle = '#7cc8ff'; c.fillRect(-q.w / 2, -q.h / 2, q.w, 2 * dpr); c.restore(); }
+    c.globalAlpha = 1;
+    for (let k = parts.length - 1; k >= 0; k--) if (parts[k].life <= 0) parts.splice(k, 1);
+    for (let k = chunks.length - 1; k >= 0; k--) if (chunks[k].life <= 0) chunks.splice(k, 1);
+    if (flash > 0) { c.fillStyle = `rgba(150,210,255,${flash * 0.6})`; c.fillRect(0, 0, W, H); flash -= dt * 2.5; }
+    requestAnimationFrame(frame);
+  };
+  let flash = 0;
+  requestAnimationFrame(frame);
+  $('splash-go').addEventListener('click', () => {
+    initAudio(); sfx.boom?.(90);
+    try { sessionStorage.setItem('doigo.splashed', '1'); } catch {}
+    el.classList.add('out');
+    setTimeout(() => { run = false; el.remove(); removeEventListener('resize', fit); }, 700);
+  });
+})();
 const net = new Net();
 let identity = loadIdentity();
 let currentWorldId = sessionStorage.getItem('doigo.world'); // survives reloads / reconnects
@@ -184,8 +235,17 @@ net.on('welcome', (m) => {
   else show('lobby');
 });
 net.on('error', (m) => {
+  // a ship with a password: ask for it, then try again
+  if (m.code === 'password') {
+    const id = currentWorldId;
+    setWorld(null);
+    const pw = prompt(m.message);
+    if (pw != null && id) { setWorld(id); net.send({ t: 'join', worldId: id, password: pw }); }
+    else show('lobby');
+    return;
+  }
   toast(m.message);
-  if (m.message.includes('no longer exists') || m.message.includes('full')) { setWorld(null); stopOnline(); show('lobby'); }
+  if (m.message.includes('no longer exists') || m.message.includes('full') || m.message.includes('password')) { setWorld(null); stopOnline(); show('lobby'); }
 });
 net.on('left', (m) => { setWorld(null); endTutorial(); lobbyWorld = null; stopOnline(); show('lobby'); if (m.reason) toast(m.reason); });
 
@@ -225,12 +285,15 @@ net.on('lobby', ({ worlds }) => {
       `Run #${w.run.number} · level ${w.run.level || 1}, ${w.run.depthKm.toLocaleString()} km${PHASE[w.run.phase] ? `, ${PHASE[w.run.phase]}` : ''} · hull ${w.run.hull}% · ${ago(w.lastPlayedAt)}`;
     const btn = li.querySelector('button');
     btn.disabled = w.online >= w.maxPlayers;
+    if (w.locked && !mine) li.querySelector('.name').insertAdjacentHTML('beforeend', '<span class="pill" title="This ship needs a password">🔒 password</span>');
+    // (a locked ship asks for its password: the server says so, unless you're already crew)
     btn.onclick = () => { setWorld(w.id); net.send({ t: 'join', worldId: w.id }); };
     list.append(li);
   }
 });
 
 const form = $('create-form');
+form.usePassword.addEventListener('change', () => { form.querySelector('.pw').classList.toggle('hidden', !form.usePassword.checked); if (form.usePassword.checked) form.password.focus(); });
 form.maxPlayers.addEventListener('input', () => { $('max-label').textContent = form.maxPlayers.value; });
 form.playerClass.addEventListener('change', () => $('urchid-warn').classList.toggle('hidden', form.playerClass.value !== 'urchid'));
 form.addEventListener('submit', (e) => {
@@ -238,7 +301,9 @@ form.addEventListener('submit', (e) => {
   net.send({
     t: 'create', name: form.name.value, maxPlayers: Number(form.maxPlayers.value),
     allowPlayWithoutHost: form.allowPlayWithoutHost.checked, playerClass: form.playerClass.value, lobby: true,
+    password: form.usePassword.checked ? form.password.value : '',
   });
+  form.querySelector('.pw').classList.add('hidden');
   form.reset(); $('max-label').textContent = '4';
 });
 

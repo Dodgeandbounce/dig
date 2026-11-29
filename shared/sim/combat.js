@@ -217,6 +217,13 @@ export function killMob(g, m, src = {}) {
   if (m.event === 'strawberry') { for (let k = 0; k < 3; k++) dropPickup(g, m.x + g.rng.range(-20, 20), m.y + g.rng.range(-20, 20), 'crop', 1); g.fx({ t: 'splat', x: m.x, y: m.y }); }
   // drops
   if (m.carryGems) { const p = dropPickup(g, m.x, m.y, 'gem', m.carryGems); p.val = m.carryVal; }
+  if (m.carryGold) { g.objs.push({ id: uid(), kind: 'crate', gold: true, bars: m.carryGold, x: m.x, y: m.y, owner: 'us', dropped: true }); g.fx({ t: 'text', x: m.x, y: m.y - 24, text: 'the gold! (E to pick it up)', color: '#ffd84a' }); }
+  if (m.plasmaFor != null) {
+    const es = g.enemyShips.find((s) => s.id === m.plasmaFor);
+    if (es) { es.plasma = 0; g.log('alert', `⚡ ${es.name}'s PLASMA GENERATOR is smashed! Its shield is down: our guns and missiles can hit it now.`); }
+    g.fx({ t: 'plasmadown', x: m.x, y: m.y });
+    g.fx({ t: 'boom', x: m.x, y: m.y, r: 70 });
+  }
   if (m.loot) { g.ship.scrap += m.loot; g.log('loot', `The Hoarder drops our ${m.loot} scrap!`); g.fx({ t: 'text', x: m.x, y: m.y - 30, text: `+${m.loot} scrap back`, color: '#c0c0c0' }); }
   if (m.hoarder) for (let k = 0; k < 8; k++) dropPickup(g, m.x + g.rng.range(-40, 40), m.y + g.rng.range(-40, 40), 'gem', 1, gemType(g));
   if (src.kind === 'fire') { addMess(g, m.x, m.y, 'ash', 1); g.fx({ t: 'die', x: m.x, y: m.y, color: type.color, size: m.r }); return; }
@@ -513,6 +520,7 @@ export function updateProjectiles(g, dt) {
 }
 
 function landLob(g, p) {
+  if (p.kind === 'lob' && p.sub === 'grenade') { explode(g, p.x, p.y, p.radius || 80, p.dmg, 'crew', p.owner, { kind: 'grenade' }); return; }
   if (p.kind === 'lob' && p.sub === 'coconut') { explode(g, p.x, p.y, p.radius || 40, p.dmg, 'crew', p.owner, { kind: 'coconut' }); g.fx({ t: 'coconut', x: p.x, y: p.y }); return; }
   if (p.kind === 'bomb') { explode(g, p.x, p.y, p.radius || 60, p.dmg, p.team || 'enemy', p.owner, { wallDmg: p.dmg * 1.6, hull: false }); return; }
   if (p.kind === 'jar') {

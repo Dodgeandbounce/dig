@@ -232,6 +232,7 @@ export function drawMob(ctx, m, type, t, opts = {}) {
   // the old games' crews are their own sprites: upright, facing left or right
   if (type.body === 'sprite') { drawThemedMob(ctx, m, type, t); ctx.restore(); return; }
   if (type.body === 'shake') { drawShake(ctx, m, type, t); ctx.restore(); drawMobAfter(ctx, m, r, t); return; }
+  if (type.body === 'plasmagen') { drawPlasmaGen(ctx, m, r, t); ctx.restore(); drawMobAfter(ctx, m, r, t); return; }
   ctx.rotate(m.facing || 0);
   const col = m.angryT > 0 ? '#e03030' : trapped ? mix(type.color, '#ff2a2a', 0.55) : type.color;
   const walk = Math.sin(t * 12 + m.id) * 0.25;
@@ -443,6 +444,18 @@ function drawShake(ctx, m, type, t) {
   ctx.restore();
 }
 
+/** The plasma generator (thieves' ships): a squat pylon, coils, and an orb of green-violet plasma crackling on top. */
+function drawPlasmaGen(ctx, m, r, t) {
+  const k = m.hp / (m.maxHp || 1);
+  ctx.fillStyle = '#2a2f36'; ctx.beginPath(); ctx.moveTo(-r, r * 0.9); ctx.lineTo(r, r * 0.9); ctx.lineTo(r * 0.55, -r * 0.2); ctx.lineTo(-r * 0.55, -r * 0.2); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = '#d0a040'; ctx.lineWidth = 2; for (let n = 0; n < 3; n++) { ctx.beginPath(); ctx.ellipse(0, r * 0.55 - n * r * 0.28, r * (0.8 - n * 0.12), r * 0.12, 0, 0, 7); ctx.stroke(); }
+  const pulse = 0.7 + 0.3 * Math.sin(t * 8 + m.id);
+  const gr = ctx.createRadialGradient(0, -r * 0.5, 2, 0, -r * 0.5, r * 0.9);
+  gr.addColorStop(0, `rgba(230,255,240,${pulse})`); gr.addColorStop(0.4, `rgba(120,255,180,${0.7 * k + 0.2})`); gr.addColorStop(1, 'rgba(170,90,255,0)');
+  ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(0, -r * 0.5, r * 0.9, 0, 7); ctx.fill();
+  ctx.strokeStyle = `rgba(200,140,255,${pulse})`; ctx.lineWidth = 1.5;
+  for (let n = 0; n < 3; n++) { const a = t * 5 + n * 2.1; ctx.beginPath(); ctx.moveTo(0, -r * 0.5); for (let s = 1; s <= 4; s++) ctx.lineTo(Math.cos(a) * r * 0.25 * s + Math.sin(t * 40 + s) * 3, -r * 0.5 + Math.sin(a) * r * 0.2 * s); ctx.stroke(); }
+}
 function drawMobAfter(ctx, m, r, t) {
   if (m.trapped) { ctx.save(); ctx.strokeStyle = 'rgba(160,230,255,.9)'; ctx.fillStyle = 'rgba(255,90,90,.14)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(m.x, m.y, m.trapped.r || r + 6, 0, 7); ctx.fill(); ctx.stroke(); ctx.fillStyle = '#ffdddd'; ctx.font = 'bold 10px system-ui'; ctx.textAlign = 'center'; if (Math.sin(t * 7 + m.id) > 0) ctx.fillText('!?', m.x, m.y - r - 8); ctx.restore(); }
   if (m.stunT > 0) { ctx.save(); ctx.fillStyle = '#fff'; ctx.font = '10px system-ui'; ctx.textAlign = 'center'; ctx.fillText('✦ ✦', m.x + Math.sin(t * 8) * 4, m.y - r - 6); ctx.restore(); }

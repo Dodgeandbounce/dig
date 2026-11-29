@@ -6,7 +6,7 @@ import { damage, explode, dropPickup, gemType, roomAt, spawnProj } from './comba
 import { dist, dist2, uid } from './util.js';
 
 /** Has this crew member every class star (so the secret menu is open)? */
-export function secretOpen(c) { return !!c && !!c.upgrades && c.upgrades.every((u) => u >= CLASS_UP_MAX); }
+export function secretOpen(c) { return !!c && !!c.upgrades && c.upgrades.every((u) => u - (c.bless || 0) >= CLASS_UP_MAX); }
 /** The star level of one secret upgrade (0 when it isn't bought, or it isn't this class's). */
 export function sec(c, id) { return c?.secret?.[id] || 0; }
 export function secretDefs(cls) { return SECRET_UPGRADES[cls] || []; }

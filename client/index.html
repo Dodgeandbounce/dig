@@ -11,6 +11,15 @@
   <link rel="stylesheet" href="game/game.css">
 </head>
 <body>
+  <!-- The splash: a ship blowing up, dirt everywhere, and the question -->
+  <div id="splash" class="splash hidden">
+    <canvas id="splash-cv"></canvas>
+    <div class="splash-in">
+      <h1 class="splash-title">DO I GO?</h1>
+      <p class="splash-sub">a very curious game made by the very curious commanderstitch</p>
+      <button id="splash-go" class="splash-go">DO I GO? <small>(if so)</small><br>PRESS HERE TO GO TO THE LOBBIES.</button>
+    </div>
+  </div>
   <header class="bar">
     <h1>Do I Go<span>?</span></h1>
     <div id="conn" class="conn">connecting…</div>
@@ -21,7 +30,7 @@
   <section id="screen-name" class="screen">
     <div class="card narrow">
       <h2>Who's digging?</h2>
-      <p class="muted">There's treasure at the center of the earth. 6,371 km down.</p>
+      <p class="muted">There's treasure at the center of the earth. More than 6,000 km down. How much more? Nobody knows.</p>
       <form id="name-form">
         <input id="name-input" maxlength="24" placeholder="Your name" required autofocus>
         <button>Enter the lobby</button>
@@ -71,6 +80,9 @@
           <p class="warn small hidden" id="urchid-warn">⚠ TROLL CLASS. The Urchid contributes nothing, to anything, ever. You sit in a lounge chair, sip coconut juice and insult the crew. You can't die. Great for hanging out and watching the story.</p>
           <label class="check"><input name="allowPlayWithoutHost" type="checkbox">
             Crew can keep drilling while I'm away</label>
+          <label class="check"><input name="usePassword" type="checkbox"> Would you like to set a password?</label>
+          <label class="pw hidden">Password (only people who know it can join)
+            <input name="password" type="password" maxlength="40" autocomplete="new-password" placeholder="secret handshake"></label>
           <button>Open the lobby</button>
         </form>
         <p class="muted small">You'll be the host. Friends join your lobby, pick their classes and run the tutorials; you launch when everyone's ready. Bots play the rest of the crew. Only the host can restart a run, shelve the ship, or destroy it.</p>

@@ -1,6 +1,6 @@
 // AI: bot crew (each plays its class's job), boarders, defenders, creatures, allied monsters,
 // plus the gadgets lying around (turrets, traps, mines, TNT, gas clouds, ice).
-import { T, TILE, CLASSES, ENEMY_WEAPONS, RECIPES, RESEARCH, WEAPONS, ENEMY_TAUNTS, URCHID_TAUNTS, THIEVES } from './data.js';
+import { T, TILE, CLASSES, ENEMY_WEAPONS, RECIPES, recipeGear, RESEARCH, WEAPONS, ENEMY_TAUNTS, URCHID_TAUNTS, THIEVES } from './data.js';
 import { idx, inMap, roomCenter, roomPoint } from './grid.js';
 import {
   moveActor, damage, explode, spawnProj, fireBullet, melee, hitTile, damageSystem, roomAt, tileOf,
@@ -9,13 +9,13 @@ import {
 import { interactTarget, repairTarget, weaponOf, DASH_COST } from './classes.js';
 import { clamp, norm, dist, dist2, angTo, uid } from './util.js';
 import { spillMilk, hosePressure, hoseRange } from './water.js';
-import { WATER } from './data.js';
+import { WATER, GOLD } from './data.js';
 
 const EW = Object.fromEntries(ENEMY_WEAPONS.map((w) => [w.id, w]));
 
 // ---------------------------------------------------------------------------
 // flow fields
-const PASS = new Set([T.FLOOR, T.TUNNEL, T.RUBBLE, T.SAND]);
+const PASS = new Set([T.FLOOR, T.TUNNEL, T.RUBBLE, T.SAND, T.SEA]);
 
 export function rebuildFields(g) {
   const tilesOf = (list) => list.map((a) => idx(Math.floor(a.x / TILE), Math.floor(a.y / TILE)));
@@ -283,7 +283,8 @@ function chooseGoal(g, c, home, enc, clear) {
     const b = c.bot;
     if (!b.isl || g.time > b.islT) {
       const sand = [];
-      for (let k = 0; k < 40; k++) { const i = g.rng.int(0, g.grid.tiles.length - 1); if (g.grid.tiles[i] === T.SAND) sand.push(i); }
+      const want = g.rng.chance(0.4) ? T.SEA : T.SAND;   // (and now and then, a swim)
+      for (let k = 0; k < 60; k++) { const i = g.rng.int(0, g.grid.tiles.length - 1); if (g.grid.tiles[i] === want) sand.push(i); }
       if (sand.length) { const i = g.rng.pick(sand); b.isl = { x: ((i % g.W) + 0.5) * TILE, y: (((i / g.W) | 0) + 0.5) * TILE }; }
       b.islT = g.time + g.rng.range(6, 14);
     }
@@ -410,7 +411,7 @@ function nearestObj(g, c, pred, list = g.objs, maxD = 20 * TILE) {
 }
 
 export function canCookSomething(g) {
-  return RECIPES.some((r) => Object.entries(r.needs).every(([k, v]) => (g.ship.food[k] || 0) >= v));
+  return RECIPES.some((r) => (g.ship.gear || { stove: true })[recipeGear(r)] && Object.entries(r.needs).every(([k, v]) => (g.ship.food[k] || 0) >= v));
 }
 function nextResearch(g) { return RESEARCH.find((r) => !g.ship.research.has(r.id) && g.ship.scrap >= r.scrap + 20); }
 
@@ -454,7 +455,7 @@ function useCombatAbilities(g, c, t, d, inp) {
 // What a bot does once it's standing at its own station
 function stationWork(g, c, room, inp) {
   switch (room.type) {
-    case 'kitchen': if (!c.cooking) { const r = RECIPES.find((x) => Object.entries(x.needs).every(([k, v]) => (g.ship.food[k] || 0) >= v)); if (r) g.command(c, { t: 'cook', recipe: r.id }); } break;
+    case 'kitchen': if (!c.cooking) { const r = [...RECIPES].reverse().find((x) => (g.ship.gear || { stove: true })[recipeGear(x)] && g.pw('kitchen') >= x.power && Object.entries(x.needs).every(([k, v]) => (g.ship.food[k] || 0) >= v)); if (r) g.command(c, { t: 'cook', recipe: r.id }); } break;
     case 'lab': if (!g.ship.researching) { const r = nextResearch(g); if (r) g.command(c, { t: 'research', id: r.id }); } break;   // (bot power routing: g.autoPower)
     case 'farm': {
       const f = g.ship.farm;
@@ -573,6 +574,7 @@ export function mobTick(g, m, dt) {
   if (m.event === 'burrower') burrowerTick(g, m, dt);
   if (m.event === 'strawberry') return strawberryTick(g, m, dt, spd);
   if (m.event === 'milkshake') return milkshakeTick(g, m, dt, spd);
+  if (m.event === 'plasmagen') return plasmaGenTick(g, m, dt);
 
   // attacks of opportunity
   if (t && t.alive) {
@@ -598,12 +600,20 @@ export function mobTick(g, m, dt) {
   // them smash straight through the walls to get there. Wild things just hunt.
   let field = g.fields.toCrew;
   if (!m.wild) field = m.breaker ? g.fields.carveSys : g.fields.toSys;
-  if (m.role === 'thief') field = m.carryGems ? g.fields.toExit : g.fields.toVault;
+  if (m.role === 'thief') field = m.carryGems || m.carryGold ? g.fields.toExit : g.fields.toVault;
   if (m.role === 'carver' && !m.wild) field = g.fields.carveSys || g.fields.carve;
   if (!field) field = g.fields.toCrew;
   // working at a station: wreck it (everyone), or rob the vault (thieves)
   if (room && room.owner === 'us' && room.sys && dist(m, room.station) < 50 && !m.wild) {
-    if (m.role === 'thief' && room.type === 'vault' && !m.carryGems && g.ship.gems > 0) {
+    if (m.role === 'thief' && room.type === 'vault' && !m.carryGems && !m.carryGold && (g.ship.goldBars || 0) > 0) {
+      if (room.reinforced > 0) return;
+      const take = Math.min(g.ship.goldBars, GOLD.steal);
+      g.ship.goldBars -= take; m.carryGold = take;
+      g.log('alert', `🥷 A ${g.roster[m.type].name.replace(/s$/, '')} grabbed ${take} GOLD BAR${take > 1 ? 'S' : ''} from the vault! Stop them!`);
+      g.fx({ t: 'text', x: m.x, y: m.y - 20, text: `-${take} gold`, color: '#ffd84a' });
+      return;
+    }
+    if (m.role === 'thief' && room.type === 'vault' && !m.carryGems && !m.carryGold && g.ship.gems > 0) {
       if (room.reinforced > 0) return;
       const take = Math.min(g.ship.gems, 8 + 4 * g.tier);
       const val = Math.round(take * (g.ship.gemValue || take) / g.ship.gems);
@@ -614,11 +624,12 @@ export function mobTick(g, m, dt) {
     }
     if (room.sys.hp > 0 && m.atkT <= 0 && m.role !== 'thief') { m.atkT = 0.6; damageSystem(g, room, (m.role === 'saboteur' ? 6 : 4) * m.dmgMul); g.fx({ t: 'spark', x: room.station.x, y: room.station.y }); m.facing = angTo(m, room.station); return; }
   }
-  if (m.role === 'thief' && m.carryGems && room && room.owner === 'them') { // got away
-    g.log('alert', `${m.carryGems} gems escaped to the enemy ship. Get them back!`);
+  if (m.role === 'thief' && (m.carryGems || m.carryGold) && room && room.owner === 'them') { // got away
+    g.log('alert', m.carryGold ? `🥇 ${m.carryGold} gold bar${m.carryGold > 1 ? 's' : ''} got away to the thieves' ship. Get them back!` : `${m.carryGems} gems escaped to the enemy ship. Get them back!`);
     m.alive = false;
     const es = g.enemyShips.find((s) => s.id === room.esId) || g.enemyShip;
-    if (es) { es.stolen += m.carryGems; es.stolenVal = (es.stolenVal || 0) + (m.carryVal || m.carryGems); }
+    if (es && m.carryGems) { es.stolen += m.carryGems; es.stolenVal = (es.stolenVal || 0) + (m.carryVal || m.carryGems); }
+    if (es && m.carryGold) es.goldStolen = (es.goldStolen || 0) + m.carryGold;
     return;
   }
   const s = g.grid.stepToward(field, m.x, m.y);
@@ -809,6 +820,14 @@ function burrowerTick(g, m, dt) {
  * Giant milkshakes: they waddle after the crew, and every few seconds tip right over (SPLOOSH),
  * slopping ice cream across the floor in front of them, then wobble back upright.
  */
+/** The plasma generator: it just stands there humming, and zaps anyone who gets right up close. */
+function plasmaGenTick(g, m, dt) {
+  m.vx = m.vy = 0; m.kx = m.ky = 0;
+  m.atkT = (m.atkT || 0) - dt;
+  if (m.atkT > 0) return;
+  m.atkT = 1.6;
+  for (const c of g.crew) if (c.alive && dist(c, m) < m.r + 46) { damage(g, c, 5 + g.tier * 2, { team: 'enemy', kind: 'zap', owner: m }); g.fx({ t: 'chain', x: m.x, y: m.y, x2: c.x, y2: c.y }); }
+}
 function milkshakeTick(g, m, dt, spd) {
   if (m.tip) {
     m.tip.t += dt;

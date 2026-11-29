@@ -54,7 +54,7 @@ export class World {
     if (!this.game) this.game = this.#newGame();
   }
 
-  static create({ name, hostId, hostName, maxPlayers, allowPlayWithoutHost, playerClass, lobby = false }, opts) {
+  static create({ name, hostId, hostName, maxPlayers, allowPlayWithoutHost, playerClass, lobby = false, passHash = null }, opts) {
     const now = Date.now();
     const world = new World({
       id: randomUUID().slice(0, 8),
@@ -71,6 +71,7 @@ export class World {
       history: [],
       log: [],
       useLobby: !!lobby,
+      passHash: passHash || null,
     }, opts);
     world.addMember(hostId, hostName);
     world.event('system', `${hostName} commissioned the ship.`);
@@ -83,9 +84,9 @@ export class World {
 
   toJSON() {
     const { id, name, hostId, maxPlayers, allowPlayWithoutHost, starter, createdAt,
-      lastPlayedAt, members, seats, run, history, log, lobby, useLobby } = this;
+      lastPlayedAt, members, seats, run, history, log, lobby, useLobby, passHash } = this;
     return { id, name, hostId, maxPlayers, allowPlayWithoutHost, starter, createdAt,
-      lastPlayedAt, members, seats, run, history, log, lobby, useLobby };
+      lastPlayedAt, members, seats, run, history, log, lobby, useLobby, passHash: passHash || null };
   }
 
   saveGame() { this.gameDirty = false; return serializeGame(this.game); }
@@ -419,6 +420,7 @@ export class World {
       crew: Object.keys(this.members).length,
       maxPlayers: this.maxPlayers,
       allowPlayWithoutHost: this.allowPlayWithoutHost,
+      locked: !!this.passHash,
       status: this.status,
       pausedReason: this.pausedReason,
       run: {

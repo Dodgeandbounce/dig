@@ -2,12 +2,12 @@
 // can run on the server for multiplayer (inputs in, snapshots out).
 import {
   T, TILE, TILE_HP, MAP_W, MAP_H, SLOT_W, SLOT_H, SHIP_COLS, SHIP_ROWS, SHIP_OX, SHIP_OY, ENEMY_OY, ENEMY_GAP, MAX_DOCKED,
-  LEVELS, KM_PER_LEVEL, ROOMS, CLASSES, CLASS_ORDER, STARTER_CLASSES, BUYABLE_ROOMS, SHIP_UPGRADES, SHIP_UP_MAX, CLASS_UP_MAX,
-  CLASS_UPGRADES, UPGRADE_BASE_COST, RECIPES, RESEARCH, NODE_TYPES, PORT_NAMES, PORT_FLAVOR, JOE_NOTES,
+  LEVELS, KM_PER_LEVEL, MIN_KM, MAX_KM, EXTRA_LEVELS, ROOMS, CLASSES, CLASS_ORDER, STARTER_CLASSES, BUYABLE_ROOMS, SHIP_UPGRADES, SHIP_UP_MAX, CLASS_UP_MAX,
+  CLASS_UPGRADES, UPGRADE_BASE_COST, RECIPES, recipeGear, CHEF_FOODS, KITCHEN_GEAR, RESEARCH, NODE_TYPES, PORT_NAMES, PORT_FLAVOR, JOE_NOTES,
   TRANSPONDER_NOTE, JOURNAL_TEXT, BROTHER_NOTES, ENDINGS, AGENT_BRIEFS, CREW_HP_MUL, BLAST_DOOR_HP, RING,
-  roomSize, BRIDGE_W, POWER_BASE, POWER_PER_CORE, POWER_SYS, POWER_DEFAULT, SHIP_GUNS, GUN_SLOTS, GEMS, xpCost, XP_JOIN_PER_LEVEL,
+  roomSize, BRIDGE_W, POWER_BASE, POWER_PER_CORE, POWER_SYS, POWER_DEFAULT, powerMax, SHIP_GUNS, GUN_SLOTS, rollGun, GUN_RARITY, GOLD, goldBarValue, BLESSING, GEMS, xpCost, XP_JOIN_PER_LEVEL,
   EARLY_WARNINGS, TRANSPONDER_PILOT, HOARDER, BOSSES, EVENTS, CANDY, STARTER_MONSTERS, MISSION_PAPERS, THIEVES, DEATH_LINES, DISTRESS_LINES,
-  ENEMY_CREW, ENEMY_CORE_CREW, ENEMY_EXTRA_CREW, FURNITURE, FURNITURE_SPOTS, RUN_SCALE, HEALTH_TREE, HEALTH_MEND, WATER,
+  GIGGLES, ENEMY_CREW, ENEMY_CORE_CREW, ENEMY_EXTRA_CREW, FURNITURE, FURNITURE_SPOTS, RUN_SCALE, HEALTH_TREE, HEALTH_MEND, WATER,
 } from './data.js';
 import { THEMES, THEME_BY_ID } from './themes.js';
 import { setupTutorial, tutorialNote, tutorialTick, advance as tutorialAdvance } from './tutorial.js';
@@ -40,6 +40,12 @@ export class Game {
     this.v = GAME_VERSION;
     this.seed = seed ?? ((Math.random() * 2 ** 31) | 0);
     this.rng = makeRng(this.seed);
+    // how far down the core is: never under 6,000 km, never the same twice, and nobody aboard knows
+    // (its own little rng, so the rest of a seeded run plays out the same)
+    const deep = makeRng((this.seed ^ 0x2c1b3c6d) >>> 0);
+    this.lastLevel = LEVELS + deep.int(0, EXTRA_LEVELS);
+    this.goalKm = Math.round(deep.range(MIN_KM, MAX_KM));
+    this.kmPerLevel = this.goalKm / this.lastLevel;
     this.W = MAP_W;
     this.speed = speed;
     this.time = 0;
@@ -76,16 +82,17 @@ export class Game {
 
     this.ship = {
       name: (shipName || '').trim().slice(0, 32) || `The D-${this.rng.int(100, 999)}`,
-      hull: 200, hullMax: 200, fuel: 100, fuelMax: 100, gems: 0, gemValue: 0, gemCap: 60, scrap: 40,
+      hull: 200, hullMax: 200, fuel: 100, fuelMax: 100, gems: 0, gemValue: 0, gemCap: 60, scrap: 40, goldBars: 0,
       food: { grub: 1, shroom: 1, fish: 0, spice: 0, crops: 0 },
       missiles: 3, missilesMax: 4,
-      up: { plating: 0, bubble: 0, dgun: 0, dmissile: 0, drones: 0, feeders: 0, tank: 0, vat: 0, pump: 0 },
+      up: { plating: 0, bubble: 0, dgun: 0, dmissile: 0, drones: 0, feeders: 0, tank: 0, vat: 0, pump: 0, racks: 0 },
       water: null, waterMax: 240,     // (the vat starts full)
       bubble: 1, bubbleMax: 1, bubbleT: 0, dgunT: 0, missileT: 0, missileReady: false, missileTarget: null, evasiveT: 0,
       research: new Set(), researching: null,
       power: { cells: POWER_BASE, alloc: { ...POWER_DEFAULT } },
       guns: [{ id: 'dgun', t: 0 }], items: [], gunSlots: GUN_SLOTS,
       farm: { dirt: 0, plots: Array.from({ length: 8 }, () => ({ stage: 0, t: 0 })) },
+      gear: { stove: true },   // galley gear (an oven and a grill can be bought at the chef's market)
       rooms: {}, buildT: 0,
     };
     this.ourRooms = START_LAYOUT.map((r) => ({ ...r }));
@@ -140,7 +147,7 @@ export class Game {
   }
   /** Enemy ships that are docked and still in the fight. */
   get fightingShips() { return (this.enemyShips || []).filter((s) => s.docked && !s.done); }
-  get depthKm() { return Math.round(((this.level - 1) + (this.phase === 'descent' ? Math.min(1, this.descent.progress) : (this.levelDone || this.phase === 'route') ? 1 : 0)) * KM_PER_LEVEL); }
+  get depthKm() { return Math.round(((this.level - 1) + (this.phase === 'descent' ? Math.min(1, this.descent.progress) : (this.levelDone || this.phase === 'route') ? 1 : 0)) * (this.kmPerLevel || KM_PER_LEVEL)); }
 
   // -------------------------------------------------------------------------
   // crew
@@ -375,25 +382,33 @@ export class Game {
     s.fuelMax = 100 + 40 * s.up.tank;
     s.bubbleMax = 1 + s.up.bubble;
     s.missilesMax = 4 + s.up.dmissile;
-    s.up.vat ??= 0; s.up.pump ??= 0; s.up.drones ??= 0; delete s.up.drill;   // (Drill Bits became Repair Drones)
+    s.up.vat ??= 0; s.up.pump ??= 0; s.up.drones ??= 0; s.up.racks ??= 0; delete s.up.drill;   // (Drill Bits became Repair Drones)
     s.waterMax = waterMax(s);
     s.water = s.water == null ? s.waterMax : Math.min(s.water, s.waterMax);
     const guard = this.crew?.find((c) => c.cls === 'guard');
-    s.gemCap = Math.round((60 + 40 * (counts.storage || 0)) * (1 + 0.5 * (guard ? guard.upgrades[0] : 0)));
+    s.gemCap = Math.round((60 + 40 * (counts.storage || 0)) * (1 + 0.5 * (guard ? guard.upgrades[0] : 0)) * (1 + 0.15 * (this.rooms ? this.pw('vault') : 0)));
     const vault = this.rooms.find((r) => r.owner === 'us' && r.type === 'vault');
     if (vault && vault.sys.hp <= 0) s.gemCap = Math.round(s.gemCap * 0.5);
     s.farm.plots.length = Math.max(s.farm.plots.length, 8 + (this.crew?.find((c) => c.cls === 'farmer')?.upgrades[0] || 0));
     for (let k = 0; k < s.farm.plots.length; k++) s.farm.plots[k] ||= { stage: 0, t: 0 };
     // power cells: the base bank plus every Power Core that's still running
     const cores = this.rooms.filter((r) => r.owner === 'us' && r.type === 'power');
-    s.power.cells = POWER_BASE + POWER_PER_CORE * cores.filter((r) => r.sys.hp > 0).length;
+    s.power.cells = POWER_BASE + POWER_PER_CORE * cores.filter((r) => r.sys.hp > 0).length + (s.up.racks || 0);
     trimPower(s);
     s.gunSlots = Math.min(RACK_MAX, GUN_SLOTS + Math.max(0, (counts.weapons || 0) - 1) + (s.rackUp || 0));
     while (s.guns.length > s.gunSlots) s.items.push({ id: s.guns.pop().id });
   }
   /** Cells handed out right now. */
   powerUsed() { return Object.values(this.ship.power.alloc).reduce((a, b) => a + b, 0); }
-  pw(sys) { return this.ship.power.alloc[sys] || 0; }
+  pw(sys) {
+    const n = this.ship.power.alloc[sys] || 0;
+    const room = POWER_SYS[sys]?.room;
+    // a crew room's rack only works while that room does
+    if (n && room && !this.rooms.some((r) => r.owner === 'us' && r.type === room && !r.gone && r.sys?.hp > 0)) return 0;
+    return n;
+  }
+  /** Is there a room for this power line (the class-room racks need their room aboard)? */
+  hasRack(sys) { const room = POWER_SYS[sys]?.room; return !room || this.rooms.some((r) => r.owner === 'us' && r.type === room && !r.gone); }
   /** Chance an enemy D-shot misses: powered engines throw the ship around. */
   dodgeChance() {
     const eng = this.rooms.filter((r) => r.owner === 'us' && r.type === 'engine');
@@ -621,11 +636,12 @@ export class Game {
       const messes = this.objs.filter((o) => o.kind === 'mess' && inOurBox(this, o.x, o.y)).reduce((a, o) => a + o.amt, 0);
       this.messCount = messes;
       this.cleanBuff = messes <= 2;
+      this.cleanTick(messes);
       this.recalcShip();
       this.autoPower();
       // bots spend their XP as they earn it; players get told when a star is ready
-      for (const c of this.crew) { if (!c.human) autoSpendXp(this, c); else if (c.cls !== 'urchid' && !c.starHint && [0, 1, 2].some((k) => c.upgrades[k] < CLASS_UP_MAX && c.xp >= xpCost(c.upgrades[k]))) { c.starHint = true; this.fx({ t: 'text', x: c.x, y: c.y - 34, text: '★ upgrade ready (Tab)', color: '#7cc8ff' }); }
-        else if (!c.secretHint && c.upgrades.every((u) => u >= CLASS_UP_MAX)) { c.secretHint = true; this.fx({ t: 'secret', crew: c.id, x: c.x, y: c.y }); this.fx({ t: 'text', x: c.x, y: c.y - 34, text: '✦ SECRET MENU UNLOCKED (Tab) ✦', color: '#ffd45a' }); this.log('crew', `✦ ${c.player || c.name} maxed every star. A secret upgrade menu opens up (Tab).`); } }
+      for (const c of this.crew) { if (!c.human) autoSpendXp(this, c); else if (c.cls !== 'urchid' && !c.starHint && [0, 1, 2].some((k) => c.upgrades[k] - (c.bless || 0) < CLASS_UP_MAX && c.xp >= xpCost(c.upgrades[k] - (c.bless || 0)))) { c.starHint = true; this.fx({ t: 'text', x: c.x, y: c.y - 34, text: '★ upgrade ready (Tab)', color: '#7cc8ff' }); }
+        else if (!c.secretHint && c.upgrades.every((u) => u - (c.bless || 0) >= CLASS_UP_MAX)) { c.secretHint = true; this.fx({ t: 'secret', crew: c.id, x: c.x, y: c.y }); this.fx({ t: 'text', x: c.x, y: c.y - 34, text: '✦ SECRET MENU UNLOCKED (Tab) ✦', color: '#ffd45a' }); this.log('crew', `✦ ${c.player || c.name} maxed every star. A secret upgrade menu opens up (Tab).`); } }
     }
     // bubble defense recharges while the generator is up
     const gen = this.rooms.find((r) => r.owner === 'us' && r.type === 'shield');
@@ -641,7 +657,7 @@ export class Game {
       const farmer = this.crew.find((c) => c.cls === 'farmer');
       for (const p of s.farm.plots) if (p.stage > 0 && p.stage < 3) {
         // watered plots grow twice as fast (the water soaks in by the next stage)
-        p.t += dt * (1 + 0.3 * (farmer?.upgrades[0] || 0)) * (p.wet ? 2 : 1);
+        p.t += dt * (1 + 0.3 * (farmer?.upgrades[0] || 0)) * (p.wet ? 2 : 1) * (1 + 0.3 * this.pw('farm'));
         if (p.t >= 20) { p.t = 0; p.stage++; p.wet = false; }
       }
     }
@@ -694,7 +710,7 @@ export class Game {
     this.levelDone = false;
     // once a run, the whole "enemy mix" is a single thing: 100%
     const hoarder = this.roster.find((x) => x.hoarder);
-    this.mix = this.level === this.soloLevel && hoarder && this.level < LEVELS ? Object.assign([{ type: hoarder.idx, pct: 100 }], { solo: true })
+    this.mix = this.level === this.soloLevel && hoarder && this.level < (this.lastLevel || LEVELS) ? Object.assign([{ type: hoarder.idx, pct: 100 }], { solo: true })
       : levelMix(this.roster, this.level, this.path, this.rng);
     this.descent = newDescent();
     this.drops = 0;                           // feeder drops so far this level (there's a limit)
@@ -734,8 +750,9 @@ export class Game {
     const L = this.level;
     const nodes = [];
     const add = (type, extra = {}) => nodes.push({ type, ...NODE_TYPES[type], ...extra });
-    if (L >= LEVELS) { add('ship', { boss: true, name: 'The Core', icon: '☀', desc: 'The light. And something guarding it.' }); return nodes; }
-    if (this.path === 'brother' && L === LEVELS - 1 && this.joe.state === 'alive') { add('discovery', { rescue: true, name: "Joe's Pod", icon: '♥', desc: 'A weak signal. Joe\'s pod. Things are scratching at it.' }); return nodes; }
+    const LAST = this.lastLevel || LEVELS;
+    if (L >= LAST) { add('ship', { boss: true, name: 'The Core', icon: '☀', desc: 'The light. And something guarding it.' }); return nodes; }
+    if (this.path === 'brother' && L === LAST - 1 && this.joe.state === 'alive') { add('discovery', { rescue: true, name: "Joe's Pod", icon: '♥', desc: 'A weak signal. Joe\'s pod. Things are scratching at it.' }); return nodes; }
     const lastPort = this.lastPortLevel || 0;
     const needPort = L - lastPort >= 2;
     // (no "read a note" stop: Joe's notes turn up wherever you go)
@@ -797,6 +814,7 @@ export class Game {
     this.clearEventMobs();
     this.afterFightRecruit();
     this.level++;
+    if (this.blessing?.left > 0) { this.blessing.left--; if (this.blessing.left <= 0) { this.log('crew', '✨ The blessing of the spotless ship fades. (Get it spotless again and the choir will be back.)'); this.applyBlessing(); } }
     for (const c of this.crew) gainXp(this, c, 24);   // made it another layer down
     this.startBriefing();
   }
@@ -847,7 +865,7 @@ export class Game {
       kind, name: kind === 'fuel' ? `${name} Fuel Depot` : kind === 'repair' ? `${name} Repair Dock` : kind === 'city' ? `Deep City of ${name}` : name,
       flavor: this.rng.pick(PORT_FLAVOR),
       gemPrice: Math.round((1.4 + 0.5 * this.tier + (kind === 'city' ? 0.6 : 0)) * 10) / 10,   // per point of gem value
-      guns: this.rng.shuffle(Object.keys(SHIP_GUNS).filter((k) => k !== 'dgun' && !SHIP_GUNS[k].trader)).slice(0, 2),
+      guns: (() => { const l = []; for (let k = 0; k < 3; k++) l.push(rollGun(this.rng, this.tier, l)); return l; })(),   // (the plain ones are common; now and then something rare)
       fuelPrice: kind === 'fuel' ? 0.5 : 1,
       waterPrice: WATER.price * (kind === 'fuel' ? 0.8 : 1),
       shop: full, rooms: full, upgrades: full || kind === 'repair',
@@ -887,6 +905,20 @@ export class Game {
     const bots = this.crew.filter((c) => !c.human);
     const noHumans = !this.crew.some((c) => c.human);
     if (noHumans && s.gems > 0) COMMANDS.sell(this, bots[0], {});
+    if (noHumans && s.goldBars > 0) COMMANDS.sellGold(this, bots[0], {}, s);
+    // a bot chef shops at the chef's market: galley gear first, then the ingredients for the best meals it can make
+    const chef = bots.find((c) => c.cls === 'chef');
+    if (chef && this.port.shop) {
+      for (const id of ['oven', 'grill']) if (!s.gear?.[id] && chef.wallet >= KITCHEN_GEAR[id].cost + 40) COMMANDS.buyGear(this, chef, { id }, s);
+      const recs = RECIPES.filter((r) => r.gear && (s.gear || {})[recipeGear(r)]).slice(-3);
+      for (const r of recs) {
+        const items = {};
+        for (const [k, v] of Object.entries(r.needs)) if (CHEF_FOODS[k]) items[k] = Math.max(0, v * 2 - (s.food[k] || 0));
+        for (const k of Object.keys(items)) if (!items[k]) delete items[k];
+        const cost = Object.entries(items).reduce((a, [k, n]) => a + CHEF_FOODS[k].price * n, 0);
+        if (Object.keys(items).length && chef.wallet * 0.5 >= cost) COMMANDS.buyChefFood(this, chef, { items }, s);
+      }
+    }
     for (const c of bots) {
       if (noHumans || s.fuel < s.fuelMax * 0.35) { const need = s.fuelMax - s.fuel; const n = Math.min(need, Math.floor(c.wallet * 0.4 / this.port.fuelPrice)); c.wallet -= Math.ceil(n * this.port.fuelPrice); s.fuel += n; }
       if ((noHumans || s.water < s.waterMax * 0.3) && c.wallet > 30) COMMANDS.buyWater(this, c, { budget: c.wallet * 0.3 }, s);
@@ -965,9 +997,11 @@ export class Game {
         const layout = enemyLayout('ship', Math.min(tier, 2), rng, this.ship.name, k, this.level);
         layout.name = sw.names[k % sw.names.length];
         layout.boardType = sw.type; layout.swarm = true;
+        if (sw.types) layout.boardTypes = sw.types;
+        if (sw.plasma) layout.plasma = sw.plasma;
         layout.rooms.forEach((r) => { if (!['bridge', 'weapons', 'display'].includes(r.type) && !r.thin) r.type = 'quarters'; });
         layout.boarders = Math.round(sw.each * (0.8 + 0.07 * this.crew.length)); layout.wave = sw.wave;
-        layout.hull = Math.round(layout.hull * 0.6); layout.guns = []; layout.bubble = 0;
+        layout.hull = Math.round(layout.hull * 0.6); layout.guns = []; layout.bubble = 0; layout.spec = null;
         layout.gunPeriod *= 1.6; layout.missilePeriod *= 2;
         if (!this.planEnemyShip(layout, 'ship', delay)) break;
         delay += rng.range(5, 9);
@@ -1079,7 +1113,8 @@ export class Game {
       gunT: this.rng.range(0, 2), gunPeriod: layout.gunPeriod, gunDmg: layout.gunDmg, missileT: 0, missilePeriod: layout.missilePeriod, missileDmg: layout.missileDmg,
       crewLeft: layout.boarders, spawnT: 2, wave: layout.wave, done: false, stolen: 0, surrendered: false, inbound: [],
       guns: (layout.guns || []).map((id) => ({ id, t: this.rng.range(0, 3), on: true })), rerouteT: 0,
-      theme: layout.theme || null, flag: layout.flag || makeFlag(this.rng),
+      theme: layout.theme || null, flag: layout.flag || makeFlag(this.rng), spec: layout.spec || null,
+      plasma: layout.plasma || 0, plasmaMax: layout.plasma || 0,
     };
     this.enemyShips.push(es);
     return es;
@@ -1151,17 +1186,28 @@ export class Game {
 
     // once there's an agent with C4 aboard, their ships start keeping a vault behind armoured doors that
     // only C4 can open. The loot inside is heavy: the chameleon can vent in and out, but can't carry it.
-    if (kind === 'ship' && !layout.solo && !layout.swarm && this.crew.some((c) => c.cls === 'agent') && this.rng.chance(0.4 + 0.12 * tier)) {
+    const agentAboard = this.crew.some((c) => c.cls === 'agent');
+    if (kind === 'ship' && !layout.solo && !layout.swarm && (agentAboard ? this.rng.chance(0.4 + 0.12 * tier) : tier >= 1 && this.rng.chance(0.2 + 0.08 * tier))) {
       const cand = rooms.filter((r) => !r.thin && r !== airRoom && !['bridge', 'weapons', 'engine', 'shield'].includes(r.type));
       const v = cand.length ? this.rng.pick(cand) : null;
       if (v) {
         const vi = this.rooms.indexOf(v);
         Object.assign(v, { type: 'vault', name: 'Their Vault', vault: true });
         v.sys = { type: 'vault', max: Math.round(160 * (1 + 0.6 * tier)), hp: Math.round(160 * (1 + 0.6 * tier)) };
-        for (const d of this.doors) if (d.owner === 'them' && (d.a === vi || d.b === vi)) { d.armored = true; d.hp = d.maxHp = 700; }
-        for (let k = 0; k < 2 + (tier >= 2 ? 1 : 0); k++) { const q = roomPoint(v, this.rng); this.objs.push({ id: uid(), kind: 'crate', heavy: true, x: q.x, y: q.y, owner: 'them', gems: 10 + tier * 8, gemVal: Math.round((10 + tier * 8) * (2 + tier)), scrap: 15 + tier * 10 }); }
-        this.log('alert', `🔒 ${es.name} has a VAULT behind armoured doors. Only C4 gets through.`);
+        for (const d of this.doors) if (d.owner === 'them' && (d.a === vi || d.b === vi)) { if (agentAboard) d.armored = true; d.hp = d.maxHp = agentAboard ? 700 : 420; }
+        if (agentAboard) for (let k = 0; k < 2 + (tier >= 2 ? 1 : 0); k++) { const q = roomPoint(v, this.rng); this.objs.push({ id: uid(), kind: 'crate', heavy: true, x: q.x, y: q.y, owner: 'them', gems: 10 + tier * 8, gemVal: Math.round((10 + tier * 8) * (2 + tier)), scrap: 15 + tier * 10 }); }
+        // chests of gold bars
+        const chests = 1 + (this.rng.chance(0.3 + 0.1 * tier) ? 1 : 0);
+        for (let k = 0; k < chests; k++) { const q = roomPoint(v, this.rng); this.objs.push({ id: uid(), kind: 'crate', gold: true, bars: this.rng.int(GOLD.bars[0], GOLD.bars[1]) + (tier >= 3 ? 1 : 0), x: q.x, y: q.y, owner: 'them' }); }
+        this.log('alert', agentAboard ? `🔒 ${es.name} has a VAULT behind armoured doors. Only C4 gets through. There's GOLD in there.` : `🔒 ${es.name} has a VAULT behind heavy doors: smash through, there are chests of GOLD BARS inside!`);
       }
+    }
+    // a plasma shield: its generator stands in one of their rooms (guns and missiles can't touch the ship until it's smashed)
+    if (es.plasma > 0) {
+      const r = rooms.find((x) => x.type === 'display') || rooms.find((x) => x !== airRoom) || rooms[0];
+      const p = roomCenter(r);
+      const gen = this.spawnMob(this.roster.findIndex((x) => x.event === 'plasmagen'), p.x + 30, p.y, { esId: es.id, defender: true, markable: false, wild: false });
+      gen.hp = gen.maxHp = es.plasma; gen.plasmaFor = es.id; gen.speed = 0;
     }
     // defenders, decorations, crates
     for (const r of rooms) {
@@ -1375,6 +1421,7 @@ export class Game {
     for (const m of this.mobs) if (m.team === 'enemy' && !m.hoarder && this.onEnemyShip(es, m)) m.alive = false;   // (the Ship-Eater doesn't surrender)
     for (const id of es.rooms) { const r = this.rooms[id]; for (let k = 0; k < 1 + (this.rng.chance(0.5) ? 1 : 0); k++) { const p = roomPoint(r, this.rng); this.objs.push({ id: uid(), kind: 'crate', x: p.x, y: p.y, owner: 'them' }); } }
     if (es.stolen) { const r = this.rooms[es.rooms[0]]; this.objs.push({ id: uid(), kind: 'crate', x: r.station.x + 40, y: r.station.y + 40, owner: 'them', gems: es.stolen, gemVal: es.stolenVal || es.stolen }); }
+    if (es.goldStolen) { const r = this.rooms[es.rooms[0]]; this.objs.push({ id: uid(), kind: 'crate', gold: true, bars: es.goldStolen, x: r.station.x - 40, y: r.station.y + 40, owner: 'them' }); es.goldStolen = 0; }
     if (es.scrapStolen) { const r = this.rooms[es.rooms[0]]; this.objs.push({ id: uid(), kind: 'crate', x: r.station.x + 70, y: r.station.y + 40, owner: 'them', scrap: es.scrapStolen }); }
     this.tip('loot', 'They gave up! Their ship is yours to loot: walk over and press E on the crates. When everyone is back aboard, the pilot undocks.');
   }
@@ -1400,17 +1447,85 @@ export class Game {
     const scrap = 10 + this.tier * 8 + (obj.scrap || 0), money = 10 + this.tier * 10;
     this.ship.scrap += scrap; c.wallet += money;
     gainXp(this, c, 4);
+    if (obj.bars) this.gotGold(c, obj.bars, obj);
     if (obj.gems) { const s = this.ship; const n = Math.min(s.gemCap - s.gems, obj.gems); s.gems += n; s.gemValue += Math.round((obj.gemVal || obj.gems) * n / obj.gems); this.log('loot', `Got the stolen ${obj.gems} gems back!`); }
     if (obj.scrap) this.log('loot', `Got our scrap back! (+${obj.scrap})`);
     // now and then there's a gun in there for the weapons bay
     if (this.rng.chance(0.07 + 0.02 * this.tier)) this.findGun(c);
     this.fx({ t: 'text', x: obj.x, y: obj.y - 20, text: `+${scrap} scrap +${money}$`, color: '#f4c542' });
   }
+  /**
+   * The janitor's world: a room that had mess in it and is now spotless sparkles (and a little choir sings);
+   * the whole ship spotless after it got properly filthy: the blessing (see BLESSING).
+   */
+  cleanTick(messes) {
+    if (this.blessing?.left > 0 && this.crew.some((c) => c.cls !== 'urchid' && !c.bless)) this.applyBlessing();   // (new crew get it too)
+    const per = new Map();
+    let worst = 0;
+    for (const o of this.objs) if (o.kind === 'mess') { const ri = roomAt(this, o); if (ri >= 0) per.set(ri, (per.get(ri) || 0) + o.amt); }
+    for (let ri = 0; ri < this.rooms.length; ri++) {
+      const r = this.rooms[ri];
+      if (!r || r.owner !== 'us' || r.gone) continue;
+      const n = per.get(ri) || 0;
+      worst = Math.max(worst, n);
+      if (n > 0) r.dirty = Math.max(r.dirty || 0, n);
+      else if (r.dirty) { r.dirty = 0; const p = roomCenter(r); this.fx({ t: 'roomclean', room: ri, x: p.x, y: p.y }); }
+    }
+    // how clean the ship is, 0..1 (the janitor's bar): the worse it's been since it was last spotless, the further to go
+    this.messPeak = Math.max(this.messPeak || 0, messes, 10);
+    this.cleanPct = messes <= 0 ? 1 : Math.max(0, 1 - messes / this.messPeak);
+    if (messes > 0) { this.dirtySince ??= this.time; return; }
+    // spotless!
+    const wasFilthy = this.messPeak >= BLESSING.minMess && this.dirtySince != null;
+    this.messPeak = 0; this.dirtySince = null;
+    if (!wasFilthy || this.blessing?.left > 0 || this.phase === 'ending' || this.tutorial) return;
+    this.blessing = { left: BLESSING.stops, at: this.time };
+    this.applyBlessing();
+    this.log('crew', `✨ HALLELUJAH! THE WHOLE SHIP IS SPOTLESS! It glows blue, the choir sings, and everyone gets +${BLESSING.stars} stars on everything for the next ${BLESSING.stops} stops.`);
+    this.fx({ t: 'blessing' });
+    const jan = this.crew.find((c) => c.cls === 'mrclean' && c.alive);
+    if (jan) { say(this, jan, 'Not a speck. NOT. A. SPECK.'); gainXp(this, jan, 40); }
+  }
+  /** Everyone gets the blessing's extra stars (or loses them when it runs out). New crew get them too. */
+  applyBlessing() {
+    const want = this.blessing?.left > 0 ? BLESSING.stars : 0;
+    for (const c of this.crew) {
+      const have = c.bless || 0;
+      if (have === want || c.cls === 'urchid') continue;
+      c.upgrades = c.upgrades.map((u) => u + want - have);
+      c.bless = want;
+      recalcCrewHp(c);
+    }
+    this.recalcShip();
+  }
+  /** An enemy flag, torn down and carried home: it hangs in our crew quarters (or the bottom of the farm). */
+  takeFlag(c, room) {
+    const es = this.enemyShips.find((s) => s.id === room.esId);
+    if (!es || room.flagTaken) return;
+    room.flagTaken = true;
+    const s = this.ship;
+    (s.flags ||= []).push({ ...es.flag, ship: es.name, level: this.level });
+    if (s.flags.length > 24) s.flags.shift();
+    gainXp(this, c, 15);
+    this.log('loot', `🏴 ENEMY FLAG'S STOLEN! ${c.name} carried ${es.name}'s flag home. It hangs in ${this.ourRooms.some((r) => r.type === 'quarters') ? 'the crew quarters' : 'the farm'} now (${s.flags.length} trophies).`);
+    this.fx({ t: 'flag', x: c.x, y: c.y, crew: c.id });
+    this.fx({ t: 'text', x: c.x, y: c.y - 30, text: "🏴 ENEMY FLAG'S STOLEN!", color: '#ffd84a' });
+  }
+  /** Gold bars come aboard: worth a fortune, and every thief in the dirt hears about it. */
+  gotGold(c, bars, obj) {
+    const s = this.ship;
+    s.goldBars = (s.goldBars || 0) + bars;
+    this.goldRaid = true;
+    this.log('loot', `🥇 ${c ? c.name : 'We'} hauled out ${bars} GOLD BARS (worth ${bars * goldBarValue(this.tier)} to a trader)! Word will get around: expect company.`);
+    this.fx({ t: 'gold', x: obj?.x ?? c?.x, y: obj?.y ?? c?.y, n: bars });
+    this.fx({ t: 'text', x: obj?.x ?? c?.x, y: (obj?.y ?? c?.y) - 30, text: `+${bars} gold bars`, color: '#ffd84a' });
+  }
   /** A ship gun turns up (loot): it goes into storage for the missile technician to install. */
   findGun(c, id) {
-    id ||= this.rng.pick(Object.keys(SHIP_GUNS).filter((k) => k !== 'dgun' && !SHIP_GUNS[k].trader));
+    id ||= rollGun(this.rng, this.tier);
     this.ship.items.push({ id });
-    this.log('loot', `🔫 ${c ? c.name + ' found' : 'Found'} a ${SHIP_GUNS[id].name}! It's in storage: the missile technician can install it at the weapons bay (needs ${SHIP_GUNS[id].power} power).`);
+    const rar = SHIP_GUNS[id].rarity && SHIP_GUNS[id].rarity !== 'common' ? ` (${SHIP_GUNS[id].rarity.toUpperCase()})` : '';
+    this.log('loot', `🔫 ${c ? c.name + ' found' : 'Found'} a ${SHIP_GUNS[id].name}${rar}! It's in storage: the missile technician can install it at the weapons bay (needs ${SHIP_GUNS[id].power} power).`);
     this.fx({ t: 'gunfound', id });
   }
   joeDied() {
@@ -1437,7 +1552,7 @@ export class Game {
 
   finalScore() {
     const s = this.stats;
-    return Math.round(s.score + this.depthKm * 5 + s.gems * 4 + (this.ship.gemValue || 0) * 2 + this.crew.reduce((a, c) => a + c.wallet, 0) + (this.joe.state === 'saved' ? 10000 : 0));
+    return Math.round(s.score + this.depthKm * 5 + s.gems * 4 + (this.ship.gemValue || 0) * 2 + (this.ship.goldBars || 0) * goldBarValue(this.tier) + this.crew.reduce((a, c) => a + c.wallet, 0) + (this.joe.state === 'saved' ? 10000 : 0));
   }
 
   /** Power without a scientist at the controls: cells go where they're needed (encounter: guns and bubbles). */
@@ -1446,23 +1561,24 @@ export class Game {
     if (sci?.human) return;
     const fight = this.phase === 'encounter';
     const a = s.power.alloc;
-    const want = { engine: 1, shield: 1, weapons: 0, systems: 1, kitchen: 1 };
+    const want = { engine: 1, shield: 1, weapons: 0, systems: 1, kitchen: 1, armory: 1, farm: 1, closet: 1, vault: 1, crew: 1 };
     want.weapons = s.guns.reduce((n, g) => n + SHIP_GUNS[g.id].power, 0);
-    for (const k in a) a[k] = 0;
+    for (const k in POWER_SYS) a[k] = 0;
     let left = s.power.cells;
-    const order = fight ? ['weapons', 'shield', 'engine', 'kitchen', 'systems'] : ['engine', 'systems', 'shield', 'kitchen', 'weapons'];
-    for (const k of order) { const n = Math.min(left, want[k] || 0, POWER_SYS[k].max); a[k] = n; left -= n; }
+    const has = (k) => this.hasRack(k);
+    const order = (fight ? ['weapons', 'shield', 'engine', 'armory', 'crew', 'kitchen', 'systems', 'vault', 'farm', 'closet'] : ['engine', 'systems', 'shield', 'kitchen', 'farm', 'closet', 'crew', 'vault', 'weapons', 'armory']).filter(has);
+    for (const k of order) { const n = Math.min(left, want[k] || 0, powerMax(s, k)); a[k] = n; left -= n; }
     // anything spare: bubbles and engines when fighting, engines and systems when not
-    for (const k of fight ? ['shield', 'engine', 'kitchen'] : ['engine', 'systems', 'kitchen', 'shield']) while (left > 0 && a[k] < POWER_SYS[k].max) { a[k]++; left--; }
+    for (const k of (fight ? ['shield', 'engine', 'armory', 'crew', 'kitchen'] : ['engine', 'systems', 'kitchen', 'farm', 'crew', 'shield']).filter(has)) while (left > 0 && a[k] < powerMax(s, k)) { a[k]++; left--; }
   }
 }
 
 /** Never more cells handed out than we have (the galley and systems give theirs up first). */
 function trimPower(s) {
   const a = s.power.alloc;
-  for (const k in POWER_SYS) a[k] = Math.max(0, Math.min(POWER_SYS[k].max, a[k] || 0));
+  for (const k in POWER_SYS) a[k] = Math.max(0, Math.min(powerMax(s, k), a[k] || 0));
   let used = Object.values(a).reduce((x, y) => x + y, 0);
-  const order = ['kitchen', 'systems', 'engine', 'shield', 'weapons'];
+  const order = ['closet', 'farm', 'vault', 'crew', 'armory', 'kitchen', 'systems', 'engine', 'shield', 'weapons'];
   while (used > s.power.cells) { const k = order.find((x) => a[x] > 0); if (!k) break; a[k]--; used--; }
 }
 
@@ -1534,17 +1650,23 @@ function enemyLayout(kind, tier, rng, ourName, k = 0, level = 1) {
   const nb = (c, r) => ({ l: has.has(key(c - 1, r)), r: has.has(key(c + 1, r)), u: has.has(key(c, r - 1)), d: has.has(key(c, r + 1)) });
   // jobs: the essentials, then bunks and hallways. Deeper down they carry a gun rack like ours, and
   // racks need power: a Power Core (two, for a big rack) and sometimes a second weapons bay.
+  // Some ships specialise: bubble busters (guns made to pop bubbles), fire ships, rail gunners, floating
+  // fortresses (huge bubbles, recharged fast) and, now and then, a missile boat.
   const guns = [];
-  if (tier >= 2) {
-    const pool = ['flak', 'burst', 'ion', 'rail'].filter((id, k) => k <= tier - 1);
-    const n = clamp(rng.int(0, tier - 1), 0, 3);
-    for (let k = 0; k < n; k++) guns.push(rng.pick(pool));
+  const spec = tier >= 1 && rng.chance(0.3 + 0.1 * tier) ? rng.weighted({ bubblebust: 3, fire: 3, fortress: 2.5, rail: 2, missile: 1 }) : null;
+  if (tier >= 1) {
+    const n = clamp(rng.int(tier >= 2 ? 1 : 0, tier), 0, 4);
+    for (let k = 0; k < n; k++) guns.push(rollGun(rng, tier, [], true));
   }
+  const SPEC_GUNS = { bubblebust: ['popper', 'scatter', 'flak', 'ion'], fire: ['fire', 'napalm'], rail: tier >= 3 ? ['rail', 'drilltorp'] : ['rail'] };
+  if (SPEC_GUNS[spec]) for (let k = 0, n = 1 + (tier >= 3 ? 1 : 0) + (rng.chance(0.4) ? 1 : 0); k < n; k++) guns.push(rng.pick(SPEC_GUNS[spec]));
+  guns.length = Math.min(guns.length, 6);
   const power = guns.reduce((a, id) => a + SHIP_GUNS[id].power, 0);
   const extraJobs = [];
   if (guns.length) extraJobs.push('power');
   if (power > 4) extraJobs.push('power');
   if (guns.length > 2) extraJobs.push('weapons');
+  if (power > 9) extraJobs.push('power');
   const must = [...['bridge', 'weapons', 'quarters', 'engine', 'shield'].slice(0, Math.min(list.length, tier >= 1 ? 5 : 4)), ...extraJobs].slice(0, list.length);
   const rooms = [];
   const used = new Set();
@@ -1573,11 +1695,12 @@ function enemyLayout(kind, tier, rng, ourName, k = 0, level = 1) {
   const total = list.length;
   const v = () => rng.range(0.85, 1.2);
   return {
-    name: `${prefix} ${noun}`, rooms, guns,
+    name: `${prefix} ${noun}`, rooms, guns, spec,
     hull: Math.round((130 + total * 36) * TS * v()),
-    bubble: tier >= 1 ? Math.floor(tier / 1.5) + (rng.chance(0.3) ? 1 : 0) : 0,
+    // (the deeper, the more bubbles they carry; a fortress carries a LOT)
+    bubble: (tier >= 1 ? Math.round(tier * 0.8) + (rng.chance(0.3) ? 1 : 0) : 0) + (spec === 'fortress' ? 2 + tier : 0),
     gunPeriod: (8.5 - 0.6 * tier) * v(), gunDmg: Math.round((3 + 3.4 * tier) * v()),
-    missilePeriod: (16 - 1.4 * tier) * v(), missileDmg: Math.round((8 + 6 * tier) * v()),
+    missilePeriod: (16 - 1.4 * tier) * v() * (spec === 'missile' ? 0.5 : 1), missileDmg: Math.round((8 + 6 * tier) * v() * (spec === 'missile' ? 1.15 : 1)),
     // lots of them, from the very start, and more every level down
     boarders: Math.round((26 + level * 2.2 + tier * 10 + total * 4) * rng.range(0.85, 1.25)), wave: 4 + Math.round(tier * 1.4) + (total >= 6 ? 1 : 0),
   };
@@ -1640,6 +1763,8 @@ function extrasTick(g, dt) {
       if (g.pickups.filter((p) => p.kind === 'candy').length < 5) dropCandy(g);
     }
   }
+  // gold aboard: everybody knows. A trader turns up to buy it, and thieves and hackers come to take it
+  if (g.phase === 'descent' && g.goldRaid && (g.ship.goldBars || 0) > 0 && !g.descent.stranded && g.descent.progress >= 0.18 && !g.storyOpen && !g.enemyShips?.length) { g.goldRaid = false; goldRaid(g); }
   // the random event for this layer
   if (g.phase === 'descent' && g.eventAt != null && !g.descent.stranded && g.descent.progress >= g.eventAt && !g.storyOpen) {
     const at = g.descent.progress;
@@ -1651,7 +1776,7 @@ function extrasTick(g, dt) {
   // temporary allies (the friendly moles) go home after a while
   for (const m of g.mobs) if (m.alive && m.lifeT != null) { m.lifeT -= dt; if (m.lifeT <= 0) { m.alive = false; g.fx({ t: 'poof', x: m.x, y: m.y }); } }
   // the trader hangs around for a minute
-  if (g.trader) { g.trader.t -= dt; if (g.trader.t <= 0 || g.phase !== 'descent') { g.log('ship', 'The trader unhooks and digs off. "Pleasure doing business, foxes!"'); g.trader = null; } }
+  if (g.trader) { g.trader.t -= dt; if (g.trader.t <= 0 || (g.phase !== 'descent' && !(g.trader.gold && g.phase === 'encounter'))) { g.log('ship', 'The trader unhooks and digs off. "Pleasure doing business, foxes!"'); g.trader = null; } }
   // the virus: every few seconds each one screams and splits in two. If they fill a room, the room is gone.
   const viruses = g.mobs.filter((m) => m.alive && m.event === 'virus');
   if (viruses.length) {
@@ -1684,6 +1809,20 @@ function extrasTick(g, dt) {
   }
 }
 
+/** The gold raid: a trader alongside (they'll pay well for gold) and a fleet of thieves and hackers in plasma-shielded ships. */
+export function goldRaid(g) {
+  const tier = g.tier;
+  g.trader = { t: 90, guns: [rollGun(g.rng, tier + 1, [], true), rollGun(g.rng, tier + 1, [], true)], missilePrice: 35, missileBuy: 22, scrapPrice: 18, scrapBuy: 12, gold: true };
+  g.log('loot', `🪙 A trader pulls alongside: "I hear you've got GOLD. I'll pay ${Math.round(goldBarValue(tier) * 1.1)} a bar!"`);
+  const ti = g.roster.findIndex((x) => x.thiefId === 'thief'), hi = g.roster.findIndex((x) => x.thiefId === 'hacker');
+  g.resume = g.descent;
+  g.startEncounter('ship', { swarm: { type: ti, types: [ti, hi], ships: clamp(1 + Math.floor(tier / 2) + (g.ship.goldBars > 12 ? 1 : 0), 1, 3), each: 18 + tier * 6, wave: 4 + tier,
+    plasma: GOLD.plasma + GOLD.plasmaPer * tier,
+    names: ['The Gold Digger', 'The Sticky Fingers', 'The Firewall'],
+    msg: (k) => `🥷 THIEVES AND HACKERS! ${k > 1 ? `${k} ships` : 'A ship'} wrapped in PLASMA SHIELDS latch on: they want our gold! Guns and missiles can't touch them: board and smash their plasma generator.` } });
+  g.fx({ t: 'goldraid' });
+}
+
 /** One thing happens on the way down (deeper: more likely bad, and worse). */
 function randomEvent(g) {
   const L = g.level;
@@ -1702,7 +1841,7 @@ function randomEvent(g) {
   const n = (base, per) => Math.round(base + per * g.tier + g.crew.length / 6);
   switch (id) {
     case 'trader': {
-      const guns = ['fire', g.rng.pick(Object.keys(SHIP_GUNS).filter((k) => k !== 'dgun' && k !== 'fire'))];
+      const guns = ['fire', rollGun(g.rng, g.tier + 1, ['fire'], true), rollGun(g.rng, g.tier + 1, ['fire'], true)];
       g.trader = { t: 60, guns, missilePrice: 35, missileBuy: 22, scrapPrice: 18, scrapBuy: 12 };
       break;
     }
@@ -2053,7 +2192,7 @@ function ourWeapons(g, fighting, dt) {
   if (!es) return;
   // every installed gun that has power fires on its own clock (power goes to the first ones in the rack)
   let power = g.pw('weapons');
-  for (const gun of s.guns) {
+  for (const [mi, gun] of s.guns.entries()) {
     const G = SHIP_GUNS[gun.id];
     gun.on = power >= G.power;
     if (!gun.on) continue;
@@ -2065,11 +2204,12 @@ function ourWeapons(g, fighting, dt) {
     const dmg = gunDmg(s, gun.id);
     for (let k = 0; k < G.shots; k++) {
       const delay = k * 0.12;
+      if (es.plasma > 0) { g.fx({ t: 'dfire', who: 'us', w: 'gun', gun: gun.id, blocked: true, plasma: true, room: s.missileTarget, delay, mi }); continue; }
       if (es.bubble > 0 && !G.pierce) {
         es.bubble = Math.max(0, es.bubble - (G.bubbleDmg || 1)); es.bubbleT = 0;
-        g.fx({ t: 'dfire', who: 'us', w: 'gun', gun: gun.id, blocked: true, room: s.missileTarget, delay });
+        g.fx({ t: 'dfire', who: 'us', w: 'gun', gun: gun.id, blocked: true, room: s.missileTarget, delay, mi });
       } else {
-        es.hull -= dmg; g.fx({ t: 'dfire', who: 'us', w: 'gun', gun: gun.id, dmg, room: s.missileTarget, delay });
+        es.hull -= dmg; g.fx({ t: 'dfire', who: 'us', w: 'gun', gun: gun.id, dmg, room: s.missileTarget, delay, mi });
         if (target) damageSystem(g, target, dmg * 0.6 * (G.sysMul || 1));
         if (G.bubbleDmg && es.bubble > 0) es.bubble = Math.max(0, es.bubble - G.bubbleDmg);
         // the trader's fire gun: their room goes up in flames and they have to put it out
@@ -2096,6 +2236,8 @@ function shipFight(g, es, dt) {
   es.fightT = (es.fightT || 0) + dt;
   const mine = es.rooms.map((id) => g.rooms[id]);
   const theirs = (t) => mine.find((r) => r.type === t && r.sys.hp > 0);
+  // the plasma shield is as strong as its generator
+  if (es.plasmaMax) { const gen = g.mobs.find((m) => m.alive && m.plasmaFor === es.id); es.plasma = gen ? gen.hp : 0; }
   // missiles in flight
   for (const m of es.inbound) m.t -= dt;
   for (const m of es.inbound.filter((x) => x.t <= 0)) missileImpact(g, es, m);
@@ -2103,7 +2245,7 @@ function shipFight(g, es, dt) {
   // their crew: each job keeps something on their ship running
   const ok = (cls) => g.officerOk(es, cls);
   // their bubble (their scientist keeps it charging)
-  if (theirs('shield') && ok('scientist') && es.bubble < es.bubbleMax) { es.bubbleT += dt; if (es.bubbleT > 11) { es.bubbleT = 0; es.bubble++; } }
+  if (theirs('shield') && ok('scientist') && es.bubble < es.bubbleMax) { es.bubbleT += dt; if (es.bubbleT > (es.spec === 'fortress' ? 5 : 11)) { es.bubbleT = 0; es.bubble++; } }
   // their engineer patches their damaged rooms (not the wrecked ones)
   if (es.crewCls?.includes('engineer') && ok('engineer')) for (const r of mine) if (r.sys && r.sys.hp > 0 && r.sys.hp < r.sys.max) r.sys.hp = Math.min(r.sys.max, r.sys.hp + dt * (2 + g.tier));
   // their farmer and chef keep the bunks full: reinforcements trickle in
@@ -2117,18 +2259,19 @@ function shipFight(g, es, dt) {
     es.gunT += dt;
     if (es.gunT >= es.gunPeriod) {
       es.gunT = 0;
-      if (s.evasiveT > 0 || g.rng.chance(dodge)) g.fx({ t: 'dfire', who: 'them', w: 'gun', miss: true, from: es.id });
-      else if (s.bubble > 0) { s.bubble--; s.bubbleT = 0; g.fx({ t: 'dfire', who: 'them', w: 'gun', blocked: true, from: es.id }); }
+      const r = enemyTarget(g, es);
+      const room = r ? g.rooms.indexOf(r) : null;
+      if (s.evasiveT > 0 || g.rng.chance(dodge)) g.fx({ t: 'dfire', who: 'them', w: 'gun', miss: true, from: es.id, room, mi: 0 });
+      else if (s.bubble > 0) { s.bubble--; s.bubbleT = 0; g.fx({ t: 'dfire', who: 'them', w: 'gun', blocked: true, from: es.id, room, mi: 0 }); }
       else {
-        const r = enemyTarget(g);
         if (!g.storyMode) { s.hull -= es.gunDmg; if (r) damageSystem(g, r, es.gunDmg * 0.4); }
-        g.fx({ t: 'dfire', who: 'them', w: 'gun', dmg: es.gunDmg, from: es.id, room: r ? g.rooms.indexOf(r) : null });
+        g.fx({ t: 'dfire', who: 'them', w: 'gun', dmg: es.gunDmg, from: es.id, room, mi: 0 });
       }
     }
     es.missileT += dt * (ok('missiletech') ? 1 : 0.35);
     if (es.missileT >= es.missilePeriod) {
       es.missileT = 0;
-      if (s.evasiveT > 0 || g.rng.chance(dodge)) { g.fx({ t: 'dfire', who: 'them', w: 'missile', miss: true, from: es.id }); g.log('ship', s.evasiveT > 0 ? 'Evasive! Their D-missile sails past.' : 'The engines jink us sideways: their D-missile misses!'); }
+      if (s.evasiveT > 0 || g.rng.chance(dodge)) { g.fx({ t: 'dfire', who: 'them', w: 'missile', miss: true, from: es.id, mi: 'm' }); g.log('ship', s.evasiveT > 0 ? 'Evasive! Their D-missile sails past.' : 'The engines jink us sideways: their D-missile misses!'); }
       else enemyMissile(g, es);
     }
   }
@@ -2142,7 +2285,7 @@ function shipFight(g, es, dt) {
       const q = mine.filter((r) => (r.type === 'quarters' || r.type === 'core') && r.sys.hp > 0);
       const from = q.length ? g.rng.pick(q) : mine[0];
       const n = Math.max(0, Math.min(es.crewLeft, es.wave, 70 - crowd));   // (never past the cap)
-      for (let k = 0; k < n; k++) { const p = roomPoint(from, g.rng); g.spawnMob(es.layout?.boardType ?? themedBoarder(g, es) ?? g.pickType(), p.x, p.y, { esId: es.id, wild: false, markable: !es.layout?.swarm }); }
+      for (let k = 0; k < n; k++) { const p = roomPoint(from, g.rng); g.spawnMob((es.layout?.boardTypes ? g.rng.pick(es.layout.boardTypes) : es.layout?.boardType) ?? themedBoarder(g, es) ?? g.pickType(), p.x, p.y, { esId: es.id, wild: false, markable: !es.layout?.swarm }); }
       es.crewLeft -= n;
       if (q.length === 0) es.crewLeft = Math.max(0, es.crewLeft - 2); // no quarters = fewer reinforcements
     }
@@ -2174,7 +2317,7 @@ function enemyRack(g, es, mine, dt, dodge) {
   const bays = mine.filter((r) => r.type === 'weapons' && r.sys.hp > 0).length;
   const cores = mine.filter((r) => r.type === 'power');
   const live = cores.filter((r) => r.sys.hp > 0).length;
-  let cells = 2 + 3 * live;
+  let cells = 2 + 3 * live + tier;   // (deeper ships carry more power for their racks)
   if (cores.length && live < cores.length) {
     if (g.officerOk(es, 'scientist') && es.crewCls?.includes('scientist')) {
       es.rerouteT += dt;
@@ -2185,7 +2328,8 @@ function enemyRack(g, es, mine, dt, dodge) {
     } else if (!es.noReroute) { es.noReroute = true; g.log('ship', `${es.name} lost a Power Core and has nobody to reroute it. Some of its guns go dark.`); }
   } else es.rerouteT = 0;
   let slots = bays * 3;
-  for (const gun of es.guns) {
+  for (const [gi, gun] of es.guns.entries()) {
+    const mi = 1 + gi;
     const G = SHIP_GUNS[gun.id];
     gun.on = slots > 0 && cells >= G.power;
     if (!gun.on) continue;
@@ -2193,14 +2337,15 @@ function enemyRack(g, es, mine, dt, dodge) {
     gun.t += dt;
     if (gun.t < G.period * 2) continue;
     gun.t = 0;
+    const r = enemyTarget(g, es);
+    const room = r ? g.rooms.indexOf(r) : null;
     for (let k = 0; k < G.shots; k++) {
       const delay = k * 0.12;
-      if (s.evasiveT > 0 || g.rng.chance(dodge)) { g.fx({ t: 'dfire', who: 'them', w: 'gun', gun: gun.id, miss: true, from: es.id, delay }); continue; }
-      if (s.bubble > 0 && !G.pierce) { s.bubble = Math.max(0, s.bubble - (G.bubbleDmg || 1)); s.bubbleT = 0; g.fx({ t: 'dfire', who: 'them', w: 'gun', gun: gun.id, blocked: true, from: es.id, delay }); continue; }
+      if (s.evasiveT > 0 || g.rng.chance(dodge)) { g.fx({ t: 'dfire', who: 'them', w: 'gun', gun: gun.id, miss: true, from: es.id, delay, room, mi }); continue; }
+      if (s.bubble > 0 && !G.pierce) { s.bubble = Math.max(0, s.bubble - (G.bubbleDmg || 1)); s.bubbleT = 0; g.fx({ t: 'dfire', who: 'them', w: 'gun', gun: gun.id, blocked: true, from: es.id, delay, room, mi }); continue; }
       const dmg = Math.round(G.dmg * (0.2 + 0.07 * tier));
-      const r = enemyTarget(g);
-      if (!g.storyMode) { s.hull -= dmg; if (r) damageSystem(g, r, dmg * 0.5 * (G.sysMul || 1)); }
-      g.fx({ t: 'dfire', who: 'them', w: 'gun', gun: gun.id, dmg, from: es.id, room: r ? g.rooms.indexOf(r) : null, delay });
+      if (!g.storyMode) { s.hull -= dmg; if (r) damageSystem(g, r, dmg * 0.5 * (G.sysMul || 1)); if (G.fire && r && g.rng.chance(0.6)) igniteRoom(g, r, 2); }
+      g.fx({ t: 'dfire', who: 'them', w: 'gun', gun: gun.id, dmg, from: es.id, room, delay, mi });
     }
   }
 }
@@ -2209,13 +2354,27 @@ function enemyRack(g, es, mine, dt, dodge) {
 export function gunPeriod(s, id) { return SHIP_GUNS[id].period / (1 + 0.12 * s.up.dgun); }
 export function gunDmg(s, id) { const G = SHIP_GUNS[id]; return id === 'dgun' ? G.dmg + 6 * s.up.dgun : Math.round(G.dmg * (1 + 0.1 * s.up.dgun)); }
 
-/** Which of our rooms their gunners aim for: weapons, shields and engines first. */
-function enemyTarget(g) {
-  const ours = g.rooms.filter((r) => r.owner === 'us' && r.sys);
+/**
+ * Which of our rooms their gunners aim for. Every ship goes for our weapons bay, bubble generator and
+ * bridge first, in its own (random) order, and keeps at one until it's knocked out; then it picks rooms
+ * all over the ship. (A bubble buster goes for the bubbles first, always.)
+ */
+export function enemyTarget(g, es) {
+  const ours = g.rooms.filter((r) => r.owner === 'us' && r.sys && !r.gone);
   if (!ours.length) return null;
-  const w = { weapons: 3, shield: 3, engine: 2.5, bridge: 2, vault: 1.5 };
-  const k = g.rng.weighted(Object.fromEntries(ours.map((r, i) => [i, w[r.type] || 1])));
-  return ours[+k] || g.rng.pick(ours);
+  if (!es) return g.rng.pick(ours);
+  const cur = g.rooms[es.tgt];
+  const ok = (r) => r && r.owner === 'us' && !r.gone && r.sys && r.sys.hp > 0;
+  if (ok(cur) && (es.tgtKey || g.time < (es.tgtUntil || 0))) return cur;
+  if (!es.focus) { es.focus = g.rng.shuffle(['weapons', 'shield', 'bridge']); if (es.spec === 'bubblebust') es.focus = ['shield', ...es.focus.filter((x) => x !== 'shield')]; }
+  for (const type of es.focus) {
+    const r = ours.find((x) => x.type === type && x.sys.hp > 0);
+    if (r) { es.tgt = g.rooms.indexOf(r); es.tgtKey = true; return r; }
+  }
+  const live = ours.filter((r) => r.sys.hp > 0);
+  const r = g.rng.pick(live.length ? live : ours);
+  es.tgt = g.rooms.indexOf(r); es.tgtKey = false; es.tgtUntil = g.time + g.rng.range(6, 12);
+  return r;
 }
 
 function fireMissile(g) {
@@ -2226,8 +2385,13 @@ function fireMissile(g) {
   const es = r && g.enemyShips.find((x) => x.id === r.esId && x.docked && !x.done);
   if (!es) return;
   s.missiles--; s.missileReady = false; s.missileT = 0; s.readyAt = 0;
+  if (es.plasma > 0) {
+    g.fx({ t: 'dfire', who: 'us', w: 'missile', room: target, blocked: true, plasma: true, mi: 'm' });
+    if (!es.plasmaWarned) { es.plasmaWarned = true; g.log('alert', `⚡ ${es.name}'s PLASMA SHIELD ate our D-missile. Guns and missiles can't touch it: board them and smash the plasma generator!`); }
+    return;
+  }
   es.inbound.push({ t: 0.9, room: target });
-  g.fx({ t: 'dfire', who: 'us', w: 'missile', room: target });
+  g.fx({ t: 'dfire', who: 'us', w: 'missile', room: target, mi: 'm' });
 }
 
 function missileImpact(g, es, m) {
@@ -2251,11 +2415,11 @@ function missileImpact(g, es, m) {
 
 function enemyMissile(g, es) {
   const s = g.ship;
-  const r = enemyTarget(g) || g.rng.pick(g.rooms.filter((x) => x.owner === 'us'));
+  const r = enemyTarget(g, es) || g.rng.pick(g.rooms.filter((x) => x.owner === 'us'));
   const already = r.sys && r.sys.hp < r.sys.max * 0.5;   // hitting a broken room again: likely fire
   if (!g.storyMode) { damageSystem(g, r, es.missileDmg); s.hull -= es.missileDmg * 0.5; }
   const p = roomCenter(r);
-  g.fx({ t: 'dfire', who: 'them', w: 'missile', room: g.rooms.indexOf(r), from: es.id });
+  g.fx({ t: 'dfire', who: 'them', w: 'missile', room: g.rooms.indexOf(r), from: es.id, mi: 'm' });
   g.fx({ t: 'boom', x: p.x, y: p.y, r: 70 });
   for (const c of g.crew) if (c.alive && g.rooms[roomAt(g, c)] === r) damage(g, c, 12 + g.tier * 4, { team: 'enemy', kind: 'missile' });
   if (!g.storyMode) {
@@ -2575,6 +2739,16 @@ const COMMANDS2 = {
     g.stats.score += total;
     g.ship.gems = 0; g.ship.gemValue = 0;
   },
+  /** Gold bars at a port: worth 10 gems' worth each (at the port's gem price), split between the crew. */
+  sellGold(g, c, cmd, s) {
+    if (g.phase !== 'port' || !(s.goldBars > 0)) return;
+    const n = s.goldBars, total = Math.round(n * goldBarValue(g.tier) * g.port.gemPrice);
+    const each = Math.floor(total / g.crew.length);
+    for (const x of g.crew) x.wallet += each;
+    s.goldBars = 0; g.stats.score += total;
+    g.log('loot', `🥇 Sold ${n} gold bars for ${total}. Everyone gets ${each}.`);
+    g.fx({ t: 'gold', x: c.x, y: c.y, n });
+  },
   buyGun(g, c, cmd, s) {
     if (g.phase !== 'port' || !g.port.upgrades) return;
     const G = SHIP_GUNS[cmd.id]; if (!G || cmd.id === 'dgun' || !(g.port.guns || []).includes(cmd.id)) return;
@@ -2623,7 +2797,7 @@ const COMMANDS2 = {
     if (c.cls !== 'scientist') return { error: 'Only the scientist routes power' };
     const k = cmd.sys; if (!POWER_SYS[k]) return;
     const a = s.power.alloc;
-    if (cmd.d > 0 && g.powerUsed() < s.power.cells && a[k] < POWER_SYS[k].max) a[k]++;
+    if (cmd.d > 0 && g.powerUsed() < s.power.cells && (a[k] || 0) < powerMax(s, k) && g.hasRack(k)) a[k] = (a[k] || 0) + 1;
     if (cmd.d < 0 && a[k] > 0) a[k]--;
   },
   /** Downed: pick where you get back up (any crew quarters, or your own room). */
@@ -2697,6 +2871,30 @@ const COMMANDS2 = {
   secretUpgrade(g, c, cmd) { const err = buySecret(g, c, cmd.id); if (err) return { error: err }; },
   buyMissile(g, c, cmd, s) { if (g.phase === 'port' && c.wallet >= 25 && s.missiles < s.missilesMax) { c.wallet -= 25; s.missiles++; } },
   buyScrap(g, c, cmd, s) { if (g.phase === 'port' && c.wallet >= 20) { c.wallet -= 20; s.scrap += 25; } },
+  /** The chef's market: a whole cart of ingredients in one go ({ items: { egg: 2, ... } }). */
+  buyChefFood(g, c, cmd, s) {
+    if (g.phase !== 'port') return;
+    const items = Object.entries(cmd.items || {}).filter(([k, n]) => CHEF_FOODS[k] && Number.isInteger(n) && n > 0 && n <= 99);
+    const total = items.reduce((a, [k, n]) => a + CHEF_FOODS[k].price * n, 0);
+    if (!items.length || c.wallet < total) return { error: 'Not enough money for the whole cart' };
+    c.wallet -= total;
+    for (const [k, n] of items) s.food[k] = (s.food[k] || 0) + n;
+    g.log('ship', `🛒 ${c.name} bought ${items.map(([k, n]) => `${n} ${CHEF_FOODS[k].name}`).join(', ')} for ${total}.`);
+  },
+  /** Galley gear: an oven or a grill, bolted into the galley. */
+  buyGear(g, c, cmd, s) {
+    const G = KITCHEN_GEAR[cmd.id];
+    if (g.phase !== 'port' || !G || (s.gear ||= { stove: true })[cmd.id] || c.wallet < G.cost) return;
+    c.wallet -= G.cost; s.gear[cmd.id] = true;
+    g.log('ship', `${G.icon} A brand new ${G.name} for the galley! New recipes unlocked.`);
+  },
+  /** The chef pins recipes to plan the shopping around (the market fills the cart for them). */
+  lockRecipe(g, c, cmd) {
+    if (!RECIPES.some((r) => r.id === cmd.id)) return;
+    c.locked ||= [];
+    const i = c.locked.indexOf(cmd.id);
+    if (i >= 0) c.locked.splice(i, 1); else if (c.locked.length < 8) c.locked.push(cmd.id);
+  },
   buyFood(g, c, cmd, s) { if (g.phase === 'port' && c.wallet >= 15) { c.wallet -= 15; for (const k of ['grub', 'shroom', 'fish', 'spice']) s.food[k] = (s.food[k] || 0) + 1; } },
   /** Deep cities sell furniture: beds (lie down to heal) and a jukebox (music aboard). It goes in the room you pick. */
   buyFurniture(g, c, cmd, s) {
@@ -2733,7 +2931,7 @@ const COMMANDS2 = {
   /** Spend XP on a star (personal upgrades are earned by doing your job). */
   classUpgrade(g, c, cmd) {
     const k = cmd.track; if (k < 0 || k > 2) return;
-    const lvl = c.upgrades[k]; if (lvl >= CLASS_UP_MAX) return;
+    const lvl = c.upgrades[k] - (c.bless || 0); if (lvl >= CLASS_UP_MAX) return;
     const cost = xpCost(lvl);
     if ((c.xp || 0) < cost) return;
     c.xp -= cost; c.upgrades[k]++; c.starHint = false;
@@ -2773,6 +2971,7 @@ const COMMANDS2 = {
     const kitchen = g.rooms.find((r) => r.owner === 'us' && r.type === 'kitchen');
     if (!kitchen || kitchen.sys.hp <= 0) return;
     const rec = RECIPES.find((r) => r.id === cmd.recipe); if (!rec) return;
+    if (!(s.gear || { stove: true })[recipeGear(rec)]) { g.fx({ t: 'text', x: c.x, y: c.y - 20, text: `needs a ${KITCHEN_GEAR[recipeGear(rec)].name.toLowerCase()} (chef's market)`, color: '#ccc' }); return; }
     if (g.pw('kitchen') < rec.power) { g.fx({ t: 'text', x: c.x, y: c.y - 20, text: `needs ${rec.power} galley power`, color: '#ccc' }); return; }
     if (!Object.entries(rec.needs).every(([k, v]) => (s.food[k] || 0) >= v)) return;
     for (const [k, v] of Object.entries(rec.needs)) s.food[k] -= v;
@@ -2847,6 +3046,12 @@ const COMMANDS2 = {
       case 'sellMissile': if (s.missiles > 0) { s.missiles--; c.wallet += T_.missileBuy; } break;
       case 'buyMissile': if (c.wallet >= T_.missilePrice && s.missiles < s.missilesMax) { c.wallet -= T_.missilePrice; s.missiles++; } break;
       case 'sellScrap': if (s.scrap >= 20) { s.scrap -= 20; c.wallet += T_.scrapBuy; } break;
+      case 'sellGold': if (s.goldBars > 0) {
+        const n = cmd.all ? s.goldBars : 1, price = Math.round(goldBarValue(g.tier) * (T_.gold ? 1.1 : 1)), total = n * price, each = Math.floor(total / g.crew.length);
+        s.goldBars -= n; for (const x of g.crew) x.wallet += each; g.stats.score += total;
+        g.log('loot', `🥇 ${c.name} sold ${n} gold bar${n > 1 ? 's' : ''} to the trader for ${total}. Everyone gets ${each}.`);
+        g.fx({ t: 'gold', x: c.x, y: c.y, n });
+      } break;
       case 'buyScrap': if (c.wallet >= T_.scrapPrice) { c.wallet -= T_.scrapPrice; s.scrap += 20; } break;
       case 'buyGun': {
         const id = T_.guns[cmd.i]; const G = SHIP_GUNS[id];
@@ -2904,7 +3109,9 @@ Game.prototype.makeIsland = function () {
     if (G.tiles[i] !== T.VOID) continue;
     const a = Math.atan2(y - cy, x - cx);
     const wob = 1 + 0.08 * Math.sin(a * 5 + 1.3) + 0.05 * Math.sin(a * 11);
-    if (((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 < wob * wob) { G.tiles[i] = T.SAND; G.hp[i] = 0; G.room[i] = -1; }
+    const e = ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2;
+    if (e < wob * wob) { G.tiles[i] = T.SAND; G.hp[i] = 0; G.room[i] = -1; }
+    else if (e < (wob * 1.32) ** 2) { G.tiles[i] = T.SEA; G.hp[i] = 0; G.room[i] = -1; }   // the shallows: go for a swim
   }
   // gangplanks: open the outer hull in a few places (middle of each side, and a couple more)
   const exits = [];
@@ -2942,6 +3149,12 @@ Game.prototype.islandTick = function (dt) {
   for (const c of this.crew) {
     if (!c.alive) { c.alive = true; c.hp = c.maxHp; }
     const inp = c.human ? (this.inputs.get(c.id) || {}) : botInput(this, c, dt);
+    // swimming in the shallows: slow, splashy, and nobody can stop giggling
+    const swim = this.grid.get(Math.floor(c.x / TILE), Math.floor(c.y / TILE)) === T.SEA;
+    if (swim && !c.swimming) this.fx({ t: 'splash', x: c.x, y: c.y, crew: c.id });
+    c.swimming = swim;
+    if (swim && this.rng.chance(dt * 0.35)) { say(this, c, this.rng.pick(GIGGLES)); this.fx({ t: 'giggle', x: c.x, y: c.y, crew: c.id }); }
+    if (swim && c.moving && this.rng.chance(dt * 1.5)) this.fx({ t: 'splash', x: c.x, y: c.y, small: true });
     crewTick(this, c, inp, dt);
     if (c.human && inp.pressed) inp.pressed = {};
   }

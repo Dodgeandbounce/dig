@@ -358,3 +358,30 @@
 .g-xpready .bar { height: 4px; margin-top: .35rem; background: rgba(255,255,255,.12); border-radius: 2px; overflow: hidden; }
 .g-xpready .bar i { display: block; height: 100%; background: #58b4ff; transition: width .1s linear; }
 @keyframes xpflash { from { box-shadow: 0 0 4px #58b4ff; } to { box-shadow: 0 0 22px #58b4ff, 0 0 0 3px rgba(88,180,255,.35); } }
+/* round 10: menus you can fight through, sound sliders, the janitor's bar, the chef's market, gold, plasma */
+.g-modal { pointer-events: none; }
+.g-modal > * { pointer-events: auto; }
+.vols { margin: .4rem 0; padding: .5rem .7rem; border: 1px solid #4a3426; border-radius: 10px; background: rgba(0,0,0,.2); }
+.vols h3 { margin: 0 0 .35rem; font-size: .95rem; }
+.vol { display: grid; grid-template-columns: 11rem 1fr 3.2rem; align-items: center; gap: .6rem; margin: .25rem 0; font-size: .88rem; }
+.vol input { width: 100%; accent-color: #58b4ff; }
+.vol b { text-align: right; color: #bfe4ff; font-variant-numeric: tabular-nums; }
+.g-cleanbar { position: absolute; left: 50%; bottom: .55rem; transform: translateX(-50%); width: min(420px, 60vw); padding: .3rem .6rem .4rem; border: 1px solid #2f7a48; border-radius: 10px; background: rgba(8, 26, 14, .85); color: #c8ffd8; font-size: .8rem; text-align: center; pointer-events: none; z-index: 11; }
+.g-cleanbar label { display: block; font-weight: 700; letter-spacing: .04em; margin-bottom: .2rem; }
+.g-cleanbar .bar { height: 7px; background: rgba(255,255,255,.1); border-radius: 4px; overflow: hidden; }
+.g-cleanbar .bar i { display: block; height: 100%; background: linear-gradient(90deg, #3ac46a, #8affa8); transition: width .3s; }
+.g-cleanbar span { display: block; margin-top: .2rem; opacity: .85; }
+.g-cleanbar.full { border-color: #6ab8ff; box-shadow: 0 0 14px rgba(106,184,255,.6); }
+.g-cleanbar.full .bar i { background: linear-gradient(90deg, #6ab8ff, #e0f4ff); }
+.g-res .gold { color: #ffd84a; font-weight: 700; }
+.g-res .blessed { color: #bfe4ff; font-weight: 700; text-shadow: 0 0 6px #58b4ff; }
+.item.gold { border-color: #a08020; background: rgba(80, 60, 10, .25); }
+.item.locked { border-color: #f4c542; }
+.item .qty { align-items: center; gap: .4rem; }
+.item .qty b { min-width: 1.6rem; text-align: center; }
+.cart { position: sticky; bottom: -1.1rem; margin-top: .8rem; padding: .6rem .8rem; border: 1px solid #6a4a2a; border-radius: 10px; background: #24170f; }
+.rar { text-transform: uppercase; font-size: .68rem; letter-spacing: .05em; }
+.side .spec { display: block; color: #ffb080; }
+.dbar.plasma i { background: linear-gradient(90deg, #80ffc0, #c080ff); }
+.prow.off { opacity: .5; }
+.g-res span { white-space: nowrap; }

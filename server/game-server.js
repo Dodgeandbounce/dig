@@ -152,6 +152,8 @@ export function createGameServer({ dataDir = join(ROOT, 'data'), speed = 1, rng,
         name: msg.name, hostId: conn.playerId, hostName: conn.name,
         maxPlayers: msg.maxPlayers, allowPlayWithoutHost: msg.allowPlayWithoutHost,
         playerClass: msg.playerClass, lobby: msg.lobby !== false,
+        // (an optional password: only its hash is kept)
+        passHash: typeof msg.password === 'string' && msg.password.trim() ? hashToken(`ship:${msg.password.trim()}`) : null,
       }, worldOpts);
       worlds.set(world.id, world);
       handlers.join(conn, { worldId: world.id });
@@ -166,6 +168,12 @@ export function createGameServer({ dataDir = join(ROOT, 'data'), speed = 1, rng,
         if (other.playerId === conn.playerId) { leaveWorld(other, 'You joined from another window'); sendLobby(other); }
       }
       if (world.isFull) return conn.socket.send({ t: 'error', message: `Ship is full (${world.maxPlayers} max)` });
+      // a password-locked ship: crew who've been aboard before walk straight in, everyone else needs the password
+      if (world.passHash && !world.members?.[conn.playerId]) {
+        const pw = typeof msg.password === 'string' ? msg.password.trim() : '';
+        if (!pw) return conn.socket.send({ t: 'error', code: 'password', message: `🔒 ${world.name} needs a password to board:` });
+        if (hashToken(`ship:${pw}`) !== world.passHash) return conn.socket.send({ t: 'error', code: 'password', message: `Wrong password for ${world.name}. Try again:` });
+      }
       if (conn.worldId) leaveWorld(conn);
       conn.worldId = world.id;
       world.board(conn.playerId, conn.name);

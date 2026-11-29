@@ -169,7 +169,7 @@ test("playing the urchid, the bots still go and get Joe out of his pod", () => {
     const g = new Game({ seed, playerClass: 'urchid' });
     g.phaseT = 99; g.update(1 / 30);
     for (const k of ['guard', 'mrclean', 'commando', 'dog']) { g.ensureRoomFor(k); g.addCrew(k); }
-    g.level = LEVELS - 1; g.path = 'brother'; g.joe.state = 'alive';
+    g.level = g.lastLevel - 1; g.path = 'brother'; g.joe.state = 'alive';
     g.startEncounter('pod');
     let t = 0;
     while (g.joe.state === 'alive' && t < 240) { g.update(1 / 30); t += 1 / 30; }

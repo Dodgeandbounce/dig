@@ -214,7 +214,7 @@ export function drawDisplayRoom(ctx, room, es, t, TILE) {
   // rope posts
   for (const sx of [-44, 44]) { ctx.fillStyle = '#c8a040'; ctx.fillRect(cx + sx - 2, cy + 30, 4, 22); ctx.beginPath(); ctx.arc(cx + sx, cy + 29, 3.5, 0, 7); ctx.fill(); }
   ctx.strokeStyle = '#a02030'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(cx - 44, cy + 33); ctx.quadraticCurveTo(cx, cy + 46, cx + 44, cy + 33); ctx.stroke();
-  drawFlag(ctx, cx - 32, cy - 26, es?.flag, t, !!room.flagDown);
+  drawFlag(ctx, cx - 32, cy - 26, room.flagTaken ? null : es?.flag, t, !!room.flagDown);
   if (es?.theme) {
     const T = THEME_BY_ID[es.theme];
     ctx.fillStyle = 'rgba(20,14,10,.8)'; ctx.fillRect(cx - 52, cy + 58, 104, 13);
