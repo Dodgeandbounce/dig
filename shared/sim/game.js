@@ -69,6 +69,7 @@ export class Game {
     this.bossKind = this.rng.pick(BOSSES).id; // what's waiting at the core this run
     this.candyT = 25;                        // next candy drop
     this.trader = null;                      // a trader alongside (random event)
+    this.musicShip = null;                   // a docked ship whose music has taken over ours
     this.storyMode = playerClass === 'urchid';
     this.box = { x0: 0, y0: SHIP_OY, x1: MAP_W - 1, y1: MAP_H - 1 };   // our ship's bounds (tiles, outer hull included)
     this.enemyShips = [];
@@ -78,7 +79,7 @@ export class Game {
       hull: 200, hullMax: 200, fuel: 100, fuelMax: 100, gems: 0, gemValue: 0, gemCap: 60, scrap: 40,
       food: { grub: 1, shroom: 1, fish: 0, spice: 0, crops: 0 },
       missiles: 3, missilesMax: 4,
-      up: { plating: 0, bubble: 0, dgun: 0, dmissile: 0, drill: 0, feeders: 0, tank: 0, vat: 0, pump: 0 },
+      up: { plating: 0, bubble: 0, dgun: 0, dmissile: 0, drones: 0, feeders: 0, tank: 0, vat: 0, pump: 0 },
       water: null, waterMax: 240,     // (the vat starts full)
       bubble: 1, bubbleMax: 1, bubbleT: 0, dgunT: 0, missileT: 0, missileReady: false, missileTarget: null, evasiveT: 0,
       research: new Set(), researching: null,
@@ -101,6 +102,7 @@ export class Game {
     this.addCrew('urchid', playerClass === 'urchid' ? playerName : null);
     this.player = this.crew.find((c) => c.cls === playerClass) || this.crew[0];
     this.player.human = true;
+    if ((playerName || '').trim()) this.nameCrew(this.player, playerName);
 
     // the tutorial: a quiet ship, one step at a time (see tutorial.js)
     if (tutorial && CLASSES[tutorial]) {
@@ -157,11 +159,18 @@ export class Game {
       xp: Math.round(Math.max(0, this.level - 1) * XP_JOIN_PER_LEVEL), xpEarned: 0, stam: 100, spawnPick: null,
     };
     c.baseHp = hp;
+    c.defName = def.def;   // (the name the bot goes by: a player's own name shows instead while they play it)
     this.crew.push(c);
     // the monster trainer never starts empty-handed (a player gets to pick: grass, fire, water or electric)
     if (cls === 'trainer') this.giveStarter(c, this.rng.pick(STARTER_MONSTERS).id, true);
     if (!c.human) autoSpendXp(this, c);
     return c;
+  }
+  /** Who's playing this crew member: their username is the name everybody sees. A bot goes back to its own name. */
+  nameCrew(c, player) {
+    const p = (player || '').trim().slice(0, 16);
+    c.player = p || null;
+    c.name = p || c.defName || CLASSES[c.cls].def;
   }
   /** Swap the trainer's starter pet. `auto`: a bot chose, so a player who takes over can still pick. */
   giveStarter(c, id, auto = false) {
@@ -366,7 +375,7 @@ export class Game {
     s.fuelMax = 100 + 40 * s.up.tank;
     s.bubbleMax = 1 + s.up.bubble;
     s.missilesMax = 4 + s.up.dmissile;
-    s.up.vat ??= 0; s.up.pump ??= 0;
+    s.up.vat ??= 0; s.up.pump ??= 0; s.up.drones ??= 0; delete s.up.drill;   // (Drill Bits became Repair Drones)
     s.waterMax = waterMax(s);
     s.water = s.water == null ? s.waterMax : Math.min(s.water, s.waterMax);
     const guard = this.crew?.find((c) => c.cls === 'guard');
@@ -474,8 +483,10 @@ export class Game {
   update(dt) {
     if (this.phase === 'ending') { this.time += dt; this.phaseT += dt; this.islandTick(dt); return; }
     if (this.phase === 'gameover') { this.time += dt; this.phaseT += dt; return; }
-    if (this.paused || this.storyOpen) return;
+    if (this.paused || (this.storyOpen && this.storyOpen.voteT == null)) return;
     this.time += dt;
+    // (a vote on a story beat: if somebody never votes, it closes on its own after a while)
+    if (this.storyOpen?.voteT != null && this.time - this.storyOpen.voteT > STORY_VOTE_AFK) resolveStory(this, storyWinner(this));
     this.phaseT += dt;
     if (this.departWarnT > 0) this.departWarnT -= dt;
 
@@ -562,6 +573,13 @@ export class Game {
     const s = this.ship;
     updateFires(this, dt);
     updateMilk(this, dt);
+    if (this.musicShip != null && !(this.enemyShips || []).some((s) => s.id === this.musicShip && !s.gone && !s.destroyed)) this.musicShip = null;
+    // Repair Drones: the hull mends itself a little all the time, and so do damaged (not wrecked) systems
+    const dr = this.ship.up.drones || 0;
+    if (dr && !this.storyMode) {
+      this.ship.hull = Math.min(this.ship.hullMax, this.ship.hull + 0.5 * dr * dt);
+      for (const r of this.rooms) if (r.owner === 'us' && r.sys && r.sys.hp > 0 && r.sys.hp < r.sys.max) r.sys.hp = Math.min(r.sys.max, r.sys.hp + r.sys.max * 0.002 * dr * dt);
+    }
     secretWorldTick(this, dt);
     if (s.evasiveT > 0) s.evasiveT -= dt;
     for (const r of this.rooms) if (r.reinforced > 0) r.reinforced -= dt;
@@ -875,7 +893,7 @@ export class Game {
       if (noHumans && s.hull < s.hullMax * 0.8) { const n = Math.min(s.hullMax - s.hull, c.wallet * 0.5 * 2); c.wallet -= Math.ceil(n / 2); s.hull += n; }
     }
     // with nobody else to do it, the bots chip in for the ship (personal upgrades come from XP now)
-    if (noHumans) for (let round = 0; round < 3; round++) for (const id of ['plating', 'bubble', 'dgun', 'dmissile', 'drill']) {
+    if (noHumans) for (let round = 0; round < 3; round++) for (const id of ['plating', 'bubble', 'dgun', 'dmissile', 'drones']) {
       const lvl = s.up[id]; const cost = SHIP_UPGRADES[id].cost * (lvl + 1);
       const payer = [...bots].sort((a, b) => b.wallet - a.wallet).find((c) => c.wallet >= cost + 20);
       if (payer && lvl < SHIP_UP_MAX) { payer.wallet -= cost; s.up[id]++; this.recalcShip(); }
@@ -1124,6 +1142,12 @@ export class Game {
     let home = 0, hd = Infinity;
     this.rooms.forEach((r, k) => { if (r.owner !== 'us') return; const c = roomCenter(r); const d = Math.hypot(c.x / TILE - dockX, c.y / TILE - dockY); if (d < hd) { hd = d; home = k; } });
     Object.assign(es, { docked: true, rooms: rooms.map((r) => this.rooms.indexOf(r)), tunnel, dock: { x: dockX, y: dockY, room: home }, airlock: { x: ax, y: ay } });
+    // now and then a docked ship cranks its music up so loud it takes over our whole ship, until it's destroyed or gone
+    if (this.musicShip == null && this.rng.chance(MUSIC_TAKEOVER)) {
+      this.musicShip = es.id;
+      this.log('alert', `🎵 ${es.name} is blasting their music through the hull! It's taking over the whole ship until they're destroyed or gone.`);
+      this.fx({ t: 'takeover', ship: es.id });
+    }
 
     // once there's an agent with C4 aboard, their ships start keeping a vault behind armoured doors that
     // only C4 can open. The loot inside is heavy: the chameleon can vent in and out, but can't carry it.
@@ -1581,7 +1605,7 @@ Game.prototype.themeLayout = function (layout) {
   const T = this.rng.pick(unseen.length ? unseen : THEMES);
   if (!this.themesSeen.includes(T.id)) this.themesSeen.push(T.id);
   layout.theme = T.id;
-  layout.name = this.rng.pick(T.ships);
+  { const huge = /^The Huge /.test(layout.name || ''); layout.name = this.rng.pick(T.ships); if (huge) layout.name = 'The Huge ' + layout.name.replace(/^(The|Big) /, ''); }   // (a bigger one stays the Huge one)
   layout.flag = { theme: T.id, colors: T.flag };
   return T;
 };
@@ -1868,13 +1892,15 @@ const PHASES = {
       const locked = g.route.nodes.find((n) => n.locked);
       if (locked && !humanPilot && g.route.t > 1.5) { locked.locked = false; g.log('story', `${pilot?.name || 'The pilot'} types ${g.transponderCode} into the targeting computer. A blip appears ahead.`); }
       const anyHuman = g.crew.some((c) => c.human);
-      // a vote is running: it closes 15 seconds after the first vote (or when everyone has voted)
-      if (g.route.voteT != null) { if (g.route.t - g.route.voteT > 15) tallyRoute(g); return; }
-      // with players aboard, the bots don't get a say: only a long AFK timer picks for them (by what the ship needs)
-      if ((anyHuman && g.route.t > ROUTE_AFK) || (!anyHuman && g.route.t > 2.5)) {
-        const pick = bestRoute(g);
-        if (anyHuman && pick) g.log('ship', `⏱ Nobody picked. ${pilot?.name || 'The autopilot'} goes for ${pick.name || pick.type} (fuel ${Math.ceil(g.ship.fuel)}, hull ${Math.ceil(g.ship.hull)}).`);
-        if (pick) g.arrive(pick);
+      // a vote is running: it closes when every player has voted (or, if somebody's AFK, a while after the first vote)
+      if (g.route.voteT != null) { if (g.route.t - g.route.voteT > ROUTE_VOTE_AFK) tallyRoute(g); return; }
+      // "Do I go?" is a player's call, never a bot's. With nobody aboard to ask, the autopilot picks what the ship needs;
+      // if the players just never decide, the ship drifts into whichever tunnel it's pointing at
+      if (!anyHuman && g.route.t > 2.5) { const pick = bestRoute(g); if (pick) g.arrive(pick); }
+      else if (anyHuman && g.route.t > ROUTE_AFK) {
+        const open = g.route.nodes.filter((n) => !n.locked);
+        const pick = g.rng.pick(open);
+        if (pick) { g.log('ship', `⏱ Nobody picked. The ship drifts into the nearest tunnel: ${pick.name || pick.type}.`); g.arrive(pick); }
       }
     },
   },
@@ -2292,7 +2318,10 @@ export const rackCost = (s) => 40 + 25 * (s.rackUp || 0);
 export const gunPrice = (id) => Math.max(40, Math.round((SHIP_GUNS[id]?.cost || 80) * 0.5));
 export const PILOT_VOTE = 3;
 /** With players aboard, how long the fork waits before the autopilot picks (somebody went AFK). */
-export const ROUTE_AFK = 75;
+export const ROUTE_AFK = 120;
+export const MUSIC_TAKEOVER = 0.35;   // chance a docking ship's music takes over ours
+export const ROUTE_VOTE_AFK = 40;   // a vote that somebody never answers closes this long after the first vote
+export const STORY_VOTE_AFK = 45;
 /** The stop the ship needs most: the transponder signal, then fuel or repairs when low, then a port, else the richest-looking stop. */
 export function bestRoute(g) {
   const open = (g.route?.nodes || []).filter((n) => !n.locked);
@@ -2335,8 +2364,39 @@ const COMMANDS = {
   // the tutorial's buttons (they do nothing outside one)
   tutorialNext(g) { if (g.tutorial) g.tutorial.next = true; },
   tutorialSkip(g) { if (g.tutorial) tutorialAdvance(g); },
+  /** OK / a choice on a story beat. With several players aboard, the important ones need everybody's vote. */
   storyOk(g, c, cmd) {
     const s = g.storyOpen; if (!s) return;
+    if (!c.human && g.crew.some((x) => x.human)) return;   // (the bots don't get a say in the story while players are aboard)
+    const humans = g.crew.filter((x) => x.human);
+    if (humans.length <= 1 || !IMPORTANT_STORY.has(s.kind)) { resolveStory(g, cmd.choice); return; }
+    s.votes ||= {};
+    if (s.votes[c.id] != null) return;
+    s.votes[c.id] = cmd.choice || 'ok';
+    if (s.voteT == null) s.voteT = g.time;
+    const label = s.choices?.find((x) => x.id === cmd.choice)?.label;
+    g.log('ship', `🗳 ${c.name} votes${label ? `: ${label}` : ' to go on'}. ${humans.filter((x) => s.votes[x.id] == null).length} still to vote.`);
+    if (humans.every((x) => s.votes[x.id] != null)) resolveStory(g, storyWinner(g));
+  },
+};
+const IMPORTANT_STORY = new Set(['distress', 'choice', 'journal']);
+/** The choice that won a story vote: most votes, ties to the pilot's pick, then the first vote. */
+function storyWinner(g) {
+  const s = g.storyOpen; if (!s?.votes) return undefined;
+  const tally = {};
+  for (const v of Object.values(s.votes)) tally[v] = (tally[v] || 0) + 1;
+  const pilot = g.crew.find((x) => x.cls === 'pilot' && x.human);
+  const pv = pilot && s.votes[pilot.id];
+  let best = null;
+  for (const [k, n] of Object.entries(tally)) if (best == null || n > tally[best] || (n === tally[best] && k === pv)) best = k;
+  if (s.choices && best !== 'ok') g.log('ship', `🗳 The crew decided: ${s.choices.find((x) => x.id === best)?.label || best} (${tally[best]} of ${Object.values(s.votes).length}).`);
+  return best === 'ok' ? undefined : best;
+}
+/** What happens once a story beat is closed (with the choice that was made). */
+function resolveStory(g, choice) {
+  const cmd = { choice };
+  const s = g.storyOpen; if (!s) return;
+  {
     if (s.kind === 'distress') {
       g.nextStory();
       if (cmd.choice !== 'help') { g.log('ship', 'We leave the beacon behind. "Do I go?" fades into the dirt.'); return; }
@@ -2374,18 +2434,21 @@ const COMMANDS = {
       if (es) for (const id of es.rooms) { const r = g.rooms[id]; for (let k = 0; k < 3 + g.tier; k++) { const p = roomPoint(r, g.rng); g.spawnMob(changed.idx, p.x, p.y, { markable: false }); } }
       g.log('alert', 'The skeletons... aren\'t all skeletons. THE CHANGED!');
     }
-  },
+  }
+}
+
+const COMMANDS2 = {
   /** Pick where we go next. Alone, it's your call; with others aboard it's a vote (the pilot's counts triple). */
   route(g, c, cmd) {
     if (g.phase !== 'route') return;
     const n = g.route.nodes[cmd.i];
     if (!n || n.locked) return;
     const humans = g.crew.filter((x) => x.human);
-    if (!c.human && humans.length) return;          // bots don't vote while players are aboard
+    if (!c.human) return;                           // "Do I go?" is not a bot thing
     if (humans.length <= 1) { g.arrive(n); return; }
     g.route.votes ||= {};
     g.route.votes[c.id] = cmd.i;
-    if (!g.route.voteT) { g.route.voteT = g.route.t; g.log('ship', `🗳 ${c.name} votes for ${n.name || n.type}. Everyone vote! (the pilot's vote counts ${PILOT_VOTE}x, 15 seconds)`); }
+    if (g.route.voteT == null) { g.route.voteT = g.route.t; g.log('ship', `🗳 ${c.name} votes for ${n.name || n.type}. Everyone vote! (the pilot's vote counts ${PILOT_VOTE}x)`); }
     else g.log('ship', `🗳 ${c.name} votes for ${n.name || n.type}.`);
     if (humans.every((x) => g.route.votes[x.id] != null)) tallyRoute(g);
   },
@@ -2696,10 +2759,12 @@ const COMMANDS = {
     // anyone can choose to become the Urchid (troll class): one signs on if there isn't a free one
     if (!t && cmd.cls === 'urchid') { g.ensureRoomFor('urchid'); t = g.addCrew('urchid'); }
     if (!t) return;
+    const who = c.player || c.name, was = t.name;
     c.human = false; c.bot = {}; c.atHelm = false;
     t.human = true; t.bot = {};
     if (g.player === c) g.player = t;
-    g.log('crew', `🔁 ${c.player || c.name} takes over ${t.name} the ${CLASSES[t.cls].name}. A bot keeps ${c.name}'s job going.`);
+    g.nameCrew(t, who); g.nameCrew(c, null);
+    g.log('crew', `🔁 ${who} takes over ${was} the ${CLASSES[t.cls].name}. A bot (${c.name}) keeps the old job going.`);
     g.fx({ t: 'switch', from: c.id, to: t.id });
   },
   // ---- stations
@@ -2796,6 +2861,7 @@ const COMMANDS = {
   pause(g, c, cmd) { g.paused = !!cmd.on; },
   release(g, c, cmd) { const i = c.monsters.findIndex((m) => m.type === cmd.type && !m.out); if (i >= 0) c.monsters.splice(i, 1); },
 };
+Object.assign(COMMANDS, COMMANDS2);
 export { COMMANDS };
 
 /** A finished run, for the leaderboard: who played, how far they got, what happened. */

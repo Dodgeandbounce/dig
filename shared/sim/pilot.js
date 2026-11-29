@@ -16,7 +16,7 @@ export function speedFactor(g) {
   let eng = 0;
   engines.forEach((r, k) => { eng += (k === 0 ? 1 : 0.35) * (0.25 + 0.75 * r.sys.hp / r.sys.max); });
   const p = s.power?.alloc?.engine ?? 1;
-  let f = eng * (1 + 0.12 * s.up.drill) * (s.research.has('drillbits') ? 1.2 : 1) * [0.55, 1, 1.15, 1.3][Math.min(3, p)];
+  let f = eng * (s.research.has('drillbits') ? 1.2 : 1) * [0.55, 1, 1.15, 1.3][Math.min(3, p)];
   const helm = g.rooms.find((r) => r.owner === 'us' && r.type === 'bridge');
   if (!helm || helm.sys.hp <= 0) f *= 0.4;
   return f;

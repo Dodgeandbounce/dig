@@ -31,7 +31,7 @@ export function placeHose(grid, room) {
     if (ok && grid.get(x, y + 1) === T.FLOOR) return { x: (x + 0.5) * TILE, y: (y + 1) * TILE + 5 };
   }
   // (no room on the back wall: the side walls)
-  for (const [wx, side] of [[room.x0 + room.w, -1], [room.x0, 1]]) for (let yy = room.y0 + room.h - 2; yy >= room.y0 + 2; yy--) {
+  for (const [wx, side] of [[room.x0 + room.w, -1], [room.x0, 1]]) for (let yy = room.y0 + room.h - 1; yy >= room.y0 + 1; yy--) {
     const ok = [yy - 1, yy, yy + 1].every((y2) => grid.get(wx, y2) === T.WALL || grid.get(wx, y2) === T.HULL);
     if (ok && grid.get(wx + side, yy) === T.FLOOR) return { x: (wx + (side > 0 ? 1 : 0)) * TILE + 5 * side, y: (yy + 0.5) * TILE, side };
   }

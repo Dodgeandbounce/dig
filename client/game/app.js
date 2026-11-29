@@ -486,7 +486,10 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
   let tauntT = 4;
   function themedShipAudio(g, dt) {
     const es = me?.alive !== false && (g.enemyShips || []).find((s) => s.theme && s.docked && !s.gone && g.onEnemyShip(s, me));
-    setThemeMusic(es ? themeMusic(es.theme, es.id) : null);
+    // (a docked ship whose music has taken over the whole ship plays everywhere, until it's destroyed or gone)
+    const loud = g.musicShip != null && (g.enemyShips || []).find((s) => s.id === g.musicShip && !s.gone && !s.destroyed);
+    const ship = es || loud;
+    setThemeMusic(ship ? themeMusic(ship.theme, ship.id) : null);
     tauntT -= dt;
     if (tauntT > 0) return;
     tauntT = 5 + Math.random() * 7;

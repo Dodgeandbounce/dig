@@ -151,7 +151,7 @@ export class World {
     if (m) m.lastSeenAt = Date.now();
     if (this.inLobby) { if (this.lobby[playerId]) this.lobby[playerId].ready = false; this.event('system', `${m?.name ?? 'Someone'} left the lobby.`); this.dirty = true; return; }
     const c = this.crewOf(playerId);
-    if (c) { c.human = false; c.bot = {}; c.atHelm = false; c.player = null; this.game.inputs.delete(c.id); }
+    if (c) { c.human = false; c.bot = {}; c.atHelm = false; this.game.nameCrew(c, null); this.game.inputs.delete(c.id); }
     this.event('system', `${m?.name ?? 'Someone'} left the ship.`);
     if (c) this.game.log('crew', `${m?.name ?? 'Someone'} stepped away. A bot takes over ${c.name}.`);
     this.gameDirty = true;
@@ -243,7 +243,7 @@ export class World {
     if (!c && this.isHost(playerId)) c = g.crew.find((x) => !x.human && x.cls === this.starter && !reserved.has(x.id));
     c ||= g.crew.find((x) => free(x) && !reserved.has(x.id)) || g.crew.find(free);
     if (!c) c = g.addCrew('engineer');
-    c.human = true; c.bot = {}; c.player = name;
+    c.human = true; c.bot = {}; g.nameCrew(c, name);
     for (const [p, id] of Object.entries(this.seats)) if (id === c.id && p !== playerId) delete this.seats[p];
     this.seats[playerId] = c.id;
     this.gameDirty = true;
@@ -277,8 +277,8 @@ export class World {
         this.seats[p] = e.to;
         const t = this.game.crew.find((c) => c.id === e.to);
         const old = this.game.crew.find((c) => c.id === e.from);
-        if (t) t.player = this.members[p]?.name;
-        if (old) old.player = null;
+        if (old && old.player === this.members[p]?.name) this.game.nameCrew(old, null);
+        if (t) this.game.nameCrew(t, this.members[p]?.name);
       }
     }
     this.fx.push(e);

@@ -224,6 +224,8 @@ export const sfx = {
   nuke() { explosion(200); tone({ f: 60, f2: 25, type: 'sine', dur: 1.6, vol: 0.3 }); nz({ f: 300, f2: 60, dur: 2, vol: 0.18, filter: 'lowpass', delay: 0.2 }); },
   coconut() { if (throttle('coco', 80)) { tone({ f: 420, f2: 300, type: 'triangle', dur: 0.06, vol: 0.12 }); nz({ f: 1200, dur: 0.05, vol: 0.08, filter: 'bandpass', q: 3 }); } },
   /** A secret power unlocked: a little fanfare. */
+  /** A new crew member: a drum hit and a rising brass stab. */
+  arrival() { explosion(30); tone({ f: 110, f2: 55, type: 'sine', dur: 0.5, vol: 0.25 }); [392, 523, 659, 784].forEach((f, k) => tone({ f, type: 'sawtooth', dur: 0.35, vol: 0.06, delay: 0.15 + k * 0.08, filter: 'lowpass' })); },
   secret() { [523, 659, 784, 1047, 1319].forEach((f, k) => tone({ f, type: 'triangle', dur: 0.22, vol: 0.09, delay: k * 0.09 })); tone({ f: 1568, type: 'sine', dur: 0.6, vol: 0.07, delay: 0.45 }); },
   splat() { if (!throttle('splat', 80)) return; nz({ f: 900, f2: 200, dur: 0.18, vol: 0.18, filter: 'lowpass' }); tone({ f: 160, f2: 60, type: 'sine', dur: 0.12, vol: 0.15 }); },
   virus() { if (!throttle('virus', 700)) return; for (let k = 0; k < 3; k++) yell({ f0: 900 + R() * 600, slide: 1.3, dur: 0.3, vowel: 'i', vol: 0.05, wave: 'square', vib: 30, vibDepth: 0.1, delay: k * 0.07 }); },

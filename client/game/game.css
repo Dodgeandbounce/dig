@@ -335,3 +335,26 @@
 .dig .g-tut .tut-bar { height: 5px; background: rgba(255, 255, 255, .1); border-radius: 3px; overflow: hidden; margin-bottom: .55rem; }
 .dig .g-tut .tut-bar i { display: block; height: 100%; background: #7cc46a; transition: width .3s; }
 .dig .g-tut .row { display: flex; gap: .5rem; justify-content: flex-end; }
+
+/* a new crew member arrives: a big card slams in */
+.g-arrival { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; z-index: 40; background: radial-gradient(circle, rgba(0,0,0,.55), transparent 70%); }
+.g-arrival .card { text-align: center; padding: 1.2rem 2.4rem; border: 3px solid var(--c); border-radius: 14px; background: rgba(14, 10, 8, .92); box-shadow: 0 0 40px var(--c), 0 0 0 6px rgba(0,0,0,.6); max-width: 30rem; transform: scale(3) rotate(-8deg); opacity: 0; }
+.g-arrival.in .card { opacity: 1; transform: none; animation: arrive .5s cubic-bezier(.2,1.6,.4,1); }
+.g-arrival.out .card { opacity: 0; transform: translateY(-40px) scale(.9); animation: leave .5s ease-in; }
+.g-arrival .kicker { letter-spacing: .35em; font-size: .8rem; color: #ffd45a; animation: blink .5s infinite; }
+.g-arrival .name { font-size: clamp(2rem, 5vw, 3.4rem); font-weight: 900; color: var(--c); text-shadow: 0 4px 0 #000; line-height: 1; }
+.g-arrival .cls { font-size: 1.1rem; text-transform: uppercase; letter-spacing: .2em; margin: .2rem 0 .5rem; }
+.g-arrival p { color: var(--muted); font-size: .85rem; margin: 0; }
+@keyframes arrive { 0% { transform: scale(3) rotate(-8deg); opacity: 0; } 100% { transform: scale(1) rotate(0); opacity: 1; } }
+@keyframes leave { from { opacity: 1; transform: none; } to { transform: translateY(-40px) scale(.9); opacity: 0; } }
+/* voting: once you have voted, the window shuts and this brings it back */
+.g-actions .g-vote { background: #2a2a4a; border-color: #a090ff; font-weight: 700; animation: vpulse 1.6s infinite; }
+@keyframes vpulse { 50% { box-shadow: 0 0 14px #a090ff; } }
+.g-card .votehint { color: #c9b6ff; }
+.g-card .story button.voted, .g-card .node.voted { outline: 2px solid #a090ff; }
+/* XP waiting to be spent: a flashing reminder with a countdown */
+.g-xpready { position: absolute; left: 50%; bottom: 8.5rem; transform: translateX(-50%); padding: .45rem 1rem .55rem; border: 2px solid #58b4ff; border-radius: 10px; background: rgba(10, 24, 40, .9); text-align: center; pointer-events: none; z-index: 12; animation: xpflash .7s infinite alternate; }
+.g-xpready b { color: #bfe4ff; letter-spacing: .03em; }
+.g-xpready .bar { height: 4px; margin-top: .35rem; background: rgba(255,255,255,.12); border-radius: 2px; overflow: hidden; }
+.g-xpready .bar i { display: block; height: 100%; background: #58b4ff; transition: width .1s linear; }
+@keyframes xpflash { from { box-shadow: 0 0 4px #58b4ff; } to { box-shadow: 0 0 22px #58b4ff, 0 0 0 3px rgba(88,180,255,.35); } }

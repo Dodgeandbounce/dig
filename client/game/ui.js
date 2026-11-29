@@ -40,11 +40,13 @@ export function createUI(root, api) {
     <div class="g-log"></div>
     <div class="g-prompt hidden"></div>
     <div class="g-banner hidden"></div>
+    <div class="g-arrival hidden"></div>
+    <div class="g-xpready hidden"><b></b><div class="bar"><i></i></div></div>
     <div class="g-modal hidden"><div class="g-card"></div></div>
     <div class="g-toast hidden"></div>
     <div class="g-hold hidden"></div>
     <div class="g-credits hidden"></div>
-    <div class="g-actions"><button class="g-ghostoff hidden">👁 Back to my own eyes</button><button class="g-store hidden">⚓ Back to the market</button><button class="g-trader hidden"></button><button class="g-mission hidden"></button><button class="g-undock hidden"></button><button class="g-seal hidden"></button><button class="g-flee hidden"></button><button class="g-burn hidden" title="Redline an engine until it bursts: we tear free right now, guaranteed. Costs the engine (and sets it on fire).">🔥 Burn an engine: escape NOW</button></div>
+    <div class="g-actions"><button class="g-ghostoff hidden">👁 Back to my own eyes</button><button class="g-store hidden">⚓ Back to the market</button><button class="g-vote hidden"></button><button class="g-trader hidden"></button><button class="g-mission hidden"></button><button class="g-undock hidden"></button><button class="g-seal hidden"></button><button class="g-flee hidden"></button><button class="g-burn hidden" title="Redline an engine until it bursts: we tear free right now, guaranteed. Costs the engine (and sets it on fire).">🔥 Burn an engine: escape NOW</button></div>
     <div class="g-spawn hidden"></div>
     <form class="g-chat hidden"><input maxlength="200" placeholder="Say something to the crew… (Enter)"></form>
   `;
@@ -52,6 +54,7 @@ export function createUI(root, api) {
   const canvas = $('.g-canvas');
   const modal = $('.g-modal'), card = $('.g-card');
   let modalKind = null, modalData = null, lastHtml = '';
+  let lastG = null, myVote = null;   // (what I last voted on: the vote window stays shut once you have)
   let logItems = [];
   let briefShownFor = -1;
   let portTab = 'market';
@@ -81,6 +84,7 @@ export function createUI(root, api) {
     if (act.t === 'buyFurniture') furnPick = null;
     if (act.ui) { api.ui(act.ui, act); return; }
     api.cmd(act);
+    if (act.t === 'route' || act.t === 'storyOk') myVote = voteKey(api.game?.() || lastG);
     if (['route', 'storyOk', 'continue', 'vent', 'switchClass', 'pickStarter', 'disguise'].includes(act.t)) closeModal();
     if (act.t === 'helm' && act.on) closeModal();
     if (act.t === 'buyRoom') roomPick = null;
@@ -92,6 +96,7 @@ export function createUI(root, api) {
   $('.g-seal').addEventListener('click', (e) => { e.currentTarget.blur(); api.sfx?.ui(); api.cmd({ t: 'seal' }); });
   $('.g-flee').addEventListener('click', (e) => { e.currentTarget.blur(); api.sfx?.ui(); api.cmd({ t: 'flee' }); });
   $('.g-burn').addEventListener('click', (e) => { e.currentTarget.blur(); api.sfx?.ui(); api.cmd({ t: 'burnEngine' }); });
+  $('.g-vote').addEventListener('click', (e) => { e.currentTarget.blur(); api.sfx?.ui(); const g = lastG; if (g?.storyOpen) openModal('story', g.storyOpen); else if (g?.phase === 'route') openModal('route'); });
   $('.g-trader').addEventListener('click', (e) => { e.currentTarget.blur(); api.sfx?.ui(); openModal('trader'); });
   $('.g-mission').addEventListener('click', (e) => { e.currentTarget.blur(); api.sfx?.ui(); openModal('mission'); });
   $('.g-credits').addEventListener('click', (e) => { if (e.target.closest('[data-scores]')) { creditsSkipped = true; openModal('end'); } });
@@ -107,6 +112,50 @@ export function createUI(root, api) {
   function closeModal() { if (modalKind === 'port' && api.game()?.phase === 'port') portLeft = true; modalKind = null; modalData = null; modal.classList.add('hidden'); api.onClose?.(); }
   const isOpen = () => !!modalKind;
 
+  /** A new crew member comes aboard: a big dramatic card slams onto the screen for a few seconds. */
+  const arrivals = [];
+  function arrival(e) {
+    arrivals.push(e);
+    if (arrivals.length === 1) showArrival();
+  }
+  function showArrival() {
+    const e = arrivals[0]; if (!e) return;
+    const el = $('.g-arrival'), def = CLASSES[e.cls];
+    el.style.setProperty('--c', def.color);
+    el.innerHTML = `<div class="card"><div class="kicker">⚠ NEW CREW MEMBER ⚠</div><canvas width="120" height="120"></canvas>
+      <div class="name">${esc(e.name)}</div><div class="cls">the ${def.name}</div><p>${esc(def.blurb)}</p></div>`;
+    const pc = el.querySelector('canvas').getContext('2d');
+    pc.scale(2.2, 2.2);
+    drawCrew(pc, { id: -1, cls: e.cls, x: 27, y: 30, r: 16, facing: -Math.PI / 2, alive: true, hurtT: 0, cloaked: false, phased: false, moving: false, swingT: 0, upgrades: [0, 0, 0], hp: 1, maxHp: 1 }, performance.now() / 1000);
+    el.classList.remove('hidden', 'out'); void el.offsetWidth; el.classList.add('in');
+    api.sfx?.arrival?.();
+    setTimeout(() => { el.classList.add('out'); el.classList.remove('in'); }, 3600);
+    setTimeout(() => { el.classList.add('hidden'); arrivals.shift(); showArrival(); }, 4200);
+  }
+/** Can this crew member afford a star right now (class, health or secret)? */
+  function xpReady(me) {
+    const xp = me.xp || 0;
+    return [0, 1, 2].some((k) => me.upgrades[k] < CLASS_UP_MAX && xp >= xpCost(me.upgrades[k])) || [0, 1, 2].some((k) => healthOpen(me, k) && xp >= xpCost(me.tough?.[k] || 0))
+      || (secretOpen(me) && (SECRET_UPGRADES[me.cls] || []).some((d) => (me.secret?.[d.id] || 0) < SECRET_MAX && xp >= secretCost(me.secret?.[d.id] || 0)));
+  }
+  /**
+   * XP waiting to be spent: a flashing reminder with a countdown bar comes up, runs out, goes quiet
+   * for a while, and comes back for as long as the XP sits there.
+   */
+  const NAG_ON = 10, NAG_OFF = 25;
+  let nagAt = null;
+  function xpNag(me) {
+    const el = $('.g-xpready');
+    const ready = me && me.cls !== 'urchid' && me.human !== false && xpReady(me) && !modalKind;
+    if (!ready) { nagAt = null; el.classList.add('hidden'); return; }
+    const now = performance.now() / 1000;
+    if (nagAt == null) nagAt = now;
+    const t = (now - nagAt) % (NAG_ON + NAG_OFF);
+    if (t > NAG_ON) { el.classList.add('hidden'); return; }
+    el.classList.remove('hidden');
+    el.querySelector('b').textContent = `✦ ${Math.floor(me.xp || 0)} XP to spend! Press Tab for upgrades${secretOpen(me) ? ' (secret menu ✦)' : ''}`;
+    el.querySelector('i').style.width = `${Math.max(0, 100 - t / NAG_ON * 100)}%`;
+  }
   function toast(text) { const el = $('.g-toast'); el.textContent = text; el.classList.remove('hidden'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.add('hidden'), 2600); }
 
   // -------------------------------------------------------------------------
@@ -186,6 +235,7 @@ export function createUI(root, api) {
     else pr.classList.add('hidden');
 
     // banner (level briefing)
+    xpNag(me);
     const banner = $('.g-banner');
     if (g.phase === 'briefing' && !g.storyOpen) {
       banner.classList.remove('hidden');
@@ -200,7 +250,12 @@ export function createUI(root, api) {
     // auto modals by phase
     const over = g.phase === 'gameover' || g.phase === 'ending';
     if (!over) endSince = 0; else if (!endSince) endSince = performance.now();
-    if (g.storyOpen && modalKind !== 'story' && !over) openModal('story', g.storyOpen);
+    lastG = g;
+    const voted = iVoted(g, me);
+    const vb = $('.g-vote');
+    vb.classList.toggle('hidden', !voted || modalKind === 'story' || modalKind === 'route');
+    if (voted) { const humans = g.crew.filter((c) => c.human), votes = (g.storyOpen ? g.storyOpen.votes : g.route?.votes) || {}; vb.textContent = `🗳 You voted · waiting on ${humans.filter((c) => votes[c.id] == null).length} more (click to see)`; }
+    if (g.storyOpen && modalKind !== 'story' && !over && !voted) openModal('story', g.storyOpen);
     else if ((!g.storyOpen || over) && modalKind === 'story') closeModal();
     // the end screen always comes up (online the server stops the clock, so go by ours). After a win
     // the credits roll first while everyone walks around the island.
@@ -222,7 +277,7 @@ export function createUI(root, api) {
     if (g.trader) tr.textContent = `🛒 Trader alongside (${Math.ceil(g.trader.t)}s)`;
     if (modalKind === 'trader' && !g.trader) closeModal();
     if (!g.storyOpen && !over) {
-      if (g.phase === 'route' && modalKind !== 'route') openModal('route');
+      if (g.phase === 'route' && modalKind !== 'route' && !voted && modalKind !== 'story') openModal('route');
       if (g.phase !== 'port') portLeft = false;
       if (g.phase === 'port' && !portLeft && modalKind !== 'port' && modalKind !== 'upgrades') openModal('port');
       if (g.phase === 'aftermath' && modalKind !== 'aftermath' && aftermathSeen !== aftermathKey(g) && (!modalKind || modalKind === 'stranded')) openModal('aftermath');
@@ -321,7 +376,7 @@ export function createUI(root, api) {
     if (me.cls === 'slots' && me.coinWinT > 0) extra.push(`<b class="good">WINNING STREAK ×${me.coinWinMul} (${Math.ceil(me.coinWinT)}s)</b>`);
     if (me.makeshift?.ammo > 0) extra.push(`<b class="good">Makeshift gun: ${me.makeshift.ammo} shots ${me.makeshift.away ? "(put away: X to draw it)" : "(LMB · X to swap back)"}</b>`);
     if (me.cls === 'urchid') extra.push('Contributes nothing. Cannot die. Living the dream.');
-    const ready = [0, 1, 2].some((k) => me.upgrades[k] < CLASS_UP_MAX && (me.xp || 0) >= xpCost(me.upgrades[k])) || [0, 1, 2].some((k) => healthOpen(me, k) && (me.xp || 0) >= xpCost(me.tough?.[k] || 0));
+    const ready = xpReady(me);
     el.innerHTML = `
       <div class="who"><canvas class="portrait" width="56" height="56"></canvas>
         <div><b>${esc(me.name)}</b> <span class="muted">${def.name}</span>
@@ -349,7 +404,7 @@ export function createUI(root, api) {
     const el = $('.g-crew');
     el.innerHTML = `<h4>Crew ${g.crew.length}/17</h4>` + g.crew.map((c) => `
       <div class="cm ${c.alive ? '' : 'down'} ${c === me ? 'me' : ''}" style="--c:${CLASSES[c.cls].color}">
-        <span class="dot"></span><span class="n">${esc(c.name)}${api.online ? (c.human ? ` <small class="pl">${esc(c.player || 'player')}</small>` : ' <small class="bot">bot</small>') : ''}</span><span class="cl">${CLASSES[c.cls].name}</span>
+        <span class="dot"></span><span class="n">${esc(c.name)}${api.online ? (c.human ? ` <small class="pl">player</small>` : ' <small class="bot">bot</small>') : ''}</span><span class="cl">${CLASSES[c.cls].name}</span>
         <span class="mini"><i style="width:${c.cls === 'urchid' ? 100 : pct(c.hp, c.maxHp)}"></i></span>
       </div>`).join('') + (g.joe.state === 'saved' ? '<div class="cm" style="--c:#f0a030"><span class="dot"></span><span class="n">Joe</span><span class="cl">Brother · NPC</span></div>' : '');
   }
@@ -377,7 +432,7 @@ export function createUI(root, api) {
     if (!g) return;
     let html = '';
     switch (modalKind) {
-      case 'story': html = storyHtml(g.storyOpen); break;
+      case 'story': html = storyHtml(g.storyOpen, g, api.me()); break;
       case 'route': html = routeHtml(g, me); break;
       case 'port': html = portHtml(g, me); break;
       case 'aftermath': html = aftermathHtml(g); break;
@@ -403,9 +458,24 @@ export function createUI(root, api) {
     }
   }
 
-  function storyHtml(s) {
+  /** Have I already voted on what's up for a vote right now (a story beat, or the fork in the tunnel)? */
+  function voteKey(g) { return !g ? null : g.storyOpen ? `story:${g.storyOpen.title}:${g.level}` : g.phase === 'route' ? `route:${g.level}` : null; }
+  function iVoted(g, me) {
+    if (!me || g.crew.filter((c) => c.human).length <= 1) return false;
+    const votes = g.storyOpen ? g.storyOpen.votes : g.phase === 'route' ? g.route?.votes : null;
+    if (!g.storyOpen && g.phase !== 'route') return false;
+    return votes?.[me.id] != null || (myVote != null && myVote === voteKey(g));
+  }
+  function storyHtml(s, g, me) {
     if (!s) return '';
-    const btns = s.choices ? s.choices.map((c) => `<button data-act='${JSON.stringify({ t: 'storyOk', choice: c.id })}'>${esc(c.label)}</button>`).join('') : `<button data-act='{"t":"storyOk"}'>${s.kind === 'journal' ? 'Close the journal' : 'Keep digging'}</button>`;
+    const humans = g ? g.crew.filter((c) => c.human) : [];
+    const voting = humans.length > 1 && ['distress', 'choice', 'journal'].includes(s.kind);
+    const votes = s.votes || {};
+    const count = (id) => Object.values(votes).filter((v) => v === id).length;
+    const mine = me && votes[me.id];
+    const head = voting ? `<p class="votehint">🗳 Everyone aboard votes on this one. ${humans.filter((c) => votes[c.id] == null).length} of ${humans.length} still to vote${s.voteT != null ? '' : ''}.${mine != null ? ' You voted: go defend the ship while you wait.' : ''}</p>` : '';
+    const btns = s.choices ? head + s.choices.map((c) => `<button class="${mine === c.id ? 'voted' : ''}" ${mine != null ? 'disabled' : ''} data-act='${JSON.stringify({ t: 'storyOk', choice: c.id })}'>${esc(c.label)}${voting && count(c.id) ? ` · ${count(c.id)}` : ''}</button>`).join('')
+      : voting ? head + `<button ${mine != null ? 'disabled' : ''} data-act='{"t":"storyOk"}'>${mine != null ? 'Waiting for the others…' : s.kind === 'journal' ? 'Close the journal' : 'Keep digging'}</button>` : `<button data-act='{"t":"storyOk"}'>${s.kind === 'journal' ? 'Close the journal' : 'Keep digging'}</button>`;
     return `<div class="story ${s.kind}"><h2>${esc(s.title)}</h2>${s.lines.map((l) => `<p>${esc(l)}</p>`).join('')}<div class="row">${btns}</div></div>`;
   }
 
@@ -584,7 +654,7 @@ export function createUI(root, api) {
     const canTroll = me.cls !== 'urchid' && (!urchid || !urchid.human);
     return `<p>Switch who you play as, any time. A bot keeps your old job going, so every station stays crewed.</p>
       <div class="classes">${others.map((c) => `<button class="cls" style="--c:${CLASSES[c.cls].color}" ${c.human ? 'disabled' : ''} data-act='${JSON.stringify({ t: 'switchClass', cls: c.cls })}'>
-        <b>${esc(c.name)}${c.human ? ` <small>(${esc(c.player || 'player')})</small>` : ''}</b><span>${CLASSES[c.cls].name} · ${'★'.repeat(c.upgrades.reduce((a, b) => a + b, 0) > 0 ? 1 : 0)}${c.upgrades.reduce((a, b) => a + b, 0)} stars</span><small>${esc(CLASSES[c.cls].blurb)}</small></button>`).join('')}
+        <b>${esc(c.name)}${c.human ? ' <small>(player)</small>' : ''}</b><span>${CLASSES[c.cls].name} · ${'★'.repeat(c.upgrades.reduce((a, b) => a + b, 0) > 0 ? 1 : 0)}${c.upgrades.reduce((a, b) => a + b, 0)} stars</span><small>${esc(CLASSES[c.cls].blurb)}</small></button>`).join('')}
       ${canTroll ? `<button class="cls troll" style="--c:${CLASSES.urchid.color}" data-act='${JSON.stringify({ t: 'switchClass', cls: 'urchid' })}'><b>Become the Urchid</b><span>⚠ TROLL CLASS</span><small>Contributes nothing. Sits in a lounge chair, sips coconut juice and insults everyone. Can't die. Just along for the ride.</small></button>` : ''}</div>
       ${me.cls === 'urchid' ? '<p class="muted">The Urchid does not get up. (Fine. It gets up if you pick someone above.)</p>' : ''}`;
   }
@@ -812,7 +882,7 @@ export function createUI(root, api) {
       case 'log': logItems.push({ kind: e.kind, text: e.text, at: performance.now() }); if (logItems.length > 40) logItems.shift(); break;
       case 'panel': if (me && e.crew === me.id) { if (e.panel === 'helm' && g.phase === 'descent' && me.cls === 'pilot') { api.cmd({ t: 'helm', on: true }); } else openModal('panel', { panel: e.panel, room: e.room, vent: e.vent, sel: 0 }); } break;
       case 'gunfound': toast(`🔫 Found a ${SHIP_GUNS[e.id]?.name || 'gun'}! The missile tech can install it at the weapons bay.`); break;
-      case 'recruit': toast(`🦊 ${e.name} the ${CLASSES[e.cls].name} joined the crew!`); break;
+      case 'recruit': toast(`🦊 ${e.name} the ${CLASSES[e.cls].name} joined the crew!`); arrival(e); break;
       case 'watch': if (me && e.crew === me.id) toast(`⌚ New mark: ${e.target}. ${e.text}`); break;
       case 'event': toast(`${e.good ? '✨' : '⚠'} ${e.name}!`); break;
       case 'mainevent': toast(`☠ THE MAIN EVENT: ${e.name}`); break;

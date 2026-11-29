@@ -82,7 +82,6 @@ export const BUYABLE_ROOMS = [
   { type: 'quarters', cost: 80,  desc: 'Big bunk room (2 slots). Crew respawn faster, and you can pick it as a respawn point.' },
   { type: 'power',    cost: 150, desc: '+3 power cells for the scientist to route to engines, bubbles, guns, systems and the galley.' },
   { type: 'hall',     cost: 110, desc: 'Another auto-feeder hall. More gems, ore and food rain down.' },
-  { type: 'corridor', cost: 30,  desc: 'Just a hallway. Connects things. Chokepoints are strategy.' },
 ];
 
 // ---------------------------------------------------------------------------
@@ -384,7 +383,7 @@ export const SHIP_UPGRADES = {
   bubble:  { name: 'Bubble Defense',   cost: 80,  desc: '+1 bubble layer (blocks D-gun shots)' },
   dgun:    { name: 'D-Gun',            cost: 75,  desc: '+damage, faster D-gun' },
   dmissile:{ name: 'D-Missile',        cost: 90,  desc: '+damage, +missile stock' },
-  drill:   { name: 'Drill Bits',       cost: 70,  desc: 'Faster descent' },
+  drones:  { name: 'Repair Drones',    cost: 70,  desc: 'Little drones patch the hull (+0.5 a second per level) and nudge damaged systems back up, all the time' },
   feeders: { name: 'Auto-Feeders',     cost: 60,  desc: 'More pickups rain down' },
   tank:    { name: 'Fuel Tank',        cost: 50,  desc: '+40 max fuel' },
   vat:     { name: 'Bigger Water Vat', cost: 55,  desc: '+120 water in the vat (the hoses run on it)' },

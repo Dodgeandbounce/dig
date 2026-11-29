@@ -180,9 +180,7 @@ export function buildRooms(grid, rooms, roomIndexBase, doorList, owner) {
     for (let d = 0; d <= hi - lo; d++) for (const p of [mid + d, mid - d]) if (p >= lo && p <= hi && at(p, rs)) return p;
     return mid;
   };
-  // Double doors (two tiles wide): on every door of a big room, and on the long side of the small ones
-  // (a 10x7 room's top and bottom walls).
-  const wide = (r) => !r.thin && (rw(r) > SLOT_W || rh(r) > SLOT_H);
+  // Double doors (two tiles wide) everywhere there's room for two: one tile was just too narrow.
   for (let a = 0; a < rooms.length; a++) for (let b = 0; b < rooms.length; b++) {
     if (a === b) continue;
     const A = rooms[a], B = rooms[b];
@@ -190,7 +188,7 @@ export function buildRooms(grid, rooms, roomIndexBase, doorList, owner) {
       const y0 = Math.max(A.y0, B.y0) + 1, y1 = Math.min(A.y0 + rh(A), B.y0 + rh(B)) - 1;
       if (y1 >= y0) {
         const p = spot(y0, y1, (q) => clear(B.x0, q, A, B), A, B);
-        const pair = (wide(A) || wide(B) || (rh(A) > rw(A) && rh(B) > rw(B))) && y1 > y0 ? (p + 1 <= y1 && clear(B.x0, p + 1, A, B) ? p + 1 : p - 1) : null;
+        const pair = y1 > y0 ? (p + 1 <= y1 && clear(B.x0, p + 1, A, B) ? p + 1 : p - 1) : null;
         doubleDoor(grid, doorList, [[B.x0, p], pair != null && pair >= y0 ? [B.x0, pair] : null], roomIndexBase + a, roomIndexBase + b, owner, 'v');
       }
     }
@@ -261,12 +259,11 @@ export function buildRing(grid, rooms, doorList) {
     const sides = [];
     for (let sx = 0; sx < W; sx += SLOT_W) { const seg = Math.min(SLOT_W, W - sx); const mx = room.x0 + sx + Math.min(seg - 1, Math.max(4, seg >> 1)); sides.push([mx, room.y0, 0, -1, 'h'], [mx, room.y0 + H, 0, 1, 'h']); }
     for (let sy = 0; sy < H; sy += SLOT_H) { const my = room.y0 + sy + (Math.min(SLOT_H, H - sy) >> 1); sides.push([room.x0, my, -1, 0, 'v'], [room.x0 + W, my, 1, 0, 'v']); }
-    // (double doors: every door of a big room, and the long-side doors of a small one)
-    const big = W > SLOT_W || H > SLOT_H;
+    // (double doors, everywhere they fit)
     const ok = (x, y, dx, dy) => grid.tiles[idx(x, y)] === T.WALL && floorAt(x + dx, y + dy) && grid.room[idx(x - dx, y - dy)] === r;
     for (const [x, y, dx, dy, o] of sides) {
       if (!ok(x, y, dx, dy)) continue;
-      const twin = big || o === 'h' ? (o === 'h' ? [[x + 1, y], [x - 1, y]] : [[x, y + 1], [x, y - 1]]).find(([tx, ty]) => ok(tx, ty, dx, dy) && grid.tiles[idx(tx, ty)] !== T.DOOR) : null;
+      const twin = (o === 'h' ? [[x + 1, y], [x - 1, y]] : [[x, y + 1], [x, y - 1]]).find(([tx, ty]) => ok(tx, ty, dx, dy) && grid.tiles[idx(tx, ty)] !== T.DOOR);
       doubleDoor(grid, doorList, [[x, y], twin || null], r, -1, 'us', o);
     }
   });
