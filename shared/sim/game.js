@@ -7,7 +7,7 @@ import {
   TRANSPONDER_NOTE, JOURNAL_TEXT, BROTHER_NOTES, ENDINGS, AGENT_BRIEFS, CREW_HP_MUL, BLAST_DOOR_HP, RING,
   roomSize, BRIDGE_W, POWER_BASE, POWER_PER_CORE, POWER_SYS, POWER_DEFAULT, SHIP_GUNS, GUN_SLOTS, GEMS, xpCost, XP_JOIN_PER_LEVEL,
   EARLY_WARNINGS, TRANSPONDER_PILOT, HOARDER, BOSSES, EVENTS, CANDY, STARTER_MONSTERS, MISSION_PAPERS, THIEVES, DEATH_LINES, DISTRESS_LINES,
-  ENEMY_CREW, ENEMY_CORE_CREW, ENEMY_EXTRA_CREW, FURNITURE, FURNITURE_SPOTS, RUN_SCALE, HEALTH_TREE, HEALTH_MEND,
+  ENEMY_CREW, ENEMY_CORE_CREW, ENEMY_EXTRA_CREW, FURNITURE, FURNITURE_SPOTS, RUN_SCALE, HEALTH_TREE, HEALTH_MEND, WATER,
 } from './data.js';
 import { THEMES, THEME_BY_ID } from './themes.js';
 import { setupTutorial, tutorialNote, tutorialTick, advance as tutorialAdvance } from './tutorial.js';
@@ -22,6 +22,8 @@ import { crewTick, interactTarget, say, spinSlots, quip, recalcCrewHp, autoSpend
 import { botInput, mobTick, rebuildFields, updateObjects, pickMissileTarget } from './ai.js';
 import { newDescent, descentTick, feeders, speedFactor } from './pilot.js';
 import { clamp, dist, uid } from './util.js';
+import { buySecret, secretWorldTick, sec, missileSecrets } from './secrets.js';
+import { waterMax, placeHose, updateMilk, dropHose } from './water.js';
 
 const START_LAYOUT = [
   { type: 'engine', sx: 3, sy: 2 },
@@ -76,7 +78,8 @@ export class Game {
       hull: 200, hullMax: 200, fuel: 100, fuelMax: 100, gems: 0, gemValue: 0, gemCap: 60, scrap: 40,
       food: { grub: 1, shroom: 1, fish: 0, spice: 0, crops: 0 },
       missiles: 3, missilesMax: 4,
-      up: { plating: 0, bubble: 0, dgun: 0, dmissile: 0, drill: 0, feeders: 0, tank: 0 },
+      up: { plating: 0, bubble: 0, dgun: 0, dmissile: 0, drill: 0, feeders: 0, tank: 0, vat: 0, pump: 0 },
+      water: null, waterMax: 240,     // (the vat starts full)
       bubble: 1, bubbleMax: 1, bubbleT: 0, dgunT: 0, missileT: 0, missileReady: false, missileTarget: null, evasiveT: 0,
       research: new Set(), researching: null,
       power: { cells: POWER_BASE, alloc: { ...POWER_DEFAULT } },
@@ -87,6 +90,8 @@ export class Game {
     this.ourRooms = START_LAYOUT.map((r) => ({ ...r }));
     // the Urchid comes with every ship, and gets an observatory lounge right behind the bridge (raised: it sees over everything)
     this.ourRooms.push({ type: 'lounge', sx: 6, sy: 1 });
+    // and every ship carries a water vat for the fire hoses
+    this.ourRooms.push({ type: 'vat', sx: 4, sy: 3 });
     this.layoutShip();
     this.ship.hull = this.ship.hullMax;
 
@@ -290,6 +295,8 @@ export class Game {
       if (t === T.HULL || t === T.BREACH) this.hullTiles.push(idx(x, y));
     }
     this.box = { x0, y0, x1, y1 };
+    for (const r of rooms) r.hose = placeHose(this.grid, r);
+    for (const c of this.crew || []) if (c.hose != null && !this.rooms[c.hose]?.hose) dropHose(this, c);
     // vents for the chameleon
     this.objs = (this.objs || []).filter((o) => o.kind !== 'vent' || o.owner !== 'us');
     if (this.crew?.some((c) => c.cls === 'chameleon')) this.addVents(rooms, 'us');
@@ -359,6 +366,9 @@ export class Game {
     s.fuelMax = 100 + 40 * s.up.tank;
     s.bubbleMax = 1 + s.up.bubble;
     s.missilesMax = 4 + s.up.dmissile;
+    s.up.vat ??= 0; s.up.pump ??= 0;
+    s.waterMax = waterMax(s);
+    s.water = s.water == null ? s.waterMax : Math.min(s.water, s.waterMax);
     const guard = this.crew?.find((c) => c.cls === 'guard');
     s.gemCap = Math.round((60 + 40 * (counts.storage || 0)) * (1 + 0.5 * (guard ? guard.upgrades[0] : 0)));
     const vault = this.rooms.find((r) => r.owner === 'us' && r.type === 'vault');
@@ -551,6 +561,8 @@ export class Game {
   shipTick(dt) {
     const s = this.ship;
     updateFires(this, dt);
+    updateMilk(this, dt);
+    secretWorldTick(this, dt);
     if (s.evasiveT > 0) s.evasiveT -= dt;
     for (const r of this.rooms) if (r.reinforced > 0) r.reinforced -= dt;
     // breaches leak dirt and drain the hull
@@ -594,7 +606,8 @@ export class Game {
       this.recalcShip();
       this.autoPower();
       // bots spend their XP as they earn it; players get told when a star is ready
-      for (const c of this.crew) { if (!c.human) autoSpendXp(this, c); else if (c.cls !== 'urchid' && !c.starHint && [0, 1, 2].some((k) => c.upgrades[k] < CLASS_UP_MAX && c.xp >= xpCost(c.upgrades[k]))) { c.starHint = true; this.fx({ t: 'text', x: c.x, y: c.y - 34, text: '★ upgrade ready (Tab)', color: '#7cc8ff' }); } }
+      for (const c of this.crew) { if (!c.human) autoSpendXp(this, c); else if (c.cls !== 'urchid' && !c.starHint && [0, 1, 2].some((k) => c.upgrades[k] < CLASS_UP_MAX && c.xp >= xpCost(c.upgrades[k]))) { c.starHint = true; this.fx({ t: 'text', x: c.x, y: c.y - 34, text: '★ upgrade ready (Tab)', color: '#7cc8ff' }); }
+        else if (!c.secretHint && c.upgrades.every((u) => u >= CLASS_UP_MAX)) { c.secretHint = true; this.fx({ t: 'secret', crew: c.id, x: c.x, y: c.y }); this.fx({ t: 'text', x: c.x, y: c.y - 34, text: '✦ SECRET MENU UNLOCKED (Tab) ✦', color: '#ffd45a' }); this.log('crew', `✦ ${c.player || c.name} maxed every star. A secret upgrade menu opens up (Tab).`); } }
     }
     // bubble defense recharges while the generator is up
     const gen = this.rooms.find((r) => r.owner === 'us' && r.type === 'shield');
@@ -622,7 +635,7 @@ export class Game {
     if (!r) return;
     const lab = this.rooms.find((x) => x.owner === 'us' && x.type === 'lab');
     if (!lab || lab.sys.hp <= 0) return;
-    r.progress += dt * (1 + 0.3 * c.upgrades[0]) * (c.special ? 1.4 : 1) * (0.6 + 0.4 * this.pw('systems'));
+    r.progress += dt * (1 + 0.3 * c.upgrades[0]) * (c.special ? 1.4 : 1) * (0.6 + 0.4 * this.pw('systems')) * [1, 1.5, 2, 3][sec(c, 'eureka')];
     gainXp(this, c, dt * 0.9);
     if (r.progress >= r.time) {
       s.research.add(r.id); s.researching = null;
@@ -636,9 +649,10 @@ export class Game {
   serveMeal(chef, cooking) {
     const rec = RECIPES.find((r) => r.id === cooking.recipe);
     const lvl = chef.upgrades[0];
-    const dur = rec.dur * (1 + 0.2 * lvl);
+    const M = sec(chef, 'michelin');
+    const dur = rec.dur * (1 + 0.2 * lvl) * (1 + 0.5 * M);
     // better food heals more; better (powered) galley gear heals more again
-    const heal = rec.heal * (1 + 0.35 * this.pw('kitchen')) * (1 + 0.1 * lvl) * (chef.special ? 1.4 : 1);
+    const heal = rec.heal * (1 + 0.35 * this.pw('kitchen')) * (1 + 0.1 * lvl) * (chef.special ? 1.4 : 1) * (1 + 0.5 * M);
     const targets = this.crew.filter((c) => c.alive && c.cls !== 'urchid' && (cooking.target === 'all' || c.cls === cooking.target));
     for (const c of targets) {
       // side effects stack separately so they show up as their own line
@@ -817,6 +831,7 @@ export class Game {
       gemPrice: Math.round((1.4 + 0.5 * this.tier + (kind === 'city' ? 0.6 : 0)) * 10) / 10,   // per point of gem value
       guns: this.rng.shuffle(Object.keys(SHIP_GUNS).filter((k) => k !== 'dgun' && !SHIP_GUNS[k].trader)).slice(0, 2),
       fuelPrice: kind === 'fuel' ? 0.5 : 1,
+      waterPrice: WATER.price * (kind === 'fuel' ? 0.8 : 1),
       shop: full, rooms: full, upgrades: full || kind === 'repair',
       recruits: [],
     };
@@ -856,6 +871,7 @@ export class Game {
     if (noHumans && s.gems > 0) COMMANDS.sell(this, bots[0], {});
     for (const c of bots) {
       if (noHumans || s.fuel < s.fuelMax * 0.35) { const need = s.fuelMax - s.fuel; const n = Math.min(need, Math.floor(c.wallet * 0.4 / this.port.fuelPrice)); c.wallet -= Math.ceil(n * this.port.fuelPrice); s.fuel += n; }
+      if ((noHumans || s.water < s.waterMax * 0.3) && c.wallet > 30) COMMANDS.buyWater(this, c, { budget: c.wallet * 0.3 }, s);
       if (noHumans && s.hull < s.hullMax * 0.8) { const n = Math.min(s.hullMax - s.hull, c.wallet * 0.5 * 2); c.wallet -= Math.ceil(n / 2); s.hull += n; }
     }
     // with nobody else to do it, the bots chip in for the ship (personal upgrades come from XP now)
@@ -1652,7 +1668,7 @@ function randomEvent(g) {
   const nGood = Object.values(EVENTS).filter((e) => e.good).length, nBad = Object.values(EVENTS).length - nGood;
   for (const [id, e] of Object.entries(EVENTS)) pool[id] = e.good ? good / nGood : (1 - good) / nBad;
   if (L < 5) { pool.worms = 0; pool.tentacles = 0; pool.virus *= 0.5; pool.storks *= 0.4; }
-  if (L < 3) pool.pirates = 0;
+  if (L < 3) { pool.pirates = 0; pool.milkshakes = 0; }
   if (g.workingEngines() < 1) pool.engine = 0;
   const id = g.rng.weighted(pool);
   const E = EVENTS[id];
@@ -1669,6 +1685,7 @@ function randomEvent(g) {
     case 'cache': for (let k = 0; k < 10 + g.tier * 4; k++) { const r = g.rng.pick(g.rooms.filter((x) => x.owner === 'us')); const p = roomPoint(r, g.rng); rainPickup(g, p.x, p.y, 'gem', 1, gemType(g)); } break;
     case 'candyrain': for (let k = 0; k < 7; k++) dropCandy(g, k === 0 && g.rng.chance(0.4) ? 'rainbow' : undefined); break;
     case 'strawberry': eventSpawn(g, 'strawberry', n(3, 1)); break;
+    case 'milkshakes': eventSpawn(g, 'milkshake', Math.max(2, n(1, 0.7))); break;
     case 'distress':
       g.story({ title: 'A signal in the dirt: "DO I GO?"', kind: 'distress', lines: ['A weak distress beacon, close by. It just repeats three words: "Do I go? Do I go? Do I go?"', 'Could be someone like Joe. Could be bait.'],
         choices: [{ id: 'help', label: DISTRESS_LINES[0] }, { id: 'leave', label: DISTRESS_LINES[1] }] });
@@ -2191,8 +2208,12 @@ function missileImpact(g, es, m) {
   const s = g.ship;
   const r = g.rooms[m.room]; if (!r || r.gone) return;
   const tech = g.crew.find((c) => c.cls === 'missiletech');
-  let dmg = (30 + 9 * s.up.dmissile) * (s.research.has('schematic') ? 1.5 : 1) * (s.research.has('guidance') ? 1.25 : 1) * (1 + 0.25 * (tech?.upgrades[0] || 0)) * (tech?.special ? 1.4 : 1);
+  const X = m.split ? { mul: 0.5, nuke: false, extra: 0 } : missileSecrets(g, tech);
+  let dmg = (30 + 9 * s.up.dmissile) * (s.research.has('schematic') ? 1.5 : 1) * (s.research.has('guidance') ? 1.25 : 1) * (1 + 0.25 * (tech?.upgrades[0] || 0)) * (tech?.special ? 1.4 : 1) * X.mul;
   damageSystem(g, r, dmg);
+  if (X.nuke) { igniteRoom(g, r, 5); es.hull -= 40; const c = roomCenter(r); g.fx({ t: 'nuke', x: c.x, y: c.y }); g.log('ship', `☢ TACTICAL NUKE on ${es.name}'s ${r.name}!`); }
+  // the cluster: bits of it come down on other rooms of theirs
+  if (X.extra) for (const o of g.rng.shuffle(g.rooms.filter((x) => x.owner === 'them' && x.esId === es.id && x !== r && !x.gone)).slice(0, X.extra)) missileImpact(g, es, { room: g.rooms.indexOf(o), split: true });
   es.hull -= 22 + 7 * s.up.dmissile;
   if (tech) gainXp(g, tech, 16);
   const p = roomCenter(r);
@@ -2596,6 +2617,21 @@ const COMMANDS = {
     if (cmd.id === 'plating') s.hull += 60;
     g.log('ship', `🔧 ${def.name} → level ${s.up[cmd.id]}.`);
   },
+  /** Water for the vat. The port rations it: they'll only fill it to two-thirds (a bigger vat carries more). */
+  buyWater(g, c, cmd, s) {
+    if (g.phase !== 'port' || !g.port) return;
+    const cap = Math.floor(s.waterMax * WATER.ration);
+    const need = Math.max(0, cap - Math.floor(s.water));
+    if (!need) return { error: 'The port only rations water up to two-thirds of the vat' };
+    const price = g.port.waterPrice || WATER.price;
+    const budget = Math.min(c.wallet, cmd.budget ?? Infinity);
+    const n = Math.min(need, Math.floor(budget / price));
+    if (n <= 0) return;
+    c.wallet -= Math.ceil(n * price); s.water += n;
+    g.fx({ t: 'text', x: c.x, y: c.y - 20, text: `+${n} water`, color: '#80c8ff' });
+  },
+  /** A star in one of the class's secret upgrades (the menu opens once every class star is maxed). */
+  secretUpgrade(g, c, cmd) { const err = buySecret(g, c, cmd.id); if (err) return { error: err }; },
   buyMissile(g, c, cmd, s) { if (g.phase === 'port' && c.wallet >= 25 && s.missiles < s.missilesMax) { c.wallet -= 25; s.missiles++; } },
   buyScrap(g, c, cmd, s) { if (g.phase === 'port' && c.wallet >= 20) { c.wallet -= 20; s.scrap += 25; } },
   buyFood(g, c, cmd, s) { if (g.phase === 'port' && c.wallet >= 15) { c.wallet -= 15; for (const k of ['grub', 'shroom', 'fish', 'spice']) s.food[k] = (s.food[k] || 0) + 1; } },
@@ -2698,8 +2734,10 @@ const COMMANDS = {
   harvest(g, c, cmd, s) {
     const p = s.farm.plots[cmd.plot]; if (!p || p.stage < 3) return;
     p.stage = 0; p.t = 0;
-    const n = 1 + (g.rng.chance(0.3) ? 1 : 0);
+    const P = sec(c, 'pumpkin');
+    const n = 1 + (g.rng.chance(0.3) ? 1 : 0) + P;
     s.food.crops = (s.food.crops || 0) + n;
+    if (P) { for (const o of g.crew) if (o.alive) o.hp = Math.min(o.maxHp, o.hp + 15 * P); g.fx({ t: 'text', x: c.x, y: c.y - 34, text: '🎃 GIANT PUMPKIN!', color: '#f09020' }); }
     c.wallet += 4 * n;
     gainXp(g, c, 6);
     g.fx({ t: 'text', x: c.x, y: c.y - 20, text: `+${n} crop`, color: '#c8b040' });

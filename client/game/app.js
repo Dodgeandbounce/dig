@@ -476,6 +476,8 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
     setIntensity(cur.phase === 'encounter' || cur.mobs.some((m) => m.alive && m.team === 'enemy') ? 1 : 0, cur.tier);
     setJukebox(cur.ship?.jukebox || 0);
     themedShipAudio(cur, dt);
+    // somebody nearby on the fire hose: the rush of it
+    if (cur.crew.some((c) => c.hosing > 0 && Math.hypot(c.x - me.x, c.y - me.y) < 520)) sfx.hose();
   }
   requestAnimationFrame(loop);
 
@@ -562,6 +564,16 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
       case 'stomp': sfx.stomp(); break;
       case 'burrow': sfx.burrow(); break;
       case 'splat': sfx.splat(); break;
+      case 'sploosh': sfx.sploosh(); break;
+      case 'shatter': sfx.shatter(); sfx.sploosh(); break;
+      case 'hiss': sfx.hiss(); break;
+      case 'tipover': sfx.tipover(); break;
+      case 'hosegrab': case 'hosedrop': if (e.crew === me.id) sfx.hosegrab(); break;
+      case 'wave': sfx.wave(); break;
+      case 'nova': sfx.nova(); break;
+      case 'nuke': sfx.nuke(); break;
+      case 'coconut': sfx.coconut(); break;
+      case 'secret': if (e.crew === me.id) sfx.secret(); break;
       case 'virus': sfx.virus(); break;
       case 'candy': if (e.crew === me.id) sfx.candy(); break;
       case 'event': sfx.event(e.good); break;

@@ -6,6 +6,8 @@ import {
   hostiles, popBubble, airAt, addMess, dropPickup, damageSystem, hitTile, tileOwner, extinguish, gainXp, unstick, collides, downCrew,
 } from './combat.js';
 import { clamp, norm, dist, dist2, angTo, uid } from './util.js';
+import { secretTick, secretShot, freeCoin, extraBullets, sec, botSecrets, jackpotRain } from './secrets.js';
+import { toggleHose, dropHose, hoseTick } from './water.js';
 
 const MELEE_CLASSES = new Set(['engineer', 'chef', 'mrclean', 'dog', 'chameleon', 'trainer', 'vaelift']);
 export const DASH_COST = 34;
@@ -36,6 +38,7 @@ export function autoSpendXp(g, c) {
     c.xp -= xpCost(c.upgrades[k]); c.upgrades[k]++;
     recalcCrewHp(c);
   }
+  botSecrets(g, c);
 }
 /** Can this health star be bought (not maxed, and the star it hangs off is high enough)? */
 export function healthOpen(c, k) {
@@ -172,7 +175,8 @@ export function crewTick(g, c, inp, dt) {
 
   // ---- primary fire
   const w = weaponOf(c);
-  if (c.cd.fire <= 0 && inp.fire && !c.phased && !c.riding) {
+  if (c.hose != null) hoseTick(g, c, inp, dt);
+  else if (c.cd.fire <= 0 && inp.fire && !c.phased && !c.riding) {
     primary(g, c, w, inp);
   }
 
@@ -235,7 +239,7 @@ function primary(g, c, w, inp) {
       let opts = { mul };
       if (c.cls === 'mrclean') { opts.mul *= 1 + 0.2 * up[0]; opts.vsMeleeWeak = 1.6; }
       if (c.cls === 'engineer') opts.mul *= 1 + 0.25 * up[0];
-      if (c.cls === 'dog') { opts.mul *= 1 + 0.2 * up[0]; opts.kind = 'bite'; }
+      if (c.cls === 'dog') { opts.mul *= (1 + 0.2 * up[0]) * (1 + sec(c, 'cerberus')); opts.kind = 'bite'; if (sec(c, 'cerberus')) g.fx({ t: 'text', x: c.x, y: c.y - 22, text: '×'.repeat(1 + sec(c, 'cerberus')), color: '#f0a030' }); }
       if (c.cls === 'chameleon') opts.backstabMul = 1 + 0.3 * up[1];
       if (c.cls === 'vaelift') opts.mul *= 1 + 0.25 * up[1];
       // Vaelift: hit one of your ice blocks and it goes sliding off, scooping up whatever is in the way
@@ -257,12 +261,16 @@ function primary(g, c, w, inp) {
       if (c.cls === 'farmer') ww = { ...w, pellets: w.pellets + 2 * up[1] };
       // the guard's Long Barrels: every star shoots further (and tighter)
       if (c.cls === 'guard' && up[1]) ww = { ...w, range: w.range * (1 + 0.25 * up[1]), spread: w.spread * Math.max(0.4, 1 - 0.18 * up[1]) };
-      if (c.cls === 'slots') { if (c.wallet < 1) { g.fx({ t: 'text', x: c.x, y: c.y - 20, text: 'no coins!', color: '#ccc' }); c.cd.fire = 0.5; return; } c.wallet -= 1; }
+      if (c.cls === 'slots' && freeCoin(g, c)) { /* on the house */ }
+      else if (c.cls === 'slots') { if (c.wallet < 1) { g.fx({ t: 'text', x: c.x, y: c.y - 20, text: 'no coins!', color: '#ccc' }); c.cd.fire = 0.5; return; } c.wallet -= 1; }
       const kind = c.cls === 'slots' ? 'coin' : c.cls === 'agent' ? 'ppk' : 'bullet';
       // 013 with enough missions under his belt gets the laser: straight through everything in a line
       const laser = c.cls === 'agent' && (c.missionRank || 0) >= 4;
       if (laser) ww = { ...ww, speed: 1400, range: 760 };
-      fireBullet(g, c, ang, ww, 'crew', { mul: mul * (laser ? 1.25 : 1), kind, pierce: !!w.pierce || laser, laser });
+      mul *= secretShot(g, c, kind);
+      fireBullet(g, c, ang, ww, 'crew', { mul: mul * (laser ? 1.25 : 1), kind, pierce: !!w.pierce || laser, laser, golden: c.golden > 0 || undefined });
+      for (let k = 1; k <= extraBullets(c); k++) fireBullet(g, c, ang + (k % 2 ? 1 : -1) * 0.13 * Math.ceil(k / 2), ww, 'crew', { mul, kind });
+      if (c.golden > 0) c.golden = 0;
       g.fx({ t: 'shot', crew: c.id, x: c.x, y: c.y, a: ang, w: laser ? 'laser' : c.cls === 'agent' && up[0] ? 'silenced' : kind });
       break;
     }
@@ -396,9 +404,9 @@ const ABILITY_FNS = {
   },
   turret(g, c) {
     const mine = g.objs.filter((o) => o.kind === 'turret' && o.owner === c.id);
-    if (mine.length >= 2 + c.upgrades[1]) { const old = mine[0]; g.objs.splice(g.objs.indexOf(old), 1); }
+    if (mine.length >= 2 + c.upgrades[1] + 2 * sec(c, 'overdrive')) { const old = mine[0]; g.objs.splice(g.objs.indexOf(old), 1); }
     const p = inFront(c, 24);
-    g.objs.push({ id: uid(), kind: 'turret', owner: c.id, x: p.x, y: p.y, hp: 60, maxHp: 60, atkT: 0, lvl: c.upgrades[1], a: c.facing });
+    g.objs.push({ id: uid(), kind: 'turret', owner: c.id, x: p.x, y: p.y, hp: 60, maxHp: 60, atkT: 0, lvl: c.upgrades[1], a: c.facing, od: sec(c, 'overdrive') });
   },
   trap(g, c) { const p = inFront(c, 22); g.objs.push({ id: uid(), kind: 'trap', owner: c.id, x: p.x, y: p.y, lvl: c.upgrades[2], armT: 0.6 }); },
   insult(g, c) {
@@ -429,7 +437,18 @@ const ABILITY_FNS = {
     }
   },
   fish(g, c) { melee(g, c, { dmg: 22, range: 60, arc: 1.8 }, c.facing, 'crew', { stun: 1.6, kind: 'fish' }); c.swingT = 0.25; g.fx({ t: 'swing', x: c.x, y: c.y, a: c.facing, r: 60, cls: 'fish' }); },
-  whirlwind(g, c) { c.spinT = 1.2; c.spinTick = 0; },
+  whirlwind(g, c) {
+    c.spinT = 1.2; c.spinTick = 0;
+    const L = sec(c, 'tsunami');
+    if (L) { // the Tsunami Mop: a wave rolls out from the spin
+      const R = (1.5 + 1.5 * L) * TILE;
+      const before = g.objs.length;
+      g.objs = g.objs.filter((o) => !((o.kind === 'fire' || o.kind === 'milk' || o.kind === 'mess') && dist2(o, c) < R * R));
+      for (const m of g.mobs) if (m.alive && m.team !== 'crew' && !m.boss && dist2(m, c) < R * R) { const n = norm(m.x - c.x, m.y - c.y); m.kx = (m.kx || 0) + n.x * 600; m.ky = (m.ky || 0) + n.y * 600; m.stunT = Math.max(m.stunT || 0, 0.6); }
+      g.fx({ t: 'wave', x: c.x, y: c.y, r: R });
+      const n = before - g.objs.length; if (n) gainXp(g, c, n);
+    }
+  },
   deepclean(g, c) {
     const r = roomAt(g, c); let n = 0;
     g.objs = g.objs.filter((o) => { if (o.kind === 'mess' && roomAt(g, o) === r) { n += o.amt; return false; } return true; });
@@ -500,7 +519,8 @@ const ABILITY_FNS = {
     const mon = ready[c.summonIdx++ % ready.length];
     mon.out = true;
     const p = inFront(c, 30);
-    g.spawnMob(mon.type, p.x, p.y, { team: 'crew', isMonster: true, ownerId: c.id, hpMul: mon.hpMul, dmgMul: mon.dmgMul });
+    const leg = 1 + 0.6 * sec(c, 'legend');   // (Legendary Team)
+    g.spawnMob(mon.type, p.x, p.y, { team: 'crew', isMonster: true, ownerId: c.id, hpMul: mon.hpMul * leg, dmgMul: mon.dmgMul * leg });
     say(g, c, `Go, ${mon.name}!`);
   },
   bigbubble(g, c) {
@@ -521,7 +541,7 @@ const ABILITY_FNS = {
   },
   phase(g, c) {
     if (c.phased) { unphase(g, c); return; }
-    c.phased = true; c.phaseT = 3 + 0.6 * c.upgrades[0];
+    c.phased = true; c.phaseT = (3 + 0.6 * c.upgrades[0]) * (1 + 0.5 * sec(c, 'phasewalker'));
     for (const m of g.mobs) if (m.target === c) m.target = null;
   },
   staffform(g, c) { c.form = STAFF_FORMS[(STAFF_FORMS.indexOf(c.form || 'staff') + 1) % STAFF_FORMS.length]; g.fx({ t: 'text', x: c.x, y: c.y - 20, text: `Vurfenstaff: ${c.form}`, color: '#a0a0ff' }); },
@@ -568,6 +588,8 @@ function unphase(g, c) {
   g.fx({ t: 'phase', x: c.x, y: c.y });
   const solid = (x, y) => g.grid.solidAt(Math.floor(x / TILE), Math.floor(y / TILE), g.doors) && g.grid.get(Math.floor(x / TILE), Math.floor(y / TILE)) !== T.DOOR;
   if (!solid(c.x, c.y) && !collides(g, { x: c.x, y: c.y, r: c.r * 0.6 })) { unstick(g, c); return; }
+  // (the Phase Walker never comes out inside a wall: the empty dimension spits them out somewhere free)
+  if (sec(c, 'phasewalker') && (unstick(g, c) || popOut(g, c))) { g.fx({ t: 'text', x: c.x, y: c.y - 22, text: 'phew!', color: '#a0a0ff' }); return; }
   // which bits are stuck: sample around the body (facing = where the head is)
   const f = c.facing || 0, r = c.r;
   const at = (a, d) => ({ x: c.x + Math.cos(f + a) * d, y: c.y + Math.sin(f + a) * d });
@@ -581,6 +603,13 @@ function unphase(g, c) {
   c.hp = 0;
   downCrew(g, c, g.rng.pick(['The wall! I\'m IN the wall!', 'Wrong dimension! WRONG DIMENSION!', 'Oh no. Oh no no no. Wall.']));
   g.log('alert', `💀 ${c.name} came back out of phase INSIDE a wall. ${what === 'everything' ? `All of ${c.name} is in there.` : `${c.name}'s ${what} ${parts.length === 1 && parts[0] !== 'hands' && parts[0] !== 'feet' ? 'is' : 'are'} still sticking out.`}`);
+}
+/** (Phase Walker) nowhere free nearby: out at the nearest room's console instead. */
+function popOut(g, c) {
+  const r = g.rooms.filter((x) => x.owner === 'us' && !x.gone).sort((a, b) => dist2(a.station, c) - dist2(b.station, c))[0];
+  if (!r) return false;
+  c.x = r.station.x; c.y = r.station.y + 40; unstick(g, c);
+  return true;
 }
 function inFront(c, d) { return { x: c.x + Math.cos(c.facing) * d, y: c.y + Math.sin(c.facing) * d }; }
 
@@ -629,7 +658,7 @@ export function spinSlots(g, c) {
   c.wallet += win;
   c.lastSpin = { reels, win };
   gainXp(g, c, 1 + win / 12);
-  if (win > 6) { c.coinWinT = 30; c.coinWinMul = best === n ? 3 : 2; }
+  if (win > 6) { c.coinWinT = 30; c.coinWinMul = best === n ? 3 : 2; jackpotRain(g, c); }
   if (best === n && sym === '7') { // JACKPOT: coin explosion
     explode(g, c.x, c.y, 140, 60, 'crew', c, { kind: 'coin' });
     for (let k = 0; k < 12; k++) dropPickup(g, c.x + g.rng.range(-60, 60), c.y + g.rng.range(-60, 60), 'coin', 3);
@@ -654,6 +683,7 @@ export function furniturePlaces(g) {
 // E: interactions
 export function interactTarget(g, c) {
   const r = g.rooms[roomAt(g, c)];
+  if (c.hose != null) return { kind: 'hose', obj: g.rooms[c.hose], label: 'Hang the fire hose back up' };
   // furniture from the Deep Cities
   if (g.ship?.furniture?.length) for (const f of furniturePlaces(g)) {
     if (dist(f, c) > 34) continue;
@@ -666,6 +696,10 @@ export function interactTarget(g, c) {
       if (o.heavy && c.cls === 'chameleon') return { kind: 'none', obj: o, label: 'Way too heavy for you. Get someone through the vault door (C4).' };
       return { kind: o.kind, obj: o, label: o.kind === 'journal' ? 'Read the journal' : o.island ? 'Open the treasure chest' : o.heavy ? 'Haul out the vault loot' : 'Loot crate' };
     }
+  }
+  for (const room of g.rooms) if (room.hose && room.owner === 'us' && !room.gone && dist(room.hose, c) < 40) {
+    const s = g.ship;
+    return { kind: 'hose', obj: room, label: `Grab the fire hose (💧 ${Math.round(s.water || 0)})` };
   }
   if (c.cls === 'chameleon') {
     for (const o of g.objs) if (o.kind === 'vent' && !o.broken && dist(o, c) < 30) return { kind: 'vent', obj: o, label: 'Crawl into the vent (pick where to come out)' };
@@ -694,7 +728,7 @@ function stationLabel(r) {
   return { helm: 'Take the helm', engine: 'Engine status', weapons: 'D-weapons targeting', shield: 'Bubble generator', vault: 'Open the vault',
     kitchen: 'Cook', closet: 'Janitor closet', armory: 'Armory workbench', farm: 'Tend the farm', lab: 'Research & power', kennel: 'Lie in the dog bed',
     pen: 'Monster pen', den: 'Vent map', bubbler: 'Air currents', office: 'Mission watch', casino: 'Play the slots', guardpost: 'Guard post',
-    lounge: 'Sit in the lounge chair', feeder: 'Feeder controls', storage: 'Storage', quarters: 'Bunks' }[r.sys.type] || r.name;
+    lounge: 'Sit in the lounge chair', vat: 'Water vat', feeder: 'Feeder controls', storage: 'Storage', quarters: 'Bunks' }[r.sys.type] || r.name;
 }
 
 function nearDoor(g, c) {
@@ -740,6 +774,7 @@ function interactPress(g, c) {
   const it = interactTarget(g, c);
   if (!it) return;
   switch (it.kind) {
+    case 'hose': toggleHose(g, c, it.obj); break;
     case 'bed':
       if (c.resting) { c.resting = null; break; }
       c.resting = { x: it.obj.x, y: it.obj.y }; c.x = it.obj.x; c.y = it.obj.y;
@@ -954,6 +989,7 @@ export function ventTo(g, c, from, to) {
 
 // ---------------------------------------------------------------------------
 function passive(g, c, dt) {
+  if (c.alive) secretTick(g, c, dt);
   if (c.repairing > 0) c.repairing -= dt;
   // everyone heals very slowly on their own: 1 health every 10 seconds
   if (c.alive && c.hp < c.maxHp) c.hp = Math.min(c.maxHp, c.hp + dt * 0.1);

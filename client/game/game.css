@@ -44,6 +44,10 @@
 .g-meter div { width: 150px; height: 10px; background: #0c0806; border: 1px solid #3a2a20; border-radius: 5px; overflow: hidden; }
 .g-meter i { display: block; height: 100%; background: var(--good); transition: width .2s; }
 .g-meter.fuel i { background: #f4c542; }
+.g-meter.water i { background: #4aa8ff; }
+.g-meter.water div { width: 90px; }
+@media (max-width: 1500px) { .g-meter div { width: 100px; } .g-meter.water div { width: 70px; } .g-meter em { min-width: 52px; } }
+@media (max-width: 1100px) { .g-meter div { width: 64px; } .g-meter.water div { width: 48px; } .g-meters { gap: .5rem; } }
 .g-meter.bad i { background: var(--danger); animation: blink .6s infinite; }
 .g-meter em { font-style: normal; font-size: .75rem; min-width: 64px; }
 .g-pips { display: flex; gap: 3px; align-items: center; }
@@ -310,6 +314,14 @@
 .g-card .hbranch { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; position: relative; padding-top: .55rem; }
 .g-card .hbranch::before { content: ''; position: absolute; top: 0; left: 25%; right: 25%; height: .55rem; border: 2px solid rgba(255, 120, 120, .35); border-bottom: none; border-radius: 6px 6px 0 0; }
 .g-card .hnode.locked { opacity: .55; }
+/* the secret menu (all class stars maxed) */
+.g-card .secret { margin-top: .8rem; padding: .6rem; border: 1px solid rgba(255, 212, 90, .55); border-radius: 10px; background: linear-gradient(135deg, rgba(255, 212, 90, .10), rgba(160, 90, 255, .10)); box-shadow: 0 0 18px rgba(255, 212, 90, .15) inset; }
+.g-card .secret h3 { margin: 0 0 .5rem; color: #ffd45a; text-shadow: 0 0 8px rgba(255, 212, 90, .6); }
+.g-card .secret h3 small { color: #c9b6ff; font-weight: normal; text-shadow: none; }
+.g-card .secret .item { border-color: rgba(255, 212, 90, .45); }
+.g-card .secret .item small { color: #ffd45a; letter-spacing: 1px; }
+.g-card .secret button { background: linear-gradient(#ffd45a, #e0a020); color: #2a1a00; }
+.g-card .secret-locked { margin-top: .6rem; }
 .g-card .hnode small { color: #ff7a7a; letter-spacing: 1px; }
 @media (max-width: 720px) { .g-card .hbranch { grid-template-columns: 1fr; } }
 

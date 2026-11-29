@@ -199,6 +199,32 @@ export const sfx = {
   crunch() { if (!throttle('crunch', 90)) return; for (let k = 0; k < 5; k++) nz({ f: 300 + R() * 2200, dur: 0.05, vol: 0.09, filter: 'bandpass', q: 2, delay: k * 0.03 }); tone({ f: 70, f2: 35, type: 'sine', dur: 0.2, vol: 0.2 }); },
   stomp() { if (!throttle('stomp', 400)) return; tone({ f: 48, f2: 25, type: 'sine', dur: 0.5, vol: 0.45 }); nz({ f: 400, f2: 60, dur: 0.5, vol: 0.15, filter: 'lowpass' }); },
   burrow() { if (!throttle('burrow', 200)) return; nz({ f: 200, f2: 1400, dur: 0.5, vol: 0.18, filter: 'bandpass', q: 0.8 }); tone({ f: 60, f2: 40, type: 'sawtooth', dur: 0.5, vol: 0.07 }); },
+  /** A milkshake hitting the floor: a big wet slap, then glugging. */
+  sploosh() {
+    if (!throttle('sploosh', 120)) return;
+    nz({ f: 1400, f2: 160, dur: 0.35, vol: 0.26, filter: 'lowpass', j: 0.1 });
+    tone({ f: 120, f2: 45, type: 'sine', dur: 0.3, vol: 0.24 });
+    for (let k = 0; k < 6; k++) tone({ f: 180 + R() * 260, f2: 420 + R() * 300, type: 'sine', dur: 0.07, vol: 0.07, delay: 0.12 + k * 0.07 + R() * 0.03 });
+  },
+  /** Glass going: a crack, then tinkling bits. */
+  shatter() {
+    if (!throttle('shatter', 90)) return;
+    nz({ f: 4200, dur: 0.06, vol: 0.2, filter: 'highpass', q: 0.8 });
+    for (let k = 0; k < 9; k++) tone({ f: 2400 + R() * 3600, type: 'triangle', dur: 0.05 + R() * 0.08, vol: 0.05, delay: 0.03 + k * 0.035 + R() * 0.03 });
+    nz({ f: 900, f2: 200, dur: 0.25, vol: 0.12, filter: 'lowpass', delay: 0.05 });
+  },
+  /** The fire hose: a rushing jet (called every frame you spray; it keeps itself going). */
+  hose() { if (throttle('hose', 95)) { nz({ f: 2200, f2: 1600, dur: 0.14, vol: 0.09, filter: 'bandpass', q: 0.6, j: 0.15 }); nz({ f: 500, dur: 0.14, vol: 0.05, filter: 'lowpass' }); } },
+  hosegrab() { metal(900, 0.12, 0.05); tone({ f: 220, f2: 160, type: 'square', dur: 0.05, vol: 0.05, delay: 0.05 }); },
+  /** A fire going out in a puddle: steam. */
+  hiss() { if (throttle('hiss', 140)) nz({ f: 6500, f2: 4000, dur: 0.35, vol: 0.07, filter: 'highpass' }); },
+  tipover() { if (throttle('tip', 200)) { tone({ f: 260, f2: 140, type: 'triangle', dur: 0.3, vol: 0.08 }); tone({ f: 300, f2: 120, type: 'sine', dur: 0.25, vol: 0.06, delay: 0.1 }); } },
+  wave() { nz({ f: 400, f2: 1600, dur: 0.25, vol: 0.18, filter: 'lowpass' }); nz({ f: 1600, f2: 300, dur: 0.5, vol: 0.14, filter: 'lowpass', delay: 0.2 }); },
+  nova() { for (let k = 0; k < 8; k++) tone({ f: 1800 + R() * 2400, type: 'sine', dur: 0.12, vol: 0.05, delay: k * 0.025 }); nz({ f: 5000, dur: 0.3, vol: 0.08, filter: 'highpass' }); },
+  nuke() { explosion(200); tone({ f: 60, f2: 25, type: 'sine', dur: 1.6, vol: 0.3 }); nz({ f: 300, f2: 60, dur: 2, vol: 0.18, filter: 'lowpass', delay: 0.2 }); },
+  coconut() { if (throttle('coco', 80)) { tone({ f: 420, f2: 300, type: 'triangle', dur: 0.06, vol: 0.12 }); nz({ f: 1200, dur: 0.05, vol: 0.08, filter: 'bandpass', q: 3 }); } },
+  /** A secret power unlocked: a little fanfare. */
+  secret() { [523, 659, 784, 1047, 1319].forEach((f, k) => tone({ f, type: 'triangle', dur: 0.22, vol: 0.09, delay: k * 0.09 })); tone({ f: 1568, type: 'sine', dur: 0.6, vol: 0.07, delay: 0.45 }); },
   splat() { if (!throttle('splat', 80)) return; nz({ f: 900, f2: 200, dur: 0.18, vol: 0.18, filter: 'lowpass' }); tone({ f: 160, f2: 60, type: 'sine', dur: 0.12, vol: 0.15 }); },
   virus() { if (!throttle('virus', 700)) return; for (let k = 0; k < 3; k++) yell({ f0: 900 + R() * 600, slide: 1.3, dur: 0.3, vowel: 'i', vol: 0.05, wave: 'square', vib: 30, vibDepth: 0.1, delay: k * 0.07 }); },
   candy() { [880, 1108, 1318, 1760].forEach((f, k) => tone({ f, dur: 0.12, vol: 0.07, type: 'triangle', delay: k * 0.05, j: 0 })); },

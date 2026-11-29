@@ -231,6 +231,7 @@ export function drawMob(ctx, m, type, t, opts = {}) {
   if (trapped) ctx.rotate(Math.sin(t * 9 + m.id) * 0.25);
   // the old games' crews are their own sprites: upright, facing left or right
   if (type.body === 'sprite') { drawThemedMob(ctx, m, type, t); ctx.restore(); return; }
+  if (type.body === 'shake') { drawShake(ctx, m, type, t); ctx.restore(); drawMobAfter(ctx, m, r, t); return; }
   ctx.rotate(m.facing || 0);
   const col = m.angryT > 0 ? '#e03030' : trapped ? mix(type.color, '#ff2a2a', 0.55) : type.color;
   const walk = Math.sin(t * 12 + m.id) * 0.25;
@@ -380,6 +381,68 @@ export function drawMob(ctx, m, type, t, opts = {}) {
   ctx.restore();
   drawMobAfter(ctx, m, r, t);
 }
+/**
+ * A giant milkshake, standing up (it's a tall glass): pink glass with stripes, a dome of whipped
+ * cream, a cherry and a bendy straw, googly eyes, little waddling feet. It cracks as it gets hurt,
+ * and when it tips over it swings down flat on its side toward where it's spilling.
+ */
+function drawShake(ctx, m, type, t) {
+  const r = m.r, col = type.color;
+  const hp = m.maxHp ? m.hp / m.maxHp : 1;
+  // tipping: down in 0.45s, lie there sloshing, wobble back up from 1.4s to 2s
+  let tip = 0, side = 1;
+  if (m.tip) {
+    const k = m.tip.t;
+    side = Math.cos(m.tip.a) >= 0 ? 1 : -1;
+    tip = k < 0.45 ? (k / 0.45) ** 2 : k < 1.4 ? 1 : Math.max(0, 1 - (k - 1.4) / 0.6);
+  }
+  const wob = m.tip ? 0 : Math.sin(t * 7 + m.id) * 0.06;
+  ctx.save();
+  ctx.translate(0, r * 0.9);                                 // pivot on the bottom of the glass
+  ctx.rotate(side * tip * Math.PI * 0.5 + wob);
+  ctx.translate(0, -r * 0.9);
+  // feet (tucked in when it's down)
+  if (tip < 0.5) { ctx.fillStyle = '#c87890'; const step = Math.sin(t * 10 + m.id) * r * 0.12; for (const s of [-1, 1]) { ctx.beginPath(); ctx.ellipse(s * r * 0.32, r * 0.95 + (s > 0 ? step : -step) * 0.4, r * 0.2, r * 0.11, 0, 0, 7); ctx.fill(); } }
+  // the glass
+  const top = -r * 0.55, bot = r * 0.9, wt = r * 0.72, wb = r * 0.5;
+  const glass = new Path2D();
+  glass.moveTo(-wt, top); glass.lineTo(wt, top); glass.lineTo(wb, bot); glass.quadraticCurveTo(0, bot + r * 0.1, -wb, bot); glass.closePath();
+  ctx.fillStyle = col; ctx.fill(glass);
+  ctx.save(); ctx.clip(glass);
+  ctx.fillStyle = 'rgba(255,255,255,.28)'; for (let k = -3; k <= 3; k++) { ctx.beginPath(); ctx.moveTo(k * r * 0.34 - r * 0.1, top); ctx.lineTo(k * r * 0.34 + r * 0.06, top); ctx.lineTo(k * r * 0.26 + r * 0.04, bot); ctx.lineTo(k * r * 0.26 - r * 0.08, bot); ctx.fill(); }
+  ctx.fillStyle = 'rgba(255,255,255,.35)'; ctx.fillRect(-wt * 0.8, top + r * 0.1, r * 0.12, r * 1.1);   // shine
+  if (m.hurtT > 0) { ctx.fillStyle = 'rgba(255,255,255,.55)'; ctx.fillRect(-r * 2, -r * 2, r * 4, r * 4); }
+  // cracks as it takes damage (always the same cracks for the same milkshake)
+  const crack = (seed, len) => {
+    let x = Math.sin(seed * 12.9 + m.id) * r * 0.5, y = top + r * 0.2 + ((seed * 0.37 + m.id * 0.13) % 1) * r * 0.9;
+    ctx.beginPath(); ctx.moveTo(x, y);
+    for (let k = 1; k <= len; k++) { x += Math.sin(seed * 7 + k * 2.3 + m.id) * r * 0.22; y += r * 0.16; ctx.lineTo(x, y); if (k === 2) { ctx.moveTo(x, y); ctx.lineTo(x + r * 0.2, y - r * 0.1); ctx.moveTo(x, y); } }
+    ctx.stroke();
+  };
+  ctx.strokeStyle = 'rgba(40,20,30,.75)'; ctx.lineWidth = 1.6;
+  if (hp < 0.75) crack(1, 4);
+  if (hp < 0.5) crack(2, 5);
+  if (hp < 0.28) { crack(3, 6); crack(4, 4); ctx.fillStyle = 'rgba(255,250,240,.8)'; for (let k = 0; k < 3; k++) { const yy = (t * 30 + k * 23 + m.id * 7) % (r * 1.2); ctx.beginPath(); ctx.arc(Math.sin(k * 3 + m.id) * r * 0.3, top + r * 0.4 + yy, 2, 0, 7); ctx.fill(); } }
+  ctx.restore();
+  ctx.strokeStyle = 'rgba(60,20,30,.5)'; ctx.lineWidth = 1.5; ctx.stroke(glass);
+  // whipped cream (sloshing out the top when it's tipped), cherry, straw
+  ctx.fillStyle = '#fff8f0';
+  for (const [x, y, s] of [[-0.45, 0, 0.32], [0, -0.12, 0.38], [0.45, 0, 0.32], [-0.2, -0.32, 0.28], [0.22, -0.3, 0.27], [0, -0.5, 0.22]]) { ctx.beginPath(); ctx.arc(x * r, top + y * r, s * r, 0, 7); ctx.fill(); }
+  ctx.fillStyle = '#e8dccc'; ctx.beginPath(); ctx.arc(r * 0.15, top - r * 0.05, r * 0.1, 0, 7); ctx.fill();
+  if (tip < 0.6) { ctx.fillStyle = '#d01830'; ctx.beginPath(); ctx.arc(r * 0.05, top - r * 0.72, r * 0.16, 0, 7); ctx.fill(); ctx.strokeStyle = '#3a6020'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(r * 0.05, top - r * 0.86); ctx.quadraticCurveTo(r * 0.15, top - r * 1.1, r * 0.3, top - r * 1.1); ctx.stroke(); }
+  ctx.strokeStyle = '#f0f0f0'; ctx.lineWidth = r * 0.13; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(-r * 0.3, top + r * 0.1); ctx.lineTo(-r * 0.45, top - r * 0.9); ctx.lineTo(-r * 0.75, top - r * 1.1); ctx.stroke();
+  ctx.strokeStyle = '#e04050'; ctx.lineWidth = r * 0.05; ctx.setLineDash([r * 0.12, r * 0.12]); ctx.stroke(); ctx.setLineDash([]); ctx.lineCap = 'butt';
+  // the face: googly eyes that look where it's going, an O of a mouth (wider when it's going over)
+  const lx = Math.cos(m.facing || 0) * r * 0.06, ly = Math.sin(m.facing || 0) * r * 0.06;
+  for (const s of [-1, 1]) {
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(s * r * 0.24, top + r * 0.45, r * 0.17, 0, 7); ctx.fill();
+    ctx.fillStyle = type.eye; ctx.beginPath(); ctx.arc(s * r * 0.24 + lx, top + r * 0.47 + ly, r * 0.08, 0, 7); ctx.fill();
+  }
+  ctx.fillStyle = '#5a1a2a'; ctx.beginPath(); ctx.ellipse(0, top + r * 0.82, r * 0.12 + tip * r * 0.08, r * 0.08 + tip * r * 0.12, 0, 0, 7); ctx.fill();
+  ctx.restore();
+}
+
 function drawMobAfter(ctx, m, r, t) {
   if (m.trapped) { ctx.save(); ctx.strokeStyle = 'rgba(160,230,255,.9)'; ctx.fillStyle = 'rgba(255,90,90,.14)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(m.x, m.y, m.trapped.r || r + 6, 0, 7); ctx.fill(); ctx.stroke(); ctx.fillStyle = '#ffdddd'; ctx.font = 'bold 10px system-ui'; ctx.textAlign = 'center'; if (Math.sin(t * 7 + m.id) > 0) ctx.fillText('!?', m.x, m.y - r - 8); ctx.restore(); }
   if (m.stunT > 0) { ctx.save(); ctx.fillStyle = '#fff'; ctx.font = '10px system-ui'; ctx.textAlign = 'center'; ctx.fillText('✦ ✦', m.x + Math.sin(t * 8) * 4, m.y - r - 6); ctx.restore(); }
@@ -530,6 +593,7 @@ export function drawRoomDecor(ctx, room, t, opts = {}) {
   ctx.save();
   switch (room.type) {
     case 'engine': engineDecor(ctx, X, Y, W, H, t, broken); break;
+    case 'vat': vatDecor(ctx, X, Y, W, H, t, broken, opts.water ?? 1, opts.amount); break;
     case 'closet': closetDecor(ctx, X, Y, W, H, t); break;
     case 'quarters': bunksDecor(ctx, X, Y, W, H, opts.colors || []); break;
     case 'lounge': loungeDecor(ctx, X, Y, W, H, t); break;
@@ -560,6 +624,36 @@ export function drawFurniture(c, f, t, song) {
 }
 
 /** A turbine in the far corner, pipes along the wall, a flywheel and a bank of pumping pistons. */
+/** The water vat: a big riveted tank with a sight glass showing how full it is, and pipes off to every room. */
+function vatDecor(c, X, Y, W, H, t, broken, level, amount) {
+  const tx = X + W * 0.4, ty = Y + H * 0.14, tw = W * 0.38, th = H * 0.7;
+  // pipes running off along the walls (to the hoses)
+  c.strokeStyle = '#4a5a68'; c.lineWidth = 6;
+  c.beginPath(); c.moveTo(tx + tw, ty + th * 0.3); c.lineTo(X + W, ty + th * 0.3); c.moveTo(tx, ty + th * 0.75); c.lineTo(X, ty + th * 0.75); c.moveTo(tx + tw * 0.5, ty); c.lineTo(tx + tw * 0.5, Y); c.stroke();
+  c.strokeStyle = '#7a8a98'; c.lineWidth = 2; c.stroke();
+  // the tank
+  c.fillStyle = 'rgba(0,0,0,.35)'; c.beginPath(); c.ellipse(tx + tw / 2 + 4, ty + th + 4, tw * 0.55, 10, 0, 0, 7); c.fill();
+  c.fillStyle = '#56687a'; c.beginPath(); c.roundRect(tx, ty, tw, th, 14); c.fill();
+  c.strokeStyle = '#2a3440'; c.lineWidth = 2; c.stroke();
+  c.fillStyle = '#c0c8d0'; for (let k = 0; k < 4; k++) for (const yy of [ty + 6, ty + th - 6]) { c.beginPath(); c.arc(tx + 10 + k * (tw - 20) / 3, yy, 1.6, 0, 7); c.fill(); }   // rivets
+  // the sight glass, and the water in it
+  const gx = tx + tw * 0.3, gw = tw * 0.4, gy = ty + 12, gh = th - 24;
+  c.fillStyle = '#16202a'; c.fillRect(gx, gy, gw, gh);
+  const lv = Math.max(0, Math.min(1, level)), wy = gy + gh * (1 - lv);
+  if (lv > 0) {
+    const gr = c.createLinearGradient(0, wy, 0, gy + gh); gr.addColorStop(0, '#5ab4ff'); gr.addColorStop(1, '#1a5aa8');
+    c.fillStyle = gr; c.beginPath(); c.moveTo(gx, gy + gh); c.lineTo(gx, wy);
+    for (let k = 0; k <= 6; k++) c.lineTo(gx + gw * k / 6, wy + Math.sin(t * 3 + k) * 1.5);
+    c.lineTo(gx + gw, gy + gh); c.closePath(); c.fill();
+    c.fillStyle = 'rgba(255,255,255,.5)'; for (let k = 0; k < 3; k++) { const by = gy + gh - ((t * 18 + k * 23) % Math.max(1, gh * lv)); c.beginPath(); c.arc(gx + gw * (0.3 + 0.2 * k), by, 1.5, 0, 7); c.fill(); }
+  }
+  // the 2/3 line (as full as the ports will fill it)
+  c.strokeStyle = 'rgba(255,220,120,.7)'; c.lineWidth = 1; c.setLineDash([3, 2]); c.beginPath(); c.moveTo(gx - 3, gy + gh / 3); c.lineTo(gx + gw + 3, gy + gh / 3); c.stroke(); c.setLineDash([]);
+  c.strokeStyle = 'rgba(200,230,255,.5)'; c.lineWidth = 1.5; c.strokeRect(gx, gy, gw, gh);
+  c.fillStyle = broken ? '#ff6a50' : lv < 0.2 ? '#ffb070' : '#d0e8ff'; c.font = 'bold 9px system-ui'; c.textAlign = 'center'; c.textBaseline = 'alphabetic';
+  c.fillText(broken ? 'NO PRESSURE' : `💧 ${Math.round(amount ?? lv * 100)}`, tx + tw / 2, ty + th + 14);
+}
+
 function engineDecor(c, X, Y, W, H, t, broken) {
   const spin = broken ? 0 : t;
   // pipes along the top wall, from the console to the turbine

@@ -3,6 +3,7 @@
 import { TILE, T, SLOT_W, SLOT_H } from './data.js';
 import { idx, roomCenter, roomPoint } from './grid.js';
 import { hitTile, rainPickup, addMess, gainXp, gemType, damageSystem } from './combat.js';
+import { sec } from './secrets.js';
 import { clamp } from './util.js';
 
 export function newDescent(resume) {
@@ -141,6 +142,9 @@ function impact(g, kind) {
   // a boulder doesn't hit the whole ship at once: the pilot rams it, and a moment later the big chunk
   // comes tumbling out of the dirt and slams into one spot on the hull (you can see it coming)
   if (kind === 'boulder') {
+    // (the pilot's Ram Plating: the drill nose shatters it before it ever reaches the hull)
+    const ram = sec(pilot, 'ramjet');
+    if (ram && g.rng.chance([0, 0.35, 0.65, 1][ram])) { g.fx({ t: 'text', x: g.ship ? (g.box.x1 + 0.5) * TILE : 0, y: (g.box.y1 - 1) * TILE, text: 'SHATTERED!', color: '#f0c070' }); g.fx({ t: 'shake', amt: 3 }); return; }
     const at = leadingHull(g);
     if (at) {
       const delay = 1.1;

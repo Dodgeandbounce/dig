@@ -8,6 +8,8 @@ import {
 } from './combat.js';
 import { interactTarget, repairTarget, weaponOf, DASH_COST } from './classes.js';
 import { clamp, norm, dist, dist2, angTo, uid } from './util.js';
+import { spillMilk, hosePressure, hoseRange } from './water.js';
+import { WATER } from './data.js';
 
 const EW = Object.fromEntries(ENEMY_WEAPONS.map((w) => [w.id, w]));
 
@@ -112,6 +114,8 @@ export function botInput(g, c, dt) {
     b.goal = chooseGoal(g, c, home, enc, clear);
   }
   const goal = b.goal || { kind: 'idle' };
+  // done with the fire hose (or the vat ran dry): hang it back up
+  if (c.hose != null && (goal.kind !== 'fire' || !hosePressure(g))) { inp.pressed.e = true; return inp; }
 
   // --- act on it
   let field = null, point = null;
@@ -179,7 +183,15 @@ export function botInput(g, c, dt) {
       const o = goal.o;
       if (!g.objs.includes(o)) { b.t = 0; break; }
       inp.ax = o.x; inp.ay = o.y;
-      if (dist(c, o) < 40) { point = null; inp.e = true; }
+      const hr = c.hose == null && hoseFor(g, c, o);
+      if (c.hose != null) {   // holding the hose: get in range, spray
+        if (dist(c, o) < hoseRange(g.ship) * 0.75 && g.grid.los(c.x, c.y, o.x, o.y, g.doors)) { point = null; inp.fire = true; }
+        else { point = o; field = fieldTo(g, o.i, clear); }
+      } else if (hr) {        // a hose on the wall nearby, and water in the vat: grab it first
+        const h = hr.hose;
+        if (dist(c, h) < 32) { point = null; inp.pressed.e = true; }
+        else { point = h; field = fieldTo(g, idx(Math.floor(h.x / TILE), Math.floor(h.y / TILE)), clear); }
+      } else if (dist(c, o) < 40) { point = null; inp.e = true; }
       else { point = o; field = fieldTo(g, o.i, clear); }
       break;
     }
@@ -235,6 +247,21 @@ export function botInput(g, c, dt) {
     b.lastX = c.x; b.lastY = c.y;
   }
   return inp;
+}
+
+/** (bots) Is there a hose worth grabbing for this fire: in its room, water in the vat, nobody else on it, not a detour? */
+function hoseFor(g, c, fire) {
+  const s = g.ship;
+  if (!hosePressure(g) || s.water < s.waterMax * 0.2) return null;
+  const r = g.rooms[g.grid.room[fire.i]];
+  if (!r || r.owner !== 'us' || !r.hose) return null;
+  const ri = g.rooms.indexOf(r);
+  if (g.crew.some((o) => o !== c && o.hose === ri)) return null;
+  if (dist(r.hose, fire) > WATER.hoseLen - 20) return null;
+  const fires = g.objs.filter((o) => o.kind === 'fire' && g.grid.room[o.i] === g.grid.room[fire.i]).length;
+  if (fires < 2 && c.cls === 'mrclean') return null;   // (one little fire: the janitor just stamps it out)
+  if (dist(c, r.hose) > dist(c, fire) + 5 * TILE) return null;
+  return r;
 }
 
 function onOurShip(g, a) { return tileOwner(g, Math.floor(a.x / TILE), Math.floor(a.y / TILE)) === 'us'; }
@@ -545,6 +572,7 @@ export function mobTick(g, m, dt) {
   if (m.walker && m.boss) return walkerTick(g, m, dt, spd, w, t);
   if (m.event === 'burrower') burrowerTick(g, m, dt);
   if (m.event === 'strawberry') return strawberryTick(g, m, dt, spd);
+  if (m.event === 'milkshake') return milkshakeTick(g, m, dt, spd);
 
   // attacks of opportunity
   if (t && t.alive) {
@@ -777,6 +805,36 @@ function burrowerTick(g, m, dt) {
   if (creatures.length && g.rng.chance(0.35)) g.spawnMob(g.rng.pick(creatures).idx, m.x, m.y, { wild: true, markable: false });
 }
 
+/**
+ * Giant milkshakes: they waddle after the crew, and every few seconds tip right over (SPLOOSH),
+ * slopping ice cream across the floor in front of them, then wobble back upright.
+ */
+function milkshakeTick(g, m, dt, spd) {
+  if (m.tip) {
+    m.tip.t += dt;
+    if (!m.tip.spilt && m.tip.t > 0.45) {
+      m.tip.spilt = true;
+      const a = m.tip.a, reach = m.r / 22;
+      for (let k = 0; k < 5; k++) { const d = (18 + k * 20) * reach, s = (g.rng() - 0.5) * 0.8; spillMilk(g, m.x + Math.cos(a + s) * d, m.y + Math.sin(a + s) * d, 20 + g.rng() * 12); }
+      const at = { x: m.x + Math.cos(a) * 40 * reach, y: m.y + Math.sin(a) * 40 * reach };
+      g.fx({ t: 'sploosh', x: at.x, y: at.y, a });
+      for (const c of hostiles(g, 'wild')) if (c.alive && dist(c, at) < 34 * reach) damage(g, c, 14 * m.dmgMul, { owner: m, team: 'wild', kind: 'crush' });
+    }
+    if (m.tip.t > 2) m.tip = null;
+    return;
+  }
+  m.tipT = (m.tipT ?? g.rng.range(3, 6)) - dt;
+  const t = nearestHostile(g, m, 'wild', 700);
+  if (t) {
+    m.facing = angTo(m, t);
+    const d = dist(m, t);
+    if ((m.tipT <= 0 && d < 170) || m.tipT < -4) { m.tip = { t: 0, a: m.facing }; m.tipT = g.rng.range(5, 8); g.fx({ t: 'tipover', x: m.x, y: m.y }); return; }
+    chase(g, m, t, spd, dt);
+    if (d < m.r + t.r + 6 && m.atkT <= 0) { m.atkT = 1.2; m.swingT = 0.2; damage(g, t, 10 * m.dmgMul, { owner: m, team: 'wild' }); }
+  } else if (m.tipT <= 0) { m.tip = { t: 0, a: g.rng() * Math.PI * 2 }; m.tipT = g.rng.range(6, 9); }
+  else moveActor(g, m, Math.cos(g.time * 0.7 + m.id) * spd * 0.4 * dt, Math.sin(g.time * 0.5 + m.id) * spd * 0.4 * dt);
+}
+
 /** Giant strawberries: they roll. Fast. Straight at you, bouncing off the walls. */
 function strawberryTick(g, m, dt, spd) {
   if (!m.roll) { const c = nearestHostile(g, m, 'wild', 800); const n = c ? norm(c.x - m.x, c.y - m.y) : norm(g.rng() - 0.5, g.rng() - 0.5); m.roll = { x: n.x, y: n.y }; }
@@ -933,7 +991,7 @@ export function updateObjects(g, dt) {
         if (o.atkT > 0) break;
         const t = nearestHostile(g, o, 'crew', 320, true);
         if (!t) break;
-        o.a = angTo(o, t); o.atkT = 0.45 - 0.04 * o.lvl;
+        o.a = angTo(o, t); o.atkT = (0.45 - 0.04 * o.lvl) / (1 + 0.4 * (o.od || 0));
         fireBullet(g, { x: o.x, y: o.y, r: 10 }, o.a, { dmg: 7 + 3 * o.lvl, speed: 640, spread: 0.05, range: 340 }, 'crew', { owner: g.crew.find((c) => c.id === o.owner) });
         g.fx({ t: 'shot', x: o.x, y: o.y, a: o.a, w: 'turret' });
         break;

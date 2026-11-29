@@ -85,6 +85,29 @@ export function createRenderer(canvas) {
       case 'fling': parts.push({ fling: true, x: e.x, y: e.y, x2: e.x2, y2: e.y2, life: 0.5, max: 0.5, color: e.color }); break;
       case 'zap': light(e.x, e.y, 100, 0.9, '120,200,255', 0.15); for (let k = 0; k < 8; k++) parts.push(p(e.x, e.y, (R() - .5) * 220, (R() - .5) * 220, 0.3, '#80e0ff', 2)); break;
       case 'splash': parts.push({ ring: true, x: e.x, y: e.y, r: 8, R: 60, life: 0.4, max: 0.4, color: hexToRgb(e.color) }); break;
+      case 'sploosh': {
+        cam.shake = Math.min(8, cam.shake + 3);
+        for (let k = 0; k < 26; k++) { const a = (e.a || 0) + (R() - .5) * 2, s = 60 + R() * 260; parts.push(p(e.x, e.y, Math.cos(a) * s, Math.sin(a) * s, 0.5 + R() * 0.4, R() < .6 ? '#fff6ec' : R() < .5 ? '#f4b8c8' : '#f0d8a0', 3 + R() * 4)); }
+        parts.push({ ring: true, x: e.x, y: e.y, r: 10, R: 70, life: 0.4, max: 0.4, color: '255,240,235' });
+        texts.push(txt(e.x, e.y - 20, 'SPLOOSH!', '#fff0f4', 1.2, 14));
+        break;
+      }
+      case 'shatter': {
+        cam.shake = Math.min(10, cam.shake + 4);
+        for (let k = 0; k < 24; k++) { const a = R() * 7, s = 80 + R() * 280; parts.push(p(e.x, e.y - e.r * 0.4, Math.cos(a) * s, Math.sin(a) * s, 0.6 + R() * 0.5, R() < .4 ? 'rgba(255,255,255,.95)' : R() < .5 ? 'rgba(255,215,230,.9)' : e.color, 2 + R() * 3.5, true)); }
+        for (let k = 0; k < 16; k++) { const a = R() * 7, s = 40 + R() * 160; parts.push(p(e.x, e.y, Math.cos(a) * s, Math.sin(a) * s, 0.7, '#fff6ec', 4 + R() * 4)); }
+        light(e.x, e.y, 160, 0.6, '255,230,240', 0.15);
+        texts.push(txt(e.x, e.y - 30, 'CRASH!', '#ffd0e0', 1.3, 16));
+        break;
+      }
+      case 'hiss': for (let k = 0; k < 6; k++) parts.push(p(e.x + (R() - .5) * 16, e.y, (R() - .5) * 30, -50 - R() * 50, 0.9, 'rgba(235,235,245,.55)', 5 + R() * 3)); break;
+      case 'wave': parts.push({ ring: true, x: e.x, y: e.y, r: 12, R: e.r, life: 0.6, max: 0.6, color: '120,200,255' }); for (let k = 0; k < 30; k++) { const a = R() * 7, s = e.r * (1 + R()); parts.push(p(e.x, e.y, Math.cos(a) * s, Math.sin(a) * s, 0.5, R() < .5 ? '#a0d8ff' : '#e0f4ff', 4)); } break;
+      case 'nova': parts.push({ ring: true, x: e.x, y: e.y, r: 10, R: e.r, life: 0.5, max: 0.5, color: '190,240,255' }); light(e.x, e.y, e.r * 1.5, 0.7, '170,230,255', 0.3); for (let k = 0; k < 24; k++) { const a = R() * 7, s = e.r * 1.6 * R(); parts.push(p(e.x, e.y, Math.cos(a) * s, Math.sin(a) * s, 0.6, '#d8f4ff', 2.5)); } break;
+      case 'nuke': flash = 0.9; flashColor = '255,240,200'; cam.shake = Math.min(22, cam.shake + 16); light(e.x, e.y, 600, 1, '255,220,140', 0.8); parts.push({ ring: true, x: e.x, y: e.y, r: 20, R: 320, life: 0.9, max: 0.9, color: '255,230,160' }); texts.push(txt(e.x, e.y - 40, '☢ NUKE ☢', '#ffe080', 2, 22)); break;
+      case 'singularity': parts.push({ ring: true, x: e.x, y: e.y, r: e.r, R: 4, life: 0.45, max: 0.45, color: '180,120,255' }); light(e.x, e.y, e.r, 0.6, '160,100,255', 0.3); break;
+      case 'crow': parts.push(p(e.x, e.y, (e.x2 - e.x) * 3.2, (e.y2 - e.y) * 3.2, 0.3, '#151515', 5)); break;
+      case 'coconut': for (let k = 0; k < 8; k++) { const a = R() * 7, s = 60 + R() * 120; parts.push(p(e.x, e.y, Math.cos(a) * s, Math.sin(a) * s, 0.5, R() < .5 ? '#5a3a20' : '#f4f0e0', 3)); } break;
+      case 'secret': parts.push({ ring: true, x: e.x, y: e.y, r: 6, R: 90, life: 0.8, max: 0.8, color: '255,212,90' }); light(e.x, e.y, 220, 0.9, '255,212,90', 0.5); for (let k = 0; k < 20; k++) { const a = R() * 7, s = 80 + R() * 140; parts.push(p(e.x, e.y, Math.cos(a) * s, Math.sin(a) * s, 0.9, '#ffd45a', 3)); } break;
       case 'flame': light(e.x + Math.cos(e.a) * e.r * 0.6, e.y + Math.sin(e.a) * e.r * 0.6, 150, 0.8, '255,140,40', 0.12); for (let k = 0; k < 3; k++) { const a = e.a + (R() - .5) * 0.5, s = 200 + R() * 120; parts.push(p(e.x, e.y, Math.cos(a) * s, Math.sin(a) * s, e.r / s, R() < .5 ? '#ff8020' : '#ffd040', 5)); } break;
       case 'saw': if (e.hit) for (let k = 0; k < 2; k++) parts.push(p(e.x + Math.cos(e.a) * 30, e.y + Math.sin(e.a) * 30, (R() - .5) * 200, (R() - .5) * 200, 0.3, '#c02020', 2.5)); break;
       case 'claw': parts.push({ arc: true, x: e.x, y: e.y, a: R() * 6, r: 14, life: 0.12, max: 0.12, color: '#ff5050' }); break;
@@ -354,7 +377,9 @@ export function createRenderer(canvas) {
       // the raised rooms (observatory lounge, bridge): a platform up a few steps, stairs at every door
       if (room.owner === 'us' && (room.type === 'lounge' || room.type === 'bridge')) drawRaised(ctxs, g, room, ri);
       // furniture: the engine's turbine, the janitor's closet, bunk beds, the urchid's palms and pool
-      if (room.owner === 'us') drawRoomDecor(ctxs, room, t, room.type === 'quarters' ? { colors: g.crew.map((c) => shade(CLASSES[c.cls].color, -25)) } : {});
+      if (room.owner === 'us') drawRoomDecor(ctxs, room, t, room.type === 'quarters' ? { colors: g.crew.map((c) => shade(CLASSES[c.cls].color, -25)) } : room.type === 'vat' ? { water: (g.ship.water || 0) / (g.ship.waterMax || 1), amount: g.ship.water || 0 } : {});
+      // the fire hose reel on the wall
+      if (room.owner === 'us' && room.hose && !room.gone) drawHoseReel(ctxs, room.hose, g.crew.some((c) => c.hose === ri), t, me && Math.hypot(me.x - room.hose.x, me.y - room.hose.y) < 40);
       if (room.owner === 'us' && room.type === 'bridge') drawBridgeWindow(ctxs, g, room, t);
       // their flag, in its display room (a themed ship's is its game's colours and crew)
       if (room.type === 'display') drawDisplayRoom(ctxs, room, g.enemyShips?.find((s) => s.id === room.esId), t, TILE);
@@ -393,6 +418,8 @@ export function createRenderer(canvas) {
       if (o.x < vx0 || o.x > vx1 || o.y < vy0 || o.y > vy1) continue;
       drawObj(ctxs, o, g);
     }
+    // hoses being dragged around (under everyone's feet)
+    for (const c of g.crew) if (c.alive && c.hose != null && g.rooms[c.hose]?.hose) drawHoseLine(ctxs, g.rooms[c.hose].hose, c, t);
     // pickups
     for (const pk of g.pickups) {
       if (pk.x < vx0 || pk.x > vx1 || pk.y < vy0 || pk.y > vy1) continue;
@@ -457,6 +484,8 @@ export function createRenderer(canvas) {
 
     // projectiles
     for (const q of g.projs) drawProj(ctxs, q, t);
+    // fire hoses: the stream
+    for (const c of g.crew) if (c.alive && c.hosing > 0 && c.hoseA != null) drawStream(ctxs, c, t);
 
     // particles
     updateParticles(ctxs, dt);
@@ -1028,8 +1057,60 @@ export function createRenderer(canvas) {
     c.stroke();
   }
 
+  /** The hose reel on a room's wall: a red drum, coiled (or empty: someone's using it). */
+  function drawHoseReel(c, h, out, t, near) {
+    c.save(); c.translate(h.x, h.y);
+    if (h.side) c.rotate(h.side > 0 ? -Math.PI / 2 : Math.PI / 2);
+    c.fillStyle = '#3a3a40'; c.fillRect(-13, -7, 26, 5);                     // the wall bracket
+    c.fillStyle = '#b02020'; c.beginPath(); c.arc(0, 4, 11, 0, 7); c.fill();
+    c.strokeStyle = '#601010'; c.lineWidth = 1.5; c.stroke();
+    if (!out) { c.strokeStyle = '#e04040'; c.lineWidth = 2.5; for (const r of [8, 5]) { c.beginPath(); c.arc(0, 4, r, 0, 7); c.stroke(); }
+      c.fillStyle = '#d8b040'; c.fillRect(7, 8, 4, 9); c.fillStyle = '#a08020'; c.fillRect(6, 16, 6, 3); }   // the brass nozzle hanging off it
+    else { c.fillStyle = '#501010'; c.beginPath(); c.arc(0, 4, 4, 0, 7); c.fill(); }
+    c.fillStyle = '#e8e0d0'; c.beginPath(); c.arc(0, 4, 2, 0, 7); c.fill();
+    if (near && !out) { c.strokeStyle = `rgba(128,200,255,${0.5 + 0.4 * Math.sin(t * 6)})`; c.lineWidth = 2; c.beginPath(); c.arc(0, 4, 16, 0, 7); c.stroke(); }
+    c.restore();
+  }
+  /** A hose being dragged from its reel to whoever has it: a sagging red line. */
+  function drawHoseLine(c, h, a, t) {
+    const hx = a.x + Math.cos(a.facing || 0) * 10, hy = a.y + Math.sin(a.facing || 0) * 10;
+    const mx = (h.x + hx) / 2, my = (h.y + hy) / 2 + 24 + Math.sin(t * 3 + a.id) * 3;
+    c.save(); c.lineCap = 'round';
+    c.strokeStyle = '#4a0c0c'; c.lineWidth = 6; c.beginPath(); c.moveTo(h.x, h.y + 4); c.quadraticCurveTo(mx, my, hx, hy); c.stroke();
+    c.strokeStyle = '#c42828'; c.lineWidth = 4; c.stroke();
+    c.strokeStyle = 'rgba(255,160,160,.4)'; c.lineWidth = 1; c.stroke();
+    c.restore();
+  }
+  /** The jet of water out of a fire hose, fanning out, with spray where it lands. */
+  function drawStream(c, a, t) {
+    const ang = a.hoseA, R = a.hoseR || 120;
+    const x0 = a.x + Math.cos(ang) * 14, y0 = a.y + Math.sin(ang) * 14;
+    const x1 = a.x + Math.cos(ang) * R, y1 = a.y + Math.sin(ang) * R;
+    const nx = -Math.sin(ang), ny = Math.cos(ang);
+    c.save(); c.lineCap = 'round';
+    for (const [w, col] of [[10, 'rgba(150,200,255,.22)'], [6, 'rgba(190,225,255,.5)'], [2.5, 'rgba(240,250,255,.9)']]) {
+      c.strokeStyle = col; c.lineWidth = w; c.beginPath(); c.moveTo(x0, y0);
+      for (let k = 1; k <= 6; k++) { const f = k / 6, wob = Math.sin(t * 30 + k * 1.7 + a.id) * f * 4; c.lineTo(x0 + (x1 - x0) * f + nx * wob, y0 + (y1 - y0) * f + ny * wob); }
+      c.stroke();
+    }
+    c.restore();
+    if (Math.random() < 0.8) for (let k = 0; k < 2; k++) { const s = (Math.random() - 0.5) * 1.2; parts.push(p(x1, y1, Math.cos(ang + Math.PI + s) * (60 + Math.random() * 120), Math.sin(ang + Math.PI + s) * (60 + Math.random() * 120), 0.35, Math.random() < .5 ? '#d8ecff' : '#a8d0ff', 2.5 + Math.random() * 2)); }
+  }
+
   function drawObj(c, o, g) {
     switch (o.kind) {
+      case 'milk': { // spilt milkshake: a creamy puddle with a pink swirl, shrinking as it dries
+        const k = Math.max(0, 1 - o.t / o.life), r = o.r * (0.35 + 0.65 * k);
+        c.save(); c.globalAlpha = 0.5 + 0.4 * k;
+        c.fillStyle = '#f6ece4'; c.beginPath();
+        const pts = []; for (let i = 0; i < 9; i++) { const a = i / 9 * Math.PI * 2, v = 0.82 + 0.18 * Math.sin(i * 2.1 + o.seed); pts.push([o.x + Math.cos(a) * r * v, o.y + Math.sin(a) * r * v * 0.85]); }
+        const mid = (i) => { const A = pts[i % 9], B = pts[(i + 1) % 9]; return [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2]; };
+        c.moveTo(...mid(8)); for (let i = 0; i < 9; i++) c.quadraticCurveTo(pts[i][0], pts[i][1], ...mid(i));
+        c.closePath(); c.fill();
+        c.fillStyle = 'rgba(244,184,200,.6)'; c.beginPath(); c.ellipse(o.x - r * 0.2, o.y - r * 0.05, r * 0.45, r * 0.26, o.seed, 0, 7); c.fill();
+        c.fillStyle = 'rgba(255,255,255,.75)'; c.beginPath(); c.ellipse(o.x + r * 0.25, o.y - r * 0.25, r * 0.18, r * 0.09, 0.4, 0, 7); c.fill();
+        c.restore(); break;
+      }
       case 'mess': { c.fillStyle = o.sub === 'gore' ? 'rgba(110,20,20,.55)' : o.sub === 'ash' ? 'rgba(40,36,34,.7)' : 'rgba(110,80,45,.75)'; for (let k = 0; k < o.amt; k++) { c.beginPath(); c.arc(o.x + Math.sin(k * 2.3 + o.id) * 9, o.y + Math.cos(k * 1.7 + o.id) * 7, 6 + (k % 3), 0, 7); c.fill(); } break; }
       case 'vent': c.fillStyle = o.broken ? '#3a2020' : '#2a3a32'; c.fillRect(o.x - 9, o.y - 7, 18, 14); c.strokeStyle = '#5a7a6a'; c.lineWidth = 1; for (let k = -2; k <= 2; k++) { c.beginPath(); c.moveTo(o.x + k * 3.5, o.y - 6); c.lineTo(o.x + k * 3.5, o.y + 6); c.stroke(); } break;
       case 'turret': { // a proper sentry gun: tripod legs, armoured head, twin barrels, ammo box

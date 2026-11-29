@@ -60,6 +60,7 @@ export const ROOMS = {
   storage:  { name: 'Storage',           cls: null,         sys: 'storage',  hp: 90,  color: '#33302a', icon: 'crate' },
   quarters: { name: 'Crew Quarters',     cls: null,         sys: 'quarters', hp: 100, color: '#33283a', icon: 'bed', size: [2, 1] },
   power:    { name: 'Power Core',        cls: 'scientist',  sys: 'power',    hp: 120, color: '#2a3a24', icon: 'power' },
+  vat:      { name: 'Water Vat',         cls: null,         sys: 'vat',      hp: 100, color: '#203a4c', icon: 'vat' },       // feeds the fire hose in every room
   display:  { name: 'Display Room',      cls: null,         sys: 'display',  hp: 70,  color: '#3a2a3a', icon: 'flag' },   // (enemy ships: their flag hangs here)
   corridor: { name: 'Corridor',          cls: null,         sys: null,       hp: 60,  color: '#2b2521', icon: null },
 };
@@ -287,6 +288,80 @@ export const CLASS_UPGRADES = {
   slots:       [['More Reels', '+1 reel (bigger payouts)'], ['Heavier Frame', 'Roll crushes harder'], ['Lucky', 'Better odds']],
 };
 export const UPGRADE_BASE_COST = 40;
+// The secret menu: once all three of a class's tracks are at max stars, these show up. Each is a
+// big, silly, end-game power for that class, three stars deep, and they cost a LOT of XP.
+export const SECRET_MAX = 3;
+export const secretCost = (lvl) => 300 + 150 * lvl;   // 300, 450, 600 XP
+export const SECRET_UPGRADES = {
+  pilot: [
+    { id: 'ramjet', icon: '☄', name: 'Ram Plating', desc: 'Boulders you ram shatter on the drill nose: 35% / 65% / 100% of them never reach the hull.' },
+    { id: 'topgun', icon: '✈', name: 'Top Gun', desc: 'Your pistol fires 1 / 2 / 3 extra bullets in a spread.' },
+  ],
+  engineer: [
+    { id: 'nanobots', icon: '🦠', name: 'Nanobot Swarm', desc: 'Every system on the ship repairs itself (0.6% / 1.2% / 1.8% a second) while you are up.' },
+    { id: 'overdrive', icon: '⚙', name: 'Turret Overdrive', desc: '+2 turrets per star, and they fire 40% faster per star.' },
+  ],
+  urchid: [
+    { id: 'throne', icon: '👑', name: 'Golden Throne', desc: 'Boarders who walk into the lounge are so insulted they run for 3s, taking 15 / 30 / 45 damage a second.' },
+    { id: 'coconut', icon: '🥥', name: 'Coconut Mortar', desc: 'Lobs a coconut at the nearest enemy in sight every 2.5 / 1.8 / 1.2 s. Technically contributing.' },
+  ],
+  guard: [
+    { id: 'fortknox', icon: '🏦', name: 'Fort Knox', desc: 'Anything hostile in the vault gets zapped (40 / 80 / 120 a second) and stunned. The vault is a trap now.' },
+    { id: 'deadeye', icon: '🎯', name: 'Deadeye', desc: 'Every 5th / 4th / 3rd shot is a critical hit for 5x damage.' },
+  ],
+  chef: [
+    { id: 'michelin', icon: '⭐', name: 'Five-Star Kitchen', desc: 'Meals heal 50% / 100% / 150% more, and their buffs last 1.5x / 2x / 2.5x as long.' },
+    { id: 'flambe', icon: '🔥', name: 'Flambé', desc: 'Your knives set what they hit burning: 8 / 16 / 24 damage a second for 4 s.' },
+  ],
+  mrclean: [
+    { id: 'tsunami', icon: '🌊', name: 'Tsunami Mop', desc: 'Whirlwind throws a wave: every fire and milk puddle within 3 / 4.5 / 6 tiles is gone, and enemies go flying.' },
+    { id: 'aura', icon: '✨', name: 'Spotless Aura', desc: 'Crew within 4 tiles heal 1.5 / 3 / 4.5 HP a second, and fires near you die down on their own.' },
+  ],
+  missiletech: [
+    { id: 'cluster', icon: '💥', name: 'Cluster Warheads', desc: 'Every D-missile splits: 1 / 2 / 3 more rooms on their ship take half the hit.' },
+    { id: 'nuke', icon: '☢', name: 'Tactical Nuke', desc: 'Every 5th / 4th / 3rd missile is a nuke: triple damage, and the room goes up in flames.' },
+  ],
+  commando: [
+    { id: 'airstrike', icon: '🛩', name: 'Air Strike', desc: 'Grenades and TNT call in 2 / 4 / 6 more blasts around where they go off.' },
+    { id: 'rambo', icon: '💪', name: 'Rambo', desc: 'Below half health: +40% / 80% / 120% fire rate, and 15% / 30% / 45% less damage taken.' },
+  ],
+  farmer: [
+    { id: 'pumpkin', icon: '🎃', name: 'Giant Pumpkins', desc: 'Every harvest gives 1 / 2 / 3 extra crops and heals everyone aboard 15 / 30 / 45.' },
+    { id: 'crowking', icon: '🐦', name: 'Crow King', desc: 'A murder of crows circles you and pecks the nearest enemy: 10 / 20 / 30 damage a second.' },
+  ],
+  scientist: [
+    { id: 'singularity', icon: '🌀', name: 'Singularity Jar', desc: 'Explosive jars suck in every enemy within 3 / 4 / 5 tiles before they blow, and hit 50% harder.' },
+    { id: 'eureka', icon: '💡', name: 'Eureka!', desc: 'Research runs 1.5x / 2x / 3x as fast.' },
+  ],
+  dog: [
+    { id: 'cerberus', icon: '🐕', name: 'Cerberus', desc: 'Three heads, three bites: every bite hits 1 / 2 / 3 extra times.' },
+    { id: 'goodboy', icon: '🦴', name: 'Good Boy', desc: 'Drags downed crew within 5 tiles back onto their feet (once every 45 / 30 / 15 s).' },
+  ],
+  chameleon: [
+    { id: 'assassin', icon: '🗡', name: 'Assassinate', desc: 'A hit from cloak kills anything under 50% / 75% / 100% health outright (bosses take 4x instead).' },
+    { id: 'venom', icon: '☠', name: 'Venom Tongue', desc: 'Your hits poison: 6 / 12 / 18 damage a second for 5 s.' },
+  ],
+  trainer: [
+    { id: 'legend', icon: '🐉', name: 'Legendary Team', desc: 'Your monsters get +60% / 120% / 180% health and damage.' },
+    { id: 'masterball', icon: '🔮', name: 'Master Cube', desc: 'Capture anything under 60% / 85% / 100% health.' },
+  ],
+  jorbal: [
+    { id: 'megapop', icon: '💥', name: 'Mega Pop', desc: 'Popped bubbles blow up: 30 / 60 / 90 damage around them.' },
+    { id: 'ward', icon: '🫧', name: 'Bubble Ward', desc: 'Crew within 5 tiles get a bubble that eats the next hit. It grows back every 12 / 9 / 6 s.' },
+  ],
+  vaelift: [
+    { id: 'zero', icon: '❄', name: 'Absolute Zero', desc: 'Every 10 / 8 / 6 s a frost nova freezes every enemy within 4 tiles for 1.5 s and hits them for 30.' },
+    { id: 'phasewalker', icon: '🌌', name: 'Phase Walker', desc: 'Phase lasts 50% / 100% / 150% longer, and running out inside a wall pops you out instead of killing you.' },
+  ],
+  agent: [
+    { id: 'license', icon: '🍸', name: 'Licence to Kill', desc: 'Your marked targets take +100% / 200% / 300% damage from everyone.' },
+    { id: 'goldengun', icon: '🔫', name: 'Golden Gun', desc: 'Every 6th / 5th / 4th PPK shot is golden: 8x damage.' },
+  ],
+  slots: [
+    { id: 'jackpot', icon: '💎', name: 'Progressive Jackpot', desc: 'Every win also rains 3 / 6 / 9 gems across the ship.' },
+    { id: 'highroller', icon: '🎲', name: 'High Roller', desc: 'Coin shots are free 33% / 66% / 100% of the time, and hit 30% harder per star.' },
+  ],
+};
 // The health tree: everyone has it, next to their class stars, for when you need to be tankier.
 // Vitality first; Thick Skin opens at Vitality 2 and Second Wind at Vitality 4. Its stars are paid
 // for with the same XP, on their own price ladder (buying health never makes class stars dearer).
@@ -312,12 +387,28 @@ export const SHIP_UPGRADES = {
   drill:   { name: 'Drill Bits',       cost: 70,  desc: 'Faster descent' },
   feeders: { name: 'Auto-Feeders',     cost: 60,  desc: 'More pickups rain down' },
   tank:    { name: 'Fuel Tank',        cost: 50,  desc: '+40 max fuel' },
+  vat:     { name: 'Bigger Water Vat', cost: 55,  desc: '+120 water in the vat (the hoses run on it)' },
+  pump:    { name: 'Hose Pump',        cost: 65,  desc: 'The hoses spray harder and reach further' },
 };
 
 // ---------------------------------------------------------------------------
 // Power. The ship has a bank of power cells (more with each Power Core room). The scientist routes them;
 // without one aboard they're spread out automatically. Allocated power is constant: it never runs out,
 // but a system with no cells can't run its extras.
+// Water: the vat feeds a fire hose on the wall of every room. Spraying drains it; ports sell more, but
+// only ever ration it out up to two-thirds of the vat (a bigger vat is how you carry more).
+export const WATER = {
+  base: 240, perVat: 120,        // vat size
+  flow: 16, flowPer: 5,          // water a second while spraying (Hose Pump: more)
+  range: 150, rangePer: 30,      // how far the stream reaches (px)
+  douse: 3.2,                    // how fast the stream kills a fire (an extinguisher: 0.6)
+  hoseLen: 9 * 32,               // how far you can drag a hose from its reel
+  kick: 95, kickPer: 15,         // the kickback (it's a firehose)
+  price: 0.6, ration: 2 / 3,     // coins a unit at ports, and how full they'll fill it
+};
+// Spilt milk (from the milkshake monsters): it puts fires out, hurts whoever stands in it, and dries up.
+export const MILK = { life: 22, dps: 6, r: 26 };
+
 export const POWER_BASE = 5;
 export const POWER_PER_CORE = 3;
 export const POWER_SYS = {
@@ -471,6 +562,7 @@ export const EVENT_CREATURES = [
   { id: 'tentacle',   name: 'Tentacle Thing', body: 'squid',   color: '#6a2a6a', eye: '#f0ff60', size: 1.5, hp: 120, speed: 90,  dmg: 1.4, weapon: 'harpoon' },
   { id: 'burrower',   name: 'Burrowing Worm', body: 'worm',    color: '#c08070', eye: '#101010', size: 1.7, hp: 220, speed: 110, dmg: 1.6, weapon: 'drill' },
   { id: 'strawberry', name: 'Giant Strawberry', body: 'berry', color: '#e02840', eye: '#fff0a0', size: 1.6, hp: 90,  speed: 210, dmg: 1.3, weapon: 'claws' },
+  { id: 'milkshake',  name: 'Giant Milkshake', body: 'shake',  color: '#f4b8c8', eye: '#3a2020', size: 1.9, hp: 170, speed: 70,  dmg: 1.1, weapon: 'club', armor: 0.15 },
   { id: 'virus',      name: 'Screaming Virus', body: 'virus',  color: '#90e040', eye: '#ff2020', size: 0.7, hp: 14,  speed: 120, dmg: 0.6, weapon: 'claws' },
 ];
 // The monster trainer never starts empty-handed: pick one of these when you sign on.
@@ -514,6 +606,7 @@ export const EVENTS = {
   virus:      { good: false, name: 'Virus outbreak',      text: 'Something in the storage hold is screaming. And multiplying. Kill it before it fills the room!' },
   rocks:      { good: false, name: 'Rock monsters',       text: 'Rock monsters shoulder in through the hull. Slow, all health, all punch.' },
   tentacles:  { good: false, name: 'Tentacles',           text: 'Tentacles. Through the walls. Why is it always tentacles.' },
+  milkshakes: { good: false, name: 'Milkshake monsters',  text: 'GIANT MILKSHAKES waddle in through the hull. They tip over and slosh ice cream everywhere: it puts fires out, but standing in it HURTS. Smash them!' },
   worms:      { good: false, name: 'Burrowing worms',     text: 'Burrowing worms are tunnelling in and out of the ship, eating holes everywhere. Kill them before the dirt (and worse) pours in!' },
 };
 export const DISTRESS_LINES = ['Help them (could be a trap)', 'Leave them (keep digging)'];

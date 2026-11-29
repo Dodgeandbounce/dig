@@ -3,9 +3,11 @@
 import {
   CLASSES, ABILITIES, WEAPONS, CLASS_UPGRADES, UPGRADE_BASE_COST, SHIP_UPGRADES, BUYABLE_ROOMS, ROOMS, RECIPES, RESEARCH,
   NODE_TYPES, KM_PER_LEVEL, LEVELS, FOODS, SHIP_UP_MAX, CLASS_UP_MAX, xpCost, POWER_SYS, SHIP_GUNS, roomSize, SHIP_COLS, SHIP_ROWS,
-  TILE, SLOT_W, SLOT_H, STARTER_MONSTERS, FURNITURE, FURNITURE_SPOTS, HEALTH_TREE, HEALTH_UP_MAX, HEALTH_VIT, HEALTH_THICK, HEALTH_MEND,
+  TILE, SLOT_W, SLOT_H, STARTER_MONSTERS, FURNITURE, FURNITURE_SPOTS, HEALTH_TREE, HEALTH_UP_MAX, HEALTH_VIT, HEALTH_THICK, HEALTH_MEND, WATER, SECRET_UPGRADES, SECRET_MAX, secretCost,
 } from '../shared/sim/data.js';
 import { interactTarget, DASH_COST, fixKey, healthOpen } from '../shared/sim/classes.js';
+import { secretOpen } from '../shared/sim/secrets.js';
+import { hoseFlow, hoseRange } from '../shared/sim/water.js';
 import { speedFactor } from '../shared/sim/pilot.js';
 import { gunPeriod, ROUTE_AFK } from '../shared/sim/game.js';
 import { drawMob, drawCrew } from './sprites.js';
@@ -25,6 +27,7 @@ export function createUI(root, api) {
         <div class="g-meter hull"><span>HULL</span><div><i></i></div><em></em></div>
         <div class="g-score" title="Score so far"><span>SCORE</span><b></b></div>
         <div class="g-meter fuel"><span>FUEL</span><div><i></i></div><em></em></div>
+        <div class="g-meter water" title="Water in the vat (the fire hoses run on it)"><span>WATER</span><div><i></i></div><em></em></div>
         <div class="g-pips" title="Bubble defense"></div>
       </div>
       <div class="g-res"></div>
@@ -116,6 +119,7 @@ export function createUI(root, api) {
     setMeter('.hull', s.hull, s.hullMax, s.hull < s.hullMax * 0.3 ? 'bad' : '');
     $('.g-score b').textContent = g.finalScore().toLocaleString();
     setMeter('.fuel', s.fuel, s.fuelMax, s.fuel < 25 ? 'bad' : '');
+    setMeter('.water', s.water || 0, s.waterMax || 1, (s.water || 0) < (s.waterMax || 1) * 0.2 ? 'bad' : '');
     $('.g-pips').innerHTML = Array.from({ length: s.bubbleMax }, (_, k) => `<i class="${k < s.bubble ? 'on' : ''}"></i>`).join('') + '<small>bubble</small>';
     const pu = Object.values(s.power?.alloc || {}).reduce((a, b) => a + b, 0);
     $('.g-res').innerHTML = `<span title="Gems in the vault (and what they're worth)">💎 ${s.gems}/${s.gemCap} <small>(${s.gemValue || 0})</small></span><span title="Scrap (repairs, gadgets, missiles)">⚙ ${Math.floor(s.scrap)}</span><span title="D-missiles">🚀 ${s.missiles}/${s.missilesMax}</span><span title="Power cells in use / total">⚡ ${pu}/${s.power?.cells ?? 0}</span>` +
@@ -463,6 +467,8 @@ export function createUI(root, api) {
       body = `<div class="grid2">
         <div class="item"><b>💎 Sell gems</b><span>${s.gems} gems × ${P.gemPrice} = ${s.gems * P.gemPrice}, split between ${g.crew.length} crew</span>${btn('Sell all', { t: 'sell' }, s.gems > 0)}</div>
         <div class="item"><b>⛽ Fuel</b><span>${fuelNeed} needed · ${P.fuelPrice}/unit</span>${btn(`Fill up (${Math.ceil(fuelNeed * P.fuelPrice)})`, { t: 'buyFuel' }, fuelNeed > 0 && me.wallet >= 1)}</div>
+        ${(() => { const cap = Math.floor(s.waterMax * WATER.ration), need = Math.max(0, cap - Math.floor(s.water || 0)), price = P.waterPrice || WATER.price;
+          return `<div class="item"><b>💧 Water</b><span>${Math.floor(s.water || 0)}/${s.waterMax} in the vat · ${price}/unit · the port only rations it up to two-thirds (${cap})</span>${btn(need ? `Top up ${need} (${Math.ceil(need * price)})` : 'Rationed: full enough', { t: 'buyWater' }, need > 0 && me.wallet >= price)}</div>`; })()}
         <div class="item"><b>🛠 Hull patch</b><span>${hullNeed} hull missing · 1 per 2 hull</span>${btn(`Patch (${Math.ceil(hullNeed / 2)})`, { t: 'repairHull' }, hullNeed > 0 && me.wallet >= 1)}</div>
         <div class="item"><b>🔧 Dock crew</b><span>Fix every system, door, wall and breach</span>${btn('Fix all (40)', { t: 'fixAll' }, me.wallet >= 40)}</div>
         ${P.shop ? `<div class="item"><b>🚀 D-missile</b><span>${s.missiles}/${s.missilesMax} in the rack</span>${btn('Buy (25)', { t: 'buyMissile' }, me.wallet >= 25 && s.missiles < s.missilesMax)}</div>
@@ -535,7 +541,21 @@ export function createUI(root, api) {
       <div class="grid2">${ups.map(([name, desc], k) => { const lvl = me.upgrades[k]; const cost = xpCost(lvl);
         return `<div class="item"><b>${name} <small>${'★'.repeat(lvl)}${'☆'.repeat(CLASS_UP_MAX - lvl)}</small></b><span>${desc}</span>${lvl >= CLASS_UP_MAX ? '<em>MAX</em>' : `<button ${xp >= cost ? '' : 'disabled'} data-act='${JSON.stringify({ t: 'classUpgrade', track: k })}'>★ for ${cost} XP</button>`}</div>`; }).join('')}</div>
       ${healthTreeHtml(me, xp)}
+      ${secretHtml(me, xp)}
       <div class="row end"><button data-act='{"close":1}'>Done</button></div>`;
+  }
+  /** The secret menu: it only shows up once every class star is maxed. */
+  function secretHtml(me, xp) {
+    const defs = SECRET_UPGRADES[me.cls] || [];
+    if (!defs.length) return '';
+    if (!secretOpen(me)) {
+      const left = me.upgrades.reduce((a, u) => a + Math.max(0, CLASS_UP_MAX - u), 0);
+      return `<p class="secret-locked muted">🔒 ??? <small>(${left} more class star${left === 1 ? '' : 's'} to go)</small></p>`;
+    }
+    return `<div class="secret"><h3>✦ Secret upgrades ✦ <small>you maxed out. These are not normal.</small></h3><div class="grid2">${defs.map((d) => {
+      const lvl = me.secret?.[d.id] || 0, cost = secretCost(lvl);
+      return `<div class="item"><b>${d.icon} ${d.name} <small>${'✦'.repeat(lvl)}${'✧'.repeat(SECRET_MAX - lvl)}</small></b><span>${esc(d.desc)}</span>${lvl >= SECRET_MAX ? '<em>MAX</em>'
+        : `<button ${xp >= cost ? '' : 'disabled'} data-act='${JSON.stringify({ t: 'secretUpgrade', id: d.id })}'>✦ for ${cost} XP</button>`}</div>`; }).join('')}</div></div>`;
   }
   /** The health tree: Vitality, then Thick Skin and Second Wind branching off it. */
   function healthTreeHtml(me, xp) {
@@ -693,6 +713,8 @@ export function createUI(root, api) {
     if (d.panel !== 'vents' && notMine && !['helm', 'weapons', 'vault', 'casino', 'lounge', 'lab'].includes(d.panel)) return head(room.name, `This is ${owner.name}'s station.`) + sysLine + `<p class="muted">${esc(owner.blurb)}</p>` + close;
     switch (d.panel) {
       case 'vents': return ventMapHtml(g, me, d);
+      case 'vat': return head('Water Vat', 'Feeds the fire hose on the wall of every room. Grab one (E), hold the mouse to spray: it knocks fires out fast, washes spilt milk away and shoves boarders back. Mind the kickback.') + sysLine
+        + `<p>💧 ${Math.floor(s.water || 0)} / ${s.waterMax} · ${hoseFlow(s)} a second while spraying · reaches ${Math.round(hoseRange(s) / TILE)} tiles</p><p class="muted">Ports sell water, but only fill the vat to two-thirds. Buy a Bigger Water Vat (ship upgrades) to carry more, and a Hose Pump for a harder, longer stream.</p>` + close;
       case 'power': return head('Power Core', 'Each running Power Core adds 3 cells to the bank. The scientist routes them at the lab.') + sysLine + `<p>Cells: ${s.power.cells}</p>` + close;
       case 'helm':
         if (g.phase === 'descent' && me.cls === 'pilot') return head('The Helm', 'Steer through the tunnel toward the light. Rocks and creatures hurt; gem veins and fuel pockets pay.') + sysLine + `<div class="row">${btn('Take the helm', { t: 'helm', on: true })}</div>` + close;

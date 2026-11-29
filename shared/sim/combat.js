@@ -2,6 +2,8 @@
 import { T, TILE, TILE_HP, WEAPONS, ENEMY_WEAPONS, CLASSES, SLOT_W, SLOT_H, BULLET_SLOW, GEMS, GEM_ORDER, MAP_W, MAP_H, CLASS_UP_MAX, xpCost, CANDY, DEATH_LINES, HEALTH_THICK } from './data.js';
 import { idx, inMap, rw, rh, roomCenter } from './grid.js';
 import { clamp, norm, dist, dist2, angTo, angDiff, uid } from './util.js';
+import { secretHit, onExplode, singularity, megaPop, sec } from './secrets.js';
+import { spillMilk } from './water.js';
 
 // ---------------------------------------------------------------------------
 // experience: doing your job earns XP (blue "+xp" pops up now and then so you know it counted)
@@ -131,6 +133,8 @@ export function damage(g, t, amt, src = {}) {
     t.stunT = Math.max(t.stunT || 0, 0.8);
   }
   if (t.team === 'crew' && g.storyMode && !t.isMonster) return 0;
+  amt = secretHit(g, t, amt, src);
+  if (!(amt > 0)) return 0;
   let mul = 1;
   mul += stat(t, 'armor') < 0 ? -stat(t, 'armor') : 0;
   if (t.acidT > 0) mul += 0.3;
@@ -156,7 +160,7 @@ export function downCrew(g, c, how) {
   if (c.cls === 'urchid') { c.hp = 1; return; }
   c.alive = false; c.hp = 0;
   c.downT = (g.ship.research.has('autodoc') ? 6 : 10) * (g.ship.rooms?.quarters ? 0.8 : 1);
-  c.riding = null; c.cloaked = false; c.phased = false; c.disguise = null;
+  c.riding = null; c.cloaked = false; c.phased = false; c.disguise = null; c.hose = null; c.hosing = 0; c.ward = 0;
   // everybody goes out in character, flipping over with their tongue out, and nobody believes it
   c.deadT = 0; c.dieSeed = g.rng.int(0, 999);
   const line = how || g.rng.pick(DEATH_LINES[c.cls] || ['No way. NO WAY.']);
@@ -206,6 +210,10 @@ export function killMob(g, m, src = {}) {
   // the mark is down (by the agent or not): a new secret report comes in with the next target
   if (m.marked) { m.marked = false; g.nextMark?.(); }
   // carrying our gems? they spill out
+  if (m.event === 'milkshake') {
+    for (let k = 0; k < 6; k++) { const a = k / 6 * Math.PI * 2 + g.rng() * 0.6, d = 10 + g.rng() * m.r * 1.6; spillMilk(g, m.x + Math.cos(a) * d, m.y + Math.sin(a) * d, 22 + g.rng() * 14); }
+    g.fx({ t: 'shatter', x: m.x, y: m.y, r: m.r, color: g.roster[m.type].color });
+  }
   if (m.event === 'strawberry') { for (let k = 0; k < 3; k++) dropPickup(g, m.x + g.rng.range(-20, 20), m.y + g.rng.range(-20, 20), 'crop', 1); g.fx({ t: 'splat', x: m.x, y: m.y }); }
   // drops
   if (m.carryGems) { const p = dropPickup(g, m.x, m.y, 'gem', m.carryGems); p.val = m.carryVal; }
@@ -215,7 +223,7 @@ export function killMob(g, m, src = {}) {
   if (src.kind === 'crush') { for (let i = 0; i < 6; i++) dropPickup(g, m.x + g.rng.range(-20, 20), m.y + g.rng.range(-20, 20), 'coin', 2); g.fx({ t: 'coins', x: m.x, y: m.y }); }
   else if (g.rng.chance(0.35)) { if (g.rng.chance(0.6)) dropPickup(g, m.x, m.y, 'gem', 1, gemType(g)); else dropPickup(g, m.x, m.y, 'ore', 1 + type.tier); }
   if (src.kind === 'jorbal') { dropPickup(g, m.x2 ?? m.x, m.y2 ?? m.y, 'food', 1, g.rng.pick(['grub', 'shroom', 'fish', 'spice'])); }
-  addMess(g, m.x, m.y, 'gore', 1);
+  if (m.event !== 'milkshake') addMess(g, m.x, m.y, 'gore', 1);
   // every species has its own strange death yell (voice: a number the sound engine turns into a cry)
   g.fx({ t: 'die', x: m.x, y: m.y, color: type.color, size: m.r, voice: voiceOf(type), big: m.r > 22, th: m.theme });
   if (m.boss) g.bossDied();
@@ -302,6 +310,7 @@ export function fireBullet(g, a, ang, w, team, extra = {}) {
 
 export function explode(g, x, y, radius, dmg, team, owner, opts = {}) {
   g.fx({ t: 'boom', x, y, r: radius });
+  if (team === 'crew') onExplode(g, x, y, radius, dmg, owner, opts.kind);
   const targets = team === 'crew' ? g.mobs.filter((m) => m.alive && m.team === 'enemy') : hostiles(g, team);
   for (const t of targets) {
     const d = Math.hypot(t.x - x, t.y - y);
@@ -504,10 +513,11 @@ export function updateProjectiles(g, dt) {
 }
 
 function landLob(g, p) {
+  if (p.kind === 'lob' && p.sub === 'coconut') { explode(g, p.x, p.y, p.radius || 40, p.dmg, 'crew', p.owner, { kind: 'coconut' }); g.fx({ t: 'coconut', x: p.x, y: p.y }); return; }
   if (p.kind === 'bomb') { explode(g, p.x, p.y, p.radius || 60, p.dmg, p.team || 'enemy', p.owner, { wallDmg: p.dmg * 1.6, hull: false }); return; }
   if (p.kind === 'jar') {
     const pot = 1 + 0.3 * (p.owner?.upgrades?.[1] || 0);
-    if (p.jar === 'explosive') { explode(g, p.x, p.y, 70, 38 * pot, 'crew', p.owner, { kind: 'jar' }); return; }
+    if (p.jar === 'explosive') { const sm = singularity(g, p); explode(g, p.x, p.y, 70, 38 * pot * sm, 'crew', p.owner, { kind: 'jar' }); return; }
     g.objs.push({ id: uid(), kind: 'cloud', sub: p.jar, x: p.x, y: p.y, r: 62, t: 4.5, pot, owner: p.owner });
     g.fx({ t: 'splash', x: p.x, y: p.y, color: p.jar === 'acid' ? '#c0f040' : '#a050e0' });
   }
@@ -552,7 +562,7 @@ export function isBehind(a, t) {
 // capture cube (Monster Trainer)
 function tryCapture(g, p, t) {
   const owner = p.owner;
-  const thr = (owner.upgrades[2] || 0) > 0 ? 0.5 : 0.35;
+  const thr = Math.max((owner.upgrades[2] || 0) > 0 ? 0.5 : 0.35, [0, 0.6, 0.85, 1.01][sec(owner, 'masterball')]);
   const type = g.roster[t.type];
   if (t.boss || t.hoarder) { g.fx({ t: 'text', x: t.x, y: t.y - 20, text: 'too big!', color: '#fff' }); return; }
   if (owner.monsters.find((m) => m.type === t.type)) { g.fx({ t: 'text', x: t.x, y: t.y - 20, text: 'already have one', color: '#ccc' }); return; }
@@ -702,6 +712,7 @@ export function popBubble(g, p, byJorbal, chain = { n: 0, start: null }) {
   chain.n++;
   g.fx({ t: 'pop', x: p.x, y: p.y, r: p.r });
   for (const c of g.crew) if (c.riding === p) c.riding = null;
+  if (chain.start?.cls === 'jorbal') megaPop(g, p, chain.start);
   const e = p.trapped;
   if (e && e.alive) {
     e.trapped = null;
