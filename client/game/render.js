@@ -106,6 +106,12 @@ export function createRenderer(canvas) {
       case 'rammed': cam.shake = 26; flash = 0.7; flashColor = '255,200,140'; texts.push(txt(e.x, e.y - 40, '💥 RAMMED!', '#ffd0a0', 2, 24)); for (let k = 0; k < 40; k++) { const a = R() * 7, s = 80 + R() * 260; parts.push(p(e.x, e.y, Math.cos(a) * s, Math.sin(a) * s, 0.9, R() < .5 ? '#6a4a30' : '#9a9aa0', 4 + R() * 3, true)); } break;
       case 'motherload': flash = 0.4; flashColor = '255,230,140'; break;
       case 'help': parts.push({ ring: true, x: e.x, y: e.y, r: 10, R: 120, life: 0.8, max: 0.8, color: '255,80,80' }); texts.push(txt(e.x, e.y - 40, '🆘 HELP!', '#ff8080', 1.6, 18)); break;
+      case 'squid': cam.shake = 22; flash = 0.5; flashColor = '200,60,140'; texts.push(txt(e.x, e.y - 60, '🦑 GIANT SQUID!', '#ff90c0', 2.2, 26)); break;
+      case 'slam': cam.shake = Math.min(18, cam.shake + (e.big ? 9 : 5)); parts.push({ ring: true, x: e.x, y: e.y, r: 10, R: e.big ? 110 : 80, life: 0.5, max: 0.5, color: '220,90,160' }); for (let k = 0; k < (e.big ? 22 : 10); k++) { const a = R() * 7, s = 60 + R() * 200; parts.push(p(e.x, e.y, Math.cos(a) * s, Math.sin(a) * s, 0.6, R() < .5 ? '#6a5a50' : '#a04a7a', 3 + R() * 3, true)); } if (e.big) texts.push(txt(e.x, e.y - 30, 'SLAM!', '#ffb0d0', 1.1, 16)); break;
+      case 'retract': for (let k = 0; k < 8; k++) parts.push(p(e.x, e.y, (R() - .5) * 60, -60 - R() * 80, 0.6, '#8a2a5a', 4)); break;
+      case 'squidgold': light(e.x, e.y, 400, 1, '255,216,74', 0.8); texts.push(txt(e.x, e.y - 80, '✨ IMMUNE ✨', '#ffd84a', 1.6, 18)); break;
+      case 'squidhit': texts.push(txt(e.x, e.y, `-${e.dmg}`, '#ffb0d0', 0.8, 13)); break;
+      case 'squiddie': cam.shake = 30; flash = 0.8; flashColor = '255,180,220'; parts.push({ ring: true, x: e.x, y: e.y, r: 20, R: 400, life: 1, max: 1, color: '255,150,200' }); texts.push(txt(e.x, e.y - 60, '🦑 SQUID DEFEATED!', '#ffe0f0', 2.4, 24)); break;
       case 'roomclean': { const r = g?.rooms?.[e.room]; if (r) halos.push({ x0: r.x0 * TILE, y0: r.y0 * TILE, w: rw(r) * TILE, h: rh(r) * TILE, life: 1.8, max: 1.8 }); light(e.x, e.y, 260, 1, '120,200,255', 0.6); texts.push(txt(e.x, e.y - 20, '✨ SPOTLESS ✨', '#bfe8ff', 1.6, 15)); break; }
       case 'blessing': blessGlow = 1; flash = 0.8; flashColor = '120,190,255'; if (g?.box) { const B = g.box; for (let k = 0; k < 90; k++) parts.push(p((B.x0 + R() * (B.x1 - B.x0)) * TILE, (B.y0 + R() * (B.y1 - B.y0)) * TILE, (R() - .5) * 40, -60 - R() * 120, 1.6 + R(), R() < .5 ? '#bfe8ff' : '#ffffff', 3)); } break;
       case 'splash': for (let k = 0; k < (e.small ? 4 : 12); k++) { const a = -Math.PI / 2 + (R() - .5) * 2.4, s = 50 + R() * (e.small ? 60 : 140); parts.push(p(e.x, e.y, Math.cos(a) * s, Math.sin(a) * s, 0.5, R() < .5 ? '#bfe8ff' : '#ffffff', 2.5, true)); } break;
@@ -274,6 +280,7 @@ export function createRenderer(canvas) {
     debris.update(dt, g, { cx: cam.x, cy: cam.y, w: vx1 - vx0, h: vy1 - vy0 }, { x: dirX, y: dirY }, spd, moving && !g.island);
     debris.drawBack(ctxs, g.tier || 0);
     drawApproaching(ctxs, g);
+    if (g.squid) drawSquid(ctxs, g);
     // drills: ours on the front of the ship (pointing the way we're digging), theirs pointing at us
     drillSpin += dt * (moving ? (g.descent?.boost ? 14 : 9) : 0.6);
     if (g.box) drawShipDrill(ctxs, g, moving);
@@ -291,84 +298,7 @@ export function createRenderer(canvas) {
     const tx0 = Math.max(0, Math.floor(vx0 / TILE)), ty0 = Math.max(0, Math.floor(vy0 / TILE));
     const tx1 = Math.min(MAP_W - 1, Math.floor(vx1 / TILE)), ty1 = Math.min(MAP_H - 1, Math.floor(vy1 / TILE));
     const G = g.grid;
-    // a little depth: walls get a darker face where they drop down to the floor, and floors are
-    // shadowed under the wall above and to the left
-    const tall = (tt) => tt === T.WALL || tt === T.HULL || tt === T.DEBRIS;
-    const wallFace = (x, y, px, py, col) => {
-      const below = G.get(x, y + 1);
-      if (below === T.FLOOR || below === T.RUBBLE || below === T.TUNNEL) {
-        ctxs.fillStyle = col; ctxs.fillRect(px, py + TILE - 11, TILE, 11);
-        ctxs.fillStyle = 'rgba(255,255,255,.08)'; ctxs.fillRect(px, py + TILE - 11, TILE, 1.5);
-      }
-    };
-    const floorShade = (x, y, px, py) => {
-      if (tall(G.get(x, y - 1))) { ctxs.fillStyle = 'rgba(0,0,0,.32)'; ctxs.fillRect(px, py, TILE, 6); ctxs.fillStyle = 'rgba(0,0,0,.14)'; ctxs.fillRect(px, py + 6, TILE, 7); }
-      if (tall(G.get(x - 1, y))) { ctxs.fillStyle = 'rgba(0,0,0,.22)'; ctxs.fillRect(px, py, 6, TILE); }
-    };
-    for (let y = ty0; y <= ty1; y++) for (let x = tx0; x <= tx1; x++) {
-      const i = idx(x, y);
-      const tt = G.tiles[i];
-      if (tt === T.VOID) continue;
-      const px = x * TILE, py = y * TILE;
-      const ri = G.room[i];
-      switch (tt) {
-        case T.FLOOR: {
-          const room = ri >= 0 ? g.rooms[ri] : null;
-          if (!room) { // the walkway around the ship: steel grating
-            ctxs.fillStyle = '#2c2a27'; ctxs.fillRect(px, py, TILE, TILE);
-            ctxs.fillStyle = '#3a3733';
-            for (let k = 2; k < TILE; k += 6) ctxs.fillRect(px + k, py + 2, 3, TILE - 4);
-            ctxs.fillStyle = 'rgba(0,0,0,.35)'; ctxs.fillRect(px, py + TILE - 2, TILE, 2);
-            floorShade(x, y, px, py);
-            break;
-          }
-          const base = room ? (ROOMS[room.type]?.color || (room.owner === 'them' ? '#3a2a2a' : '#333')) : '#333';
-          ctxs.fillStyle = (x + y) & 1 ? base : shade(base, 8);
-          ctxs.fillRect(px, py, TILE, TILE);
-          if (room?.owner === 'them') { ctxs.fillStyle = 'rgba(120,0,0,.12)'; ctxs.fillRect(px, py, TILE, TILE); }
-          floorShade(x, y, px, py);
-          break;
-        }
-        case T.WALL: ctxs.fillStyle = '#5c5650'; ctxs.fillRect(px, py, TILE, TILE); ctxs.fillStyle = '#6e6862'; ctxs.fillRect(px, py, TILE, 5); wallFace(x, y, px, py, '#3d3934'); dmgCracks(ctxs, px, py, G.hp[i] / 90); break;
-        case T.HULL: ctxs.fillStyle = '#48443f'; ctxs.fillRect(px, py, TILE, TILE); ctxs.fillStyle = '#5a5650'; ctxs.fillRect(px + 2, py + 2, TILE - 4, TILE - 4); ctxs.fillStyle = '#2e2a26'; ctxs.fillRect(px + 5, py + 5, 3, 3); ctxs.fillRect(px + TILE - 8, py + TILE - 8, 3, 3); wallFace(x, y, px, py, '#33302c'); if (G.hp[i] < 140) dmgCracks(ctxs, px, py, G.hp[i] / 140); break;
-        case T.DOOR: drawDoor(ctxs, g, G.doorAt[i], px, py); break;
-        case T.TUNNEL: ctxs.fillStyle = '#2f2a26'; ctxs.fillRect(px, py, TILE, TILE); ctxs.fillStyle = '#3a342e'; ctxs.fillRect(px, py + ((y * 7) % 3) * 8, TILE, 3); break;
-        case T.BREACH: { ctxs.fillStyle = '#0a0705'; ctxs.fillRect(px, py, TILE, TILE); ctxs.fillStyle = '#6a4a2a';
-          for (let k = 0; k < 4; k++) { const ph = (t * 1.5 + k * 0.25 + x * 0.13) % 1; ctxs.fillRect(px + 6 + k * 6, py + ph * TILE, 3, 3); }
-          ctxs.strokeStyle = '#ff5030'; ctxs.lineWidth = 1.5; ctxs.setLineDash([4, 3]); ctxs.strokeRect(px + 1, py + 1, TILE - 2, TILE - 2); ctxs.setLineDash([]);
-          const prog = g.rebuild?.get(i); if (prog) { ctxs.fillStyle = '#7cc46a'; ctxs.fillRect(px + 2, py + TILE - 5, (TILE - 4) * Math.min(1, prog / 98), 3); } break; }
-        case T.RUBBLE: { const room = g.rooms[ri]; ctxs.fillStyle = room ? shade(ROOMS[room.type]?.color || '#333', -10) : '#2a2622'; ctxs.fillRect(px, py, TILE, TILE);
-          ctxs.fillStyle = '#6a625a'; for (let k = 0; k < 5; k++) ctxs.fillRect(px + ((k * 13 + x * 7) % 26), py + ((k * 17 + y * 5) % 26), 5, 4);
-          const prog = g.rebuild?.get(i); if (prog) { ctxs.fillStyle = '#7cc46a'; ctxs.fillRect(px + 2, py + TILE - 5, (TILE - 4) * Math.min(1, prog / 60), 3); } break; }
-        case T.SEA: { // the shallows: lighter, clear water over sand, little waves
-          ctxs.fillStyle = 'rgba(70,170,210,.55)'; ctxs.fillRect(px, py, TILE, TILE);
-          const ph = Math.sin(t * 1.8 + x * 0.6 + y * 0.4);
-          ctxs.strokeStyle = 'rgba(255,255,255,.22)'; ctxs.lineWidth = 1.5; ctxs.beginPath(); ctxs.moveTo(px + 4 + ph * 3, py + 14); ctxs.quadraticCurveTo(px + 14 + ph * 3, py + 9, px + 24 + ph * 3, py + 14); ctxs.stroke();
-          break;
-        }
-        case T.SAND: { // the beach: warm sand, a few shells, foam where it meets the sea
-          ctxs.fillStyle = (x * 7 + y * 3) % 5 ? '#e8d09a' : '#e2c88e'; ctxs.fillRect(px, py, TILE, TILE);
-          ctxs.fillStyle = 'rgba(190,150,90,.35)'; ctxs.fillRect(px + ((x * 13 + y * 7) % 24) + 2, py + ((x * 5 + y * 11) % 24) + 2, 3, 2);
-          if ((x * 31 + y * 17) % 23 === 0) { ctxs.fillStyle = '#fff4e8'; ctxs.beginPath(); ctxs.arc(px + 16, py + 16, 3, 0, Math.PI); ctxs.fill(); }
-          for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (G.get(x + dx, y + dy) === T.VOID || G.get(x + dx, y + dy) === T.SEA) {
-            const w = 3 + Math.sin(t * 2 + x * 0.7 + y * 0.5) * 2;
-            ctxs.fillStyle = 'rgba(255,255,255,.55)';
-            if (dx) ctxs.fillRect(dx > 0 ? px + TILE - w : px, py, w, TILE); else ctxs.fillRect(px, dy > 0 ? py + TILE - w : py, TILE, w);
-          }
-          break;
-        }
-        case T.ICE: ctxs.fillStyle = '#bfefff'; ctxs.fillRect(px + 1, py + 1, TILE - 2, TILE - 2); ctxs.fillStyle = 'rgba(255,255,255,.7)'; ctxs.fillRect(px + 4, py + 4, 8, 4); break;
-        case T.DEBRIS: { // wreckage: twisted plating and beams, blocks the way until cleared
-          const room = g.rooms[ri]; ctxs.fillStyle = room ? shade(ROOMS[room.type]?.color || '#333', -14) : '#2a2622'; ctxs.fillRect(px, py, TILE, TILE);
-          ctxs.fillStyle = '#5a5248'; ctxs.save(); ctxs.translate(px + 16, py + 16);
-          for (let k = 0; k < 4; k++) { ctxs.rotate(0.9 + ((x * 7 + y * 3 + k) % 5) * 0.4); ctxs.fillRect(-13, -3, 26, 6); }
-          ctxs.restore();
-          ctxs.fillStyle = '#7a7064'; for (let k = 0; k < 4; k++) ctxs.fillRect(px + ((k * 11 + x * 5) % 24) + 2, py + ((k * 13 + y * 7) % 24) + 2, 6, 5);
-          ctxs.strokeStyle = 'rgba(255,190,60,.7)'; ctxs.lineWidth = 1.5; ctxs.setLineDash([3, 3]); ctxs.strokeRect(px + 1.5, py + 1.5, TILE - 3, TILE - 3); ctxs.setLineDash([]);
-          const prog = g.rebuild?.get(i); if (prog) { ctxs.fillStyle = '#7cc46a'; ctxs.fillRect(px + 2, py + TILE - 5, (TILE - 4) * Math.min(1, prog / 42), 3); }
-          break; }
-      }
-    }
+    drawTiles(ctxs, g, tx0, ty0, tx1, ty1);
     // fires
     for (const o of g.objs) {
       if (o.kind !== 'fire' || o.x < vx0 || o.x > vx1 || o.y < vy0 || o.y > vy1) continue;
@@ -1519,18 +1449,184 @@ export function createRenderer(canvas) {
   function trophyRoom(g) {
     return g.rooms.find((r) => r.owner === 'us' && r.type === 'quarters' && !r.gone) || g.rooms.find((r) => r.owner === 'us' && r.type === 'farm' && !r.gone) || null;
   }
+  /** Our stolen flags: hung in a row along the middle of the back wall (over the bunks), spaced out evenly; more flags, more rows. */
   function drawTrophies(c, room, flags) {
     const farm = room.type === 'farm';
-    const W = rw(room) * TILE, x0 = room.x0 * TILE + 40, y = farm ? (room.y0 + rh(room)) * TILE - 46 : room.y0 * TILE + 36;
-    const per = Math.max(1, Math.floor((W - 80) / 34));
+    const W = rw(room) * TILE, cx = (room.x0 + rw(room) / 2) * TILE;
+    const span = Math.max(120, W - 7 * TILE);              // (clear of the console in the corner)
+    const per = Math.max(1, Math.min(flags.length, Math.floor(span / 30)));
+    const rows = Math.ceil(flags.length / per);
+    const y0 = farm ? (room.y0 + rh(room)) * TILE - 30 - (rows - 1) * 26 : room.y0 * TILE + 18;
     flags.forEach((f, i) => {
-      const row = Math.floor(i / per), col = i % per;
-      c.save(); c.translate(x0 + col * 34, y + row * 30 * (farm ? -1 : 1)); c.scale(0.38, 0.38);
+      const row = Math.floor(i / per), col = i % per, inRow = Math.min(per, flags.length - row * per);
+      const gap = Math.min(54, span / Math.max(1, inRow));
+      const x = cx + (col - (inRow - 1) / 2) * gap - 12;
+      c.save(); c.translate(x, y0 + row * 26); c.scale(0.38, 0.38);
       drawFlag(c, 0, 0, f, t + i, false);
       c.restore();
     });
-    c.fillStyle = 'rgba(255,216,74,.7)'; c.font = 'bold 8px system-ui'; c.textAlign = 'left';
-    c.fillText(`🏴 ${flags.length} STOLEN FLAG${flags.length > 1 ? 'S' : ''}`, x0 - 10, farm ? y + 34 : y - 16);
+    c.fillStyle = 'rgba(255,216,74,.75)'; c.font = 'bold 8px system-ui'; c.textAlign = 'center';
+    c.fillText(`🏴 ${flags.length} STOLEN FLAG${flags.length > 1 ? 'S' : ''}`, cx, y0 - 13);
+    c.textAlign = 'left';
+  }
+  // ---- tiles. The still ones (floors, walls, hull, tunnels, ice) are drawn once into cached chunks of
+  // 12x12 tiles, and only redrawn when something in (or right next to) a chunk changes; the moving ones
+  // (doors, breaches, rubble and wreckage being rebuilt, the sea and the beach) are drawn live on top.
+  // Redrawing every tile every frame was thousands of rectangles a frame (the lag).
+  const CH = 12;
+  const chunks = new Map();
+  let chunkFrame = 0;
+  const LIVE = new Set([T.DOOR, T.BREACH, T.SEA, T.SAND, T.RUBBLE, T.DEBRIS]);
+  function drawTileTo(ctxs, g, x, y) {
+    const G = g.grid;
+    // a little depth: walls get a darker face where they drop down to the floor, and floors are
+    // shadowed under the wall above and to the left
+    const tall = (tt) => tt === T.WALL || tt === T.HULL || tt === T.DEBRIS;
+    const wallFace = (x, y, px, py, col) => {
+      const below = G.get(x, y + 1);
+      if (below === T.FLOOR || below === T.RUBBLE || below === T.TUNNEL) {
+        ctxs.fillStyle = col; ctxs.fillRect(px, py + TILE - 11, TILE, 11);
+        ctxs.fillStyle = 'rgba(255,255,255,.08)'; ctxs.fillRect(px, py + TILE - 11, TILE, 1.5);
+      }
+    };
+    const floorShade = (x, y, px, py) => {
+      if (tall(G.get(x, y - 1))) { ctxs.fillStyle = 'rgba(0,0,0,.32)'; ctxs.fillRect(px, py, TILE, 6); ctxs.fillStyle = 'rgba(0,0,0,.14)'; ctxs.fillRect(px, py + 6, TILE, 7); }
+      if (tall(G.get(x - 1, y))) { ctxs.fillStyle = 'rgba(0,0,0,.22)'; ctxs.fillRect(px, py, 6, TILE); }
+    };
+
+    const i = idx(x, y);
+    const tt = G.tiles[i];
+    if (tt === T.VOID) return;
+    const px = x * TILE, py = y * TILE;
+    const ri = G.room[i];
+    switch (tt) {
+      case T.FLOOR: {
+        const room = ri >= 0 ? g.rooms[ri] : null;
+        if (!room) { // the walkway around the ship: steel grating
+          ctxs.fillStyle = '#2c2a27'; ctxs.fillRect(px, py, TILE, TILE);
+          ctxs.fillStyle = '#3a3733';
+          for (let k = 2; k < TILE; k += 6) ctxs.fillRect(px + k, py + 2, 3, TILE - 4);
+          ctxs.fillStyle = 'rgba(0,0,0,.35)'; ctxs.fillRect(px, py + TILE - 2, TILE, 2);
+          floorShade(x, y, px, py);
+          break;
+        }
+        const base = room ? (ROOMS[room.type]?.color || (room.owner === 'them' ? '#3a2a2a' : '#333')) : '#333';
+        ctxs.fillStyle = (x + y) & 1 ? base : shade(base, 8);
+        ctxs.fillRect(px, py, TILE, TILE);
+        if (room?.owner === 'them') { ctxs.fillStyle = 'rgba(120,0,0,.12)'; ctxs.fillRect(px, py, TILE, TILE); }
+        floorShade(x, y, px, py);
+        break;
+      }
+      case T.WALL: ctxs.fillStyle = '#5c5650'; ctxs.fillRect(px, py, TILE, TILE); ctxs.fillStyle = '#6e6862'; ctxs.fillRect(px, py, TILE, 5); wallFace(x, y, px, py, '#3d3934'); dmgCracks(ctxs, px, py, G.hp[i] / 90); break;
+      case T.HULL: ctxs.fillStyle = '#48443f'; ctxs.fillRect(px, py, TILE, TILE); ctxs.fillStyle = '#5a5650'; ctxs.fillRect(px + 2, py + 2, TILE - 4, TILE - 4); ctxs.fillStyle = '#2e2a26'; ctxs.fillRect(px + 5, py + 5, 3, 3); ctxs.fillRect(px + TILE - 8, py + TILE - 8, 3, 3); wallFace(x, y, px, py, '#33302c'); if (G.hp[i] < 140) dmgCracks(ctxs, px, py, G.hp[i] / 140); break;
+      case T.DOOR: drawDoor(ctxs, g, G.doorAt[i], px, py); break;
+      case T.TUNNEL: ctxs.fillStyle = '#2f2a26'; ctxs.fillRect(px, py, TILE, TILE); ctxs.fillStyle = '#3a342e'; ctxs.fillRect(px, py + ((y * 7) % 3) * 8, TILE, 3); break;
+      case T.BREACH: { ctxs.fillStyle = '#0a0705'; ctxs.fillRect(px, py, TILE, TILE); ctxs.fillStyle = '#6a4a2a';
+        for (let k = 0; k < 4; k++) { const ph = (t * 1.5 + k * 0.25 + x * 0.13) % 1; ctxs.fillRect(px + 6 + k * 6, py + ph * TILE, 3, 3); }
+        ctxs.strokeStyle = '#ff5030'; ctxs.lineWidth = 1.5; ctxs.setLineDash([4, 3]); ctxs.strokeRect(px + 1, py + 1, TILE - 2, TILE - 2); ctxs.setLineDash([]);
+        const prog = g.rebuild?.get(i); if (prog) { ctxs.fillStyle = '#7cc46a'; ctxs.fillRect(px + 2, py + TILE - 5, (TILE - 4) * Math.min(1, prog / 98), 3); } break; }
+      case T.RUBBLE: { const room = g.rooms[ri]; ctxs.fillStyle = room ? shade(ROOMS[room.type]?.color || '#333', -10) : '#2a2622'; ctxs.fillRect(px, py, TILE, TILE);
+        ctxs.fillStyle = '#6a625a'; for (let k = 0; k < 5; k++) ctxs.fillRect(px + ((k * 13 + x * 7) % 26), py + ((k * 17 + y * 5) % 26), 5, 4);
+        const prog = g.rebuild?.get(i); if (prog) { ctxs.fillStyle = '#7cc46a'; ctxs.fillRect(px + 2, py + TILE - 5, (TILE - 4) * Math.min(1, prog / 60), 3); } break; }
+      case T.SEA: { // the shallows: lighter, clear water over sand, little waves
+        ctxs.fillStyle = 'rgba(70,170,210,.55)'; ctxs.fillRect(px, py, TILE, TILE);
+        const ph = Math.sin(t * 1.8 + x * 0.6 + y * 0.4);
+        ctxs.strokeStyle = 'rgba(255,255,255,.22)'; ctxs.lineWidth = 1.5; ctxs.beginPath(); ctxs.moveTo(px + 4 + ph * 3, py + 14); ctxs.quadraticCurveTo(px + 14 + ph * 3, py + 9, px + 24 + ph * 3, py + 14); ctxs.stroke();
+        break;
+      }
+      case T.SAND: { // the beach: warm sand, a few shells, foam where it meets the sea
+        ctxs.fillStyle = (x * 7 + y * 3) % 5 ? '#e8d09a' : '#e2c88e'; ctxs.fillRect(px, py, TILE, TILE);
+        ctxs.fillStyle = 'rgba(190,150,90,.35)'; ctxs.fillRect(px + ((x * 13 + y * 7) % 24) + 2, py + ((x * 5 + y * 11) % 24) + 2, 3, 2);
+        if ((x * 31 + y * 17) % 23 === 0) { ctxs.fillStyle = '#fff4e8'; ctxs.beginPath(); ctxs.arc(px + 16, py + 16, 3, 0, Math.PI); ctxs.fill(); }
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (G.get(x + dx, y + dy) === T.VOID || G.get(x + dx, y + dy) === T.SEA) {
+          const w = 3 + Math.sin(t * 2 + x * 0.7 + y * 0.5) * 2;
+          ctxs.fillStyle = 'rgba(255,255,255,.55)';
+          if (dx) ctxs.fillRect(dx > 0 ? px + TILE - w : px, py, w, TILE); else ctxs.fillRect(px, dy > 0 ? py + TILE - w : py, TILE, w);
+        }
+        break;
+      }
+      case T.ICE: ctxs.fillStyle = '#bfefff'; ctxs.fillRect(px + 1, py + 1, TILE - 2, TILE - 2); ctxs.fillStyle = 'rgba(255,255,255,.7)'; ctxs.fillRect(px + 4, py + 4, 8, 4); break;
+      case T.DEBRIS: { // wreckage: twisted plating and beams, blocks the way until cleared
+        const room = g.rooms[ri]; ctxs.fillStyle = room ? shade(ROOMS[room.type]?.color || '#333', -14) : '#2a2622'; ctxs.fillRect(px, py, TILE, TILE);
+        ctxs.fillStyle = '#5a5248'; ctxs.save(); ctxs.translate(px + 16, py + 16);
+        for (let k = 0; k < 4; k++) { ctxs.rotate(0.9 + ((x * 7 + y * 3 + k) % 5) * 0.4); ctxs.fillRect(-13, -3, 26, 6); }
+        ctxs.restore();
+        ctxs.fillStyle = '#7a7064'; for (let k = 0; k < 4; k++) ctxs.fillRect(px + ((k * 11 + x * 5) % 24) + 2, py + ((k * 13 + y * 7) % 24) + 2, 6, 5);
+        ctxs.strokeStyle = 'rgba(255,190,60,.7)'; ctxs.lineWidth = 1.5; ctxs.setLineDash([3, 3]); ctxs.strokeRect(px + 1.5, py + 1.5, TILE - 3, TILE - 3); ctxs.setLineDash([]);
+        const prog = g.rebuild?.get(i); if (prog) { ctxs.fillStyle = '#7cc46a'; ctxs.fillRect(px + 2, py + TILE - 5, (TILE - 4) * Math.min(1, prog / 42), 3); }
+        break; }
+    }
+
+  }
+  function drawTiles(c, g, tx0, ty0, tx1, ty1) {
+    const G = g.grid;
+    chunkFrame++;
+    const sc = Math.min(2, Math.max(1, Math.round((cam.effZoom || cam.zoom) * dpr * 2) / 2));
+    for (let cy = Math.floor(ty0 / CH); cy <= Math.floor(ty1 / CH); cy++) for (let cx = Math.floor(tx0 / CH); cx <= Math.floor(tx1 / CH); cx++) {
+      const x0 = cx * CH, y0 = cy * CH, x1 = Math.min(MAP_W - 1, x0 + CH - 1), y1 = Math.min(MAP_H - 1, y0 + CH - 1);
+      // what this chunk's picture depends on: its tiles, their health and rooms, and the ring of tiles round it
+      let h = (sc * 7919 + g.rooms.length * 131) | 0;
+      for (let y = Math.max(0, y0 - 1); y <= Math.min(MAP_H - 1, y1 + 1); y++) for (let x = Math.max(0, x0 - 1); x <= Math.min(MAP_W - 1, x1 + 1); x++) {
+        const i = idx(x, y);
+        h = (Math.imul(h, 31) + G.tiles[i] * 977 + Math.round(G.hp[i]) * 13 + (G.room[i] + 1) * 7) | 0;
+      }
+      const key = cx + cy * 1000;
+      let ch = chunks.get(key);
+      if (!ch || ch.h !== h) {
+        if (!ch) { const cv = document.createElement('canvas'); ch = { cv, ctx: cv.getContext('2d') }; chunks.set(key, ch); }
+        const W = CH * TILE * sc;
+        if (ch.cv.width !== W) { ch.cv.width = W; ch.cv.height = W; }
+        const k = ch.ctx;
+        k.setTransform(1, 0, 0, 1, 0, 0); k.clearRect(0, 0, W, W);
+        k.setTransform(sc, 0, 0, sc, -x0 * TILE * sc, -y0 * TILE * sc);
+        for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const tt = G.tiles[idx(x, y)]; if (tt !== T.VOID && !LIVE.has(tt)) drawTileTo(k, g, x, y); }
+        ch.h = h;
+      }
+      ch.used = chunkFrame;
+      c.drawImage(ch.cv, x0 * TILE, y0 * TILE, CH * TILE, CH * TILE);
+    }
+    for (let y = ty0; y <= ty1; y++) for (let x = tx0; x <= tx1; x++) if (LIVE.has(G.tiles[idx(x, y)])) drawTileTo(c, g, x, y);
+    // (keep the cache small: the chunks we haven't drawn for a while go)
+    if (chunks.size > 48) for (const [k, ch] of chunks) if (chunkFrame - ch.used > 120) chunks.delete(k);
+  }
+  // ---- the Giant Squid: a huge mantle clinging to the outside of the hull, eyes, arms wrapped round the
+  // ship, and it flashes gold while it can't be hurt
+  function drawSquid(c, g) {
+    const S = g.squid, B = g.box, dir = S.side === 'left' ? 1 : -1;
+    const gold = S.invulnT > 0 && Math.sin(t * 18) > -0.3;
+    const body = gold ? '#e8b830' : '#7a2450', dark = gold ? '#a07010' : '#4a1230', spot = gold ? '#fff0a0' : '#b04a80';
+    c.save();
+    // arms wrapping over the hull (they reach right across the top and bottom of the ship)
+    for (let k = 0; k < 6; k++) {
+      const top = k < 3, yy = top ? B.y0 * TILE - 6 : (B.y1 + 1) * TILE + 6, reach = (0.25 + (k % 3) * 0.22) * (B.x1 - B.x0) * TILE;
+      const sway = Math.sin(t * 1.4 + k * 1.7) * 26;
+      c.strokeStyle = dark; c.lineWidth = 34 - (k % 3) * 6; c.lineCap = 'round';
+      c.beginPath(); c.moveTo(S.x, S.y + (top ? -60 : 60));
+      c.quadraticCurveTo(S.x + dir * 80, yy + (top ? -70 : 70) + sway, S.x + dir * reach, yy + sway * 0.3); c.stroke();
+      c.strokeStyle = body; c.lineWidth = 22 - (k % 3) * 5;
+      c.beginPath(); c.moveTo(S.x, S.y + (top ? -60 : 60));
+      c.quadraticCurveTo(S.x + dir * 80, yy + (top ? -70 : 70) + sway, S.x + dir * reach, yy + sway * 0.3); c.stroke();
+      // suckers along it
+      c.fillStyle = spot; for (let j = 1; j < 6; j++) { const q = j / 6; const px = S.x + dir * reach * q, py = (S.y + (top ? -60 : 60)) * (1 - q) + (yy + sway * 0.3) * q + (top ? -1 : 1) * Math.sin(q * Math.PI) * 50; c.beginPath(); c.arc(px, py, 4, 0, 7); c.fill(); }
+    }
+    // the mantle
+    const breathe = 1 + Math.sin(t * 1.2) * 0.04;
+    const gr = c.createRadialGradient(S.x - dir * 30, S.y - 60, 20, S.x, S.y, 220);
+    gr.addColorStop(0, gold ? '#fff2a0' : '#c04a88'); gr.addColorStop(0.5, body); gr.addColorStop(1, dark);
+    c.fillStyle = gr; c.beginPath(); c.ellipse(S.x - dir * 70, S.y, 170 * breathe, 120 * breathe, 0, 0, 7); c.fill();
+    c.fillStyle = spot; for (let k = 0; k < 9; k++) { c.globalAlpha = 0.5; c.beginPath(); c.arc(S.x - dir * (40 + (k * 37) % 180), S.y - 80 + (k * 53) % 160, 6 + (k % 3) * 4, 0, 7); c.fill(); } c.globalAlpha = 1;
+    // eyes, watching
+    for (const ey of [-38, 38]) {
+      c.fillStyle = '#fff6c0'; c.beginPath(); c.ellipse(S.x + dir * 30, S.y + ey, 22, 26, 0, 0, 7); c.fill();
+      c.fillStyle = '#100808'; c.beginPath(); c.ellipse(S.x + dir * 34, S.y + ey + Math.sin(t * 0.7) * 4, 7, 18, 0, 0, 7); c.fill();
+    }
+    // its health, floating over it
+    const w = 260, hx = S.x - dir * 60 - w / 2, hy = S.y - 160;
+    c.fillStyle = 'rgba(0,0,0,.6)'; c.fillRect(hx - 2, hy - 2, w + 4, 12);
+    c.fillStyle = gold ? '#ffd84a' : '#e04a8a'; c.fillRect(hx, hy, w * Math.max(0, S.hp / S.maxHp), 8);
+    c.fillStyle = gold ? '#ffd84a' : '#ffc0e0'; c.font = 'bold 14px system-ui'; c.textAlign = 'center';
+    c.fillText(gold ? '🦑 THE GIANT SQUID · IMMUNE!' : '🦑 THE GIANT SQUID', hx + w / 2, hy - 8); c.textAlign = 'left';
+    c.restore();
   }
   // ---- turrets: every gun is bolted to the outside of its hull, swings onto its target, and kicks when it fires
   const turretA = new Map(), tRecoil = new Map();
@@ -1570,36 +1666,62 @@ export function createRenderer(canvas) {
       }
     }
   }
-  /** One turret: a base on the hull and its barrels (every gun looks different), pointing along `a`. */
+  /**
+   * One turret, built like a real gun emplacement: an armoured octagonal mount bolted to the hull (hazard
+   * stripes round it, a rarity glow on ours), a shaded housing that swings to aim, and round metal barrels
+   * (lit across their width, dark bores, muzzle brakes) that look like what each gun is. Energy weapons
+   * glow; a dead one is scorched dark and droops.
+   */
   function drawTurret(c, m, a, rc, enemy, dead) {
     const G = SHIP_GUNS[m.id] || {}, look = m.launcher ? 'launcher' : G.look || 'cannon';
-    const metal = dead ? '#3a3634' : enemy ? '#8a5a48' : '#9aa6b2', dark = dead ? '#262321' : enemy ? '#4a2a20' : '#4a5560';
-    const ring = dead ? '#2a2422' : !enemy && G.rarity && G.rarity !== 'common' ? (GUN_RARITY[G.rarity]?.color || '#ccc') : dark;
-    c.save(); c.translate(m.x, m.y); c.scale(1.5, 1.5);   // (big enough to see what each one is)
-    // the base: a half-dome on the hull plate
-    c.fillStyle = dark; c.beginPath(); c.arc(0, 0, 11, 0, 7); c.fill();
-    c.strokeStyle = ring; c.lineWidth = 2.5; c.beginPath(); c.arc(0, 0, 10, 0, 7); c.stroke();
-    c.rotate(a); c.translate(-rc * 6, 0);
-    c.fillStyle = metal; c.strokeStyle = dark; c.lineWidth = 1;
-    const bar = (y, len, w) => { c.fillRect(4, y - w / 2, len, w); c.strokeRect(4, y - w / 2, len, w); };
+    const steel = dead ? ['#2a2624', '#3a3532', '#1a1715'] : enemy ? ['#6a3e2c', '#a8684a', '#3a1e14'] : ['#56606a', '#c4ccd4', '#2a3036'];
+    const ring = !dead && !enemy && G.rarity && G.rarity !== 'common' ? (GUN_RARITY[G.rarity]?.color || null) : null;
+    // a cylinder (a barrel) from x0 to x1 at height y, radius r: lit across its width, dark bore at the end
+    const barrel = (x0, x1, y, r, brake = true) => {
+      const gr = c.createLinearGradient(0, y - r, 0, y + r);
+      gr.addColorStop(0, steel[2]); gr.addColorStop(0.35, steel[1]); gr.addColorStop(0.6, steel[0]); gr.addColorStop(1, steel[2]);
+      c.fillStyle = gr; c.fillRect(x0, y - r, x1 - x0, r * 2);
+      if (brake) { c.fillStyle = steel[2]; c.fillRect(x1 - 3, y - r - 1.2, 3, r * 2 + 2.4); c.fillStyle = steel[1]; c.fillRect(x1 - 3, y - r - 1.2, 3, 1); }
+      c.fillStyle = '#0a0807'; c.beginPath(); c.ellipse(x1, y, 0.9, r * 0.6, 0, 0, 7); c.fill();
+    };
+    const glow = (x, y, r, col) => { if (dead) return; const g2 = c.createRadialGradient(x, y, 0, x, y, r); g2.addColorStop(0, col); g2.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = g2; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill(); };
+    c.save(); c.translate(m.x, m.y); c.scale(1.6, 1.6);
+    // ---- the mount: an armoured octagon on the hull, hazard stripes, four bolts
+    if (ring) { c.fillStyle = ring; c.globalAlpha = 0.25 + 0.15 * Math.sin(t * 3); c.beginPath(); c.arc(0, 0, 15, 0, 7); c.fill(); c.globalAlpha = 1; }
+    c.beginPath(); for (let k = 0; k < 8; k++) { const an = k / 8 * Math.PI * 2 + Math.PI / 8; c.lineTo(Math.cos(an) * 13, Math.sin(an) * 13); } c.closePath();
+    c.fillStyle = '#1a1614'; c.fill();
+    c.save(); c.clip();
+    for (let k = -14; k < 14; k += 5) { c.fillStyle = dead ? '#3a3020' : (k / 5) & 1 ? '#151210' : '#c8a020'; c.beginPath(); c.moveTo(k, -14); c.lineTo(k + 2.5, -14); c.lineTo(k + 2.5 + 14, 14); c.lineTo(k + 14, 14); c.fill(); }
+    c.restore();
+    const plate = c.createRadialGradient(-3, -3, 1, 0, 0, 10); plate.addColorStop(0, steel[1]); plate.addColorStop(1, steel[2]);
+    c.fillStyle = plate; c.beginPath(); c.arc(0, 0, 9.5, 0, 7); c.fill();
+    c.fillStyle = '#0c0a09'; for (let k = 0; k < 4; k++) { const an = k * Math.PI / 2 + Math.PI / 4; c.beginPath(); c.arc(Math.cos(an) * 11, Math.sin(an) * 11, 1.1, 0, 7); c.fill(); }
+    // ---- the housing and the guns, swung onto the target (kicked back when it fires)
+    c.rotate(a); c.translate(-rc * 5, 0);
+    const house = c.createLinearGradient(0, -8, 0, 8); house.addColorStop(0, steel[1]); house.addColorStop(0.45, steel[0]); house.addColorStop(1, steel[2]);
+    c.fillStyle = house; roundRect(c, -8, -7.5, 15, 15, 3.5); c.fill();
+    c.strokeStyle = steel[2]; c.lineWidth = 0.8; roundRect(c, -8, -7.5, 15, 15, 3.5); c.stroke();
+    c.fillStyle = 'rgba(0,0,0,.35)'; for (let k = 0; k < 3; k++) c.fillRect(-6 + k * 3, -5.5, 1.4, 4);   // vents
+    c.fillStyle = dead ? '#331a14' : enemy ? '#ff5a3a' : '#7ce0ff'; c.fillRect(-1, 3, 4, 2);            // the sight
     switch (look) {
-      case 'twin': bar(-3, 15, 3); bar(3, 15, 3); break;
-      case 'flak': for (const y of [-4.5, -1.5, 1.5, 4.5]) bar(y, 11, 2.2); break;
-      case 'needle': bar(0, 22, 2); c.beginPath(); c.arc(8, 0, 4, 0, 7); c.fill(); c.fillStyle = '#9fe8ff'; c.fillRect(24, -1, 3, 2); break;
-      case 'mortar': c.fillRect(2, -6, 12, 12); c.strokeRect(2, -6, 12, 12); c.fillStyle = '#111'; c.fillRect(12, -4, 3, 8); break;
-      case 'triple': for (const y of [-4, 0, 4]) bar(y, 16, 3); break;
-      case 'dish': c.beginPath(); c.arc(4, 0, 10, -1.2, 1.2); c.lineWidth = 3; c.strokeStyle = metal; c.stroke(); c.fillStyle = dead ? '#444' : '#80d0ff'; c.beginPath(); c.arc(12, 0, 2.5, 0, 7); c.fill(); bar(0, 8, 2); break;
-      case 'coil': bar(0, 14, 4); c.strokeStyle = dead ? '#555' : '#d0a040'; c.lineWidth = 1.5; c.beginPath(); for (let k = 0; k <= 6; k++) c.lineTo(5 + k * 2, k % 2 ? -4 : 4); c.stroke(); c.fillStyle = dead ? '#444' : `rgba(160,200,255,${0.6 + 0.4 * Math.sin(t * 20)})`; c.beginPath(); c.arc(20, 0, 3.5, 0, 7); c.fill(); break;
-      case 'nozzle': bar(0, 13, 6); c.fillStyle = dark; c.fillRect(15, -4, 4, 8); if (!dead) { c.fillStyle = `rgba(255,140,40,${0.5 + 0.4 * Math.sin(t * 17)})`; c.beginPath(); c.arc(21, 0, 2.5, 0, 7); c.fill(); } break;
-      case 'rail': bar(-3.5, 24, 2.4); bar(3.5, 24, 2.4); if (!dead) { c.fillStyle = `rgba(120,200,255,${0.25 + 0.2 * Math.sin(t * 9)})`; c.fillRect(6, -2, 22, 4); } break;
-      case 'gatling': { const spin = t * (rc > 0 ? 40 : 2); for (let k = 0; k < 4; k++) { const y = Math.sin(spin + k * 1.57) * 4; bar(y, 17, 2); } c.fillStyle = dark; c.fillRect(4, -6, 4, 12); break; }
-      case 'torpedo': c.fillRect(2, -5, 16, 10); c.strokeRect(2, -5, 16, 10); c.fillStyle = dead ? '#555' : '#c0c0c8'; c.beginPath(); c.moveTo(18, -5); c.lineTo(25, 0); c.lineTo(18, 5); c.fill(); break;
-      case 'lance': bar(0, 28, 5); if (!dead) { c.fillStyle = `rgba(200,120,255,${0.5 + 0.4 * Math.sin(t * 12)})`; c.fillRect(8, -1.5, 24, 3); c.beginPath(); c.arc(32, 0, 3.5, 0, 7); c.fill(); } break;
-      case 'launcher': c.fillRect(-2, -7, 16, 14); c.strokeRect(-2, -7, 16, 14); c.fillStyle = dead ? '#444' : enemy ? '#8a3a2a' : '#e04020'; for (const y of [-3.5, 3.5]) { c.beginPath(); c.moveTo(14, y - 2.5); c.lineTo(19, y); c.lineTo(14, y + 2.5); c.fill(); } break;
-      default: bar(0, 18, 6); c.fillStyle = dark; c.fillRect(19, -4, 3, 8);
+      case 'twin': barrel(5, 22, -3.4, 2); barrel(5, 22, 3.4, 2); break;
+      case 'flak': for (const y of [-4.6, -1.5, 1.5, 4.6]) barrel(5, 15, y, 1.3, false); c.fillStyle = steel[2]; c.fillRect(13, -6.5, 3, 13); break;
+      case 'needle': barrel(5, 28, 0, 1.3, false); c.fillStyle = steel[1]; c.beginPath(); c.arc(10, 0, 4, 0, 7); c.fill(); glow(29, 0, 5, 'rgba(160,230,255,.9)'); break;
+      case 'mortar': { const gr = c.createLinearGradient(0, -7, 0, 7); gr.addColorStop(0, steel[2]); gr.addColorStop(0.4, steel[1]); gr.addColorStop(1, steel[2]); c.fillStyle = gr; c.fillRect(3, -7, 13, 14); c.fillStyle = '#0a0807'; c.beginPath(); c.ellipse(16, 0, 2, 5.5, 0, 0, 7); c.fill(); c.fillStyle = steel[2]; c.fillRect(6, -7.6, 1.6, 15.2); c.fillRect(11, -7.6, 1.6, 15.2); break; }
+      case 'triple': for (const y of [-4.4, 0, 4.4]) barrel(5, 21, y, 1.8); break;
+      case 'dish': barrel(5, 10, 0, 1.6, false); c.strokeStyle = steel[1]; c.lineWidth = 2.6; c.beginPath(); c.arc(6, 0, 10, -1.15, 1.15); c.stroke(); c.strokeStyle = steel[2]; c.lineWidth = 1; c.beginPath(); c.arc(5, 0, 10, -1.15, 1.15); c.stroke(); glow(15, 0, 6, 'rgba(120,210,255,.9)'); break;
+      case 'coil': barrel(5, 18, 0, 2.6, false); c.strokeStyle = dead ? '#554' : '#e0b040'; c.lineWidth = 1.6; c.beginPath(); for (let k = 0; k <= 7; k++) c.lineTo(6 + k * 1.7, k % 2 ? -4.2 : 4.2); c.stroke(); glow(21, 0, 7 + Math.sin(t * 20), 'rgba(170,210,255,.95)'); if (!dead && Math.random() < 0.3) { c.strokeStyle = '#d8ecff'; c.lineWidth = 0.8; c.beginPath(); c.moveTo(21, 0); c.lineTo(24 + Math.random() * 4, (Math.random() - 0.5) * 8); c.stroke(); } break;
+      case 'nozzle': barrel(5, 15, 0, 3.6, false); c.fillStyle = steel[2]; c.fillRect(14, -4.8, 5, 9.6); c.fillStyle = '#0a0807'; c.fillRect(18, -2.6, 1.2, 5.2); c.fillStyle = '#7a3a20'; c.fillRect(-2, 7.5, 9, 3); glow(20, 0, 4 + Math.sin(t * 17), 'rgba(255,140,40,.95)'); break;
+      case 'rail': barrel(5, 30, -3.8, 1.5, false); barrel(5, 30, 3.8, 1.5, false); if (!dead) { const gr = c.createLinearGradient(6, 0, 30, 0); gr.addColorStop(0, 'rgba(120,200,255,.1)'); gr.addColorStop(1, `rgba(150,220,255,${0.5 + 0.3 * Math.sin(t * 9)})`); c.fillStyle = gr; c.fillRect(7, -1.6, 23, 3.2); } c.fillStyle = steel[2]; for (let k = 0; k < 3; k++) c.fillRect(10 + k * 7, -5.6, 1.5, 11.2); break;
+      case 'gatling': { const spin = t * (rc > 0 ? 45 : 2); for (let k = 0; k < 6; k++) { const ph = spin + k * Math.PI / 3, y = Math.sin(ph) * 4.2; if (Math.cos(ph) < 0) barrel(6, 23, y, 1.3, false); } for (let k = 0; k < 6; k++) { const ph = spin + k * Math.PI / 3, y = Math.sin(ph) * 4.2; if (Math.cos(ph) >= 0) barrel(6, 23, y, 1.3, false); } c.fillStyle = steel[2]; c.fillRect(7, -6, 2.4, 12); c.fillRect(19, -6, 2.4, 12); c.fillStyle = '#b08a30'; for (let k = 0; k < 5; k++) c.fillRect(-7 + k * 2.2, 7.5, 1.6, 3.2); break; }
+      case 'torpedo': { const gr = c.createLinearGradient(0, -6, 0, 6); gr.addColorStop(0, steel[2]); gr.addColorStop(0.4, steel[1]); gr.addColorStop(1, steel[2]); c.fillStyle = gr; roundRect(c, 3, -6, 17, 12, 2); c.fill(); c.fillStyle = dead ? '#555' : '#c8c8d0'; c.beginPath(); c.moveTo(20, -5.5); c.lineTo(28, 0); c.lineTo(20, 5.5); c.fill(); c.strokeStyle = '#6a6a72'; c.lineWidth = 0.8; for (let k = 0; k < 3; k++) { const x = 21 + k * 2.4 + ((t * 8) % 2.4); c.beginPath(); c.moveTo(x, -4 + k * 1.2); c.lineTo(x, 4 - k * 1.2); c.stroke(); } break; }
+      case 'lance': barrel(5, 34, 0, 2.8, false); if (!dead) { c.fillStyle = `rgba(210,130,255,${0.55 + 0.35 * Math.sin(t * 12)})`; c.fillRect(9, -1.1, 25, 2.2); } c.fillStyle = steel[2]; for (let k = 0; k < 4; k++) c.fillRect(9 + k * 6, -3.6, 1.6, 7.2); glow(35, 0, 7, 'rgba(220,140,255,.95)'); break;
+      case 'launcher': { c.fillStyle = house; roundRect(c, -3, -9, 20, 18, 2.5); c.fill(); c.strokeStyle = steel[2]; c.lineWidth = 0.8; roundRect(c, -3, -9, 20, 18, 2.5); c.stroke();
+        for (const y of [-4.5, 4.5]) { c.fillStyle = '#0a0807'; c.fillRect(15, y - 3, 2.5, 6); if (!dead && m.on) { c.fillStyle = enemy ? '#8a3a2a' : '#d8dde2'; c.fillRect(11, y - 2.2, 6, 4.4); c.fillStyle = enemy ? '#5a1a10' : '#e04020'; c.beginPath(); c.moveTo(17, y - 2.2); c.lineTo(20.5, y); c.lineTo(17, y + 2.2); c.fill(); } } break; }
+      default: barrel(5, 23, 0, 3.4); c.fillStyle = steel[2]; c.fillRect(8, -4.2, 2, 8.4);
     }
     c.restore();
-    if (dead) { c.fillStyle = `rgba(255,60,40,${0.4 + 0.4 * Math.sin(t * 6 + m.x)})`; c.beginPath(); c.arc(m.x, m.y, 2.2, 0, 7); c.fill(); }
+    if (dead) { c.fillStyle = `rgba(255,60,40,${0.4 + 0.4 * Math.sin(t * 6 + m.x)})`; c.beginPath(); c.arc(m.x, m.y, 2.4, 0, 7); c.fill(); }
   }
   /** A thieves' ship's plasma shield: a crackling green-violet shell that stops every gun and missile. */
   function plasmaDome(g, es) { const d = domeOf(g, 'them', es); return d && { ...d, rx: d.rx + 34, ry: d.ry + 34 }; }
@@ -1630,6 +1752,16 @@ export function createRenderer(canvas) {
         if (tr.mi != null) tRecoil.set(tkey(tr.who, tr.who === 'us' ? null : tr.from, tr.mi), 1);
       }
       tr.life -= dt;
+      if (tr.squid) { // our guns on the Giant Squid
+        const S = g.squid; if (!S) continue;
+        const mount = tr.mi == null ? null : mountFor(ourMounts(g), tr.mi);
+        if (!mount) continue;
+        const k = 1 - tr.life / tr.max, f = Math.min(1, k / 0.72), ang = Math.atan2(S.y - mount.y, S.x - mount.x);
+        const x = mount.x + (S.x - mount.x) * f, y = mount.y + (S.y - mount.y) * f;
+        if (k < 0.72) { if (tr.w === 'missile') drawMissileBody(c, x, y, ang, 1.2, false); else drawShell(c, x, y, ang, 0.9); }
+        else if (!tr.done) { tr.done = true; onFx(S.invulnT > 0 ? { t: 'text', x: S.x, y: S.y - 40, text: 'IMMUNE' } : { t: 'boom', x: S.x + (Math.random() - 0.5) * 80, y: S.y + (Math.random() - 0.5) * 80, r: tr.w === 'missile' ? 60 : 28 }, g); }
+        continue;
+      }
       const es = tr.who === 'them' ? (g.enemyShips || []).find((s) => s.id === tr.from) : (tr.room != null && g.rooms[tr.room] ? (g.enemyShips || []).find((s) => s.id === g.rooms[tr.room].esId) : g.enemyShip);
       if (!es || es.gone || !es.docked) continue;
       const theirW = es.rooms.map((i) => g.rooms[i]).find((r) => r && r.type === 'weapons') || g.rooms[es.rooms?.[0]];

@@ -142,6 +142,7 @@ export function crewTick(g, c, inp, dt) {
   // Shift: a quick dash with a puff of smoke (melee classes go further, faster)
   const shiftDown = !!inp.shift && !c.shiftHeld;
   c.shiftHeld = !!inp.shift;
+  if (c.atHelm && g.phase !== 'descent') c.atHelm = false;   // (the helm only holds you while we're digging)
   if (shiftDown && !(c.dashT > 0) && !c.riding && !c.atHelm && (c.stam ?? 100) >= DASH_COST && c.cls !== 'urchid') {
     const n = norm(inp.mx || 0, inp.my || 0);
     const a = n.l ? Math.atan2(n.y, n.x) : c.facing;

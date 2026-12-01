@@ -422,3 +422,5 @@
 .g-dest .tt { font-size: clamp(1.6rem, 4.4vw, 3rem); font-weight: 900; letter-spacing: .04em; color: var(--c); text-shadow: 0 3px 0 #000; }
 .g-dest .st { color: #e8d8c8; font-size: .95rem; margin-top: .2rem; }
 @keyframes destin { 0% { opacity: 0; transform: translate(-50%, -50%) scale(1.6); } 12% { opacity: 1; transform: translate(-50%, -50%) scale(1); } 80% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -60%) scale(.96); } }
+.side.squid .gold { color: #ffd84a; font-style: normal; animation: blink .4s infinite; }
+.side.squid .dbar.hullb i { background: linear-gradient(90deg, #a02a6a, #ff80c0); }

@@ -259,6 +259,12 @@ export function createUI(root, api) {
           ${es.guns?.length ? `<small>rack: ${es.guns.map((gn) => `<span class="${gn.on ? '' : 'off'}" style="color:${rarColor(gn.id)}">${SHIP_GUNS[gn.id]?.name || gn.id}${gn.on ? '' : ' (dark)'}</span>`).join(', ')}</small>` : ''}
           ${es.crewCls?.length ? `<small class="ecrew">crew: ${es.crewCls.map((cl) => { const up = g.mobs.some((m) => m.alive && m.officer === cl && m.esId === es.id); return `<span class="${up ? '' : 'down'}">${CLASSES[cl].name}${up ? '' : ' ✗'}</span>`; }).join(' · ')}</small>` : ''}`}
         </div>` : `<div class="side them incoming"><b>☠ ${esc(es.name)}</b><small>docking in ${Math.max(0, Math.ceil(es.approachT))}s</small></div>`).join('')}</div>`;
+    } else if (g.squid) {
+      ours.classList.add('hidden');
+      duel.classList.remove('hidden');
+      const tech = g.crew.some((c) => c.cls === 'missiletech');
+      duel.innerHTML = `<div class="side them wide squid"><b>🦑 THE GIANT SQUID${g.squid.invulnT > 0 ? ' <em class="gold">IMMUNE!</em>' : ''}</b><div class="dbar hullb"><label>HP</label><div><i style="width:${pct(g.squid.hp, g.squid.maxHp)}"></i></div></div>
+        <small>Kill the tentacles (each one hurts it). ${!tech ? 'The guns are on it.' : s.aimSquid ? '🎯 The guns are on it.' : 'Missile tech: turn the guns on it (weapons bay).'} It drags the ship to half speed.</small></div>`;
     } else if (g.phase === 'encounter' && g.boss && g.boss.alive) {
       ours.classList.add('hidden');
       duel.classList.remove('hidden');
@@ -610,14 +616,13 @@ export function createUI(root, api) {
     const voting = humans.length > 1;
     const votes = g.route?.votes || {};
     const tally = {};
-    for (const [id, i] of Object.entries(votes)) { const c = g.crew.find((x) => x.id === id); if (c?.human) tally[i] = (tally[i] || 0) + (c.cls === 'pilot' ? 3 : 1); }
-    const left = g.route?.voteT != null ? Math.max(0, Math.ceil(15 - (g.route.t - g.route.voteT))) : null;
+    for (const [id, i] of Object.entries(votes)) { const c = g.crew.find((x) => x.id === id); if (c?.human) tally[i] = (tally[i] || 0) + (c === g.skipper ? 3 : 1); }
+    const left = g.route?.voteT != null ? Math.max(0, Math.ceil(40 - (g.route.t - g.route.voteT))) : null;
     const line = voting
       ? `🗳 Vote on where we stop (${g.skipper?.cls === 'pilot' ? "the pilot's" : "the captain's"} vote counts 3x).${left != null ? ` Closes in ${left}s.` : ''} ${humans.filter((c) => votes[c.id] == null).length} still to vote.`
-      : pilot?.human ? 'You\'re the pilot. Pick where we stop next.' : `${esc(pilot?.name || 'The pilot')} is waiting for your call.`;
-    const afk = Math.max(0, Math.ceil(ROUTE_AFK - (g.route?.t || 0)));
+      : 'Pick where we stop next. (Only players choose: the bots go where you go.)';
     return `<h2>The tunnel forks</h2>
-      <p class="muted">${line} ${g.route?.voteT == null ? `<small>(nobody picks in ${afk}s: the autopilot goes where the ship needs)</small>` : ''}
+      <p class="muted">${line}
       Fuel ${Math.ceil(g.ship.fuel)}/${g.ship.fuelMax} · Hull ${Math.ceil(g.ship.hull)}/${g.ship.hullMax}</p>
       <div class="nodes">${nodes.map((n, i) => `<button class="node ${n.locked ? 'locked' : ''} ${votes[me?.id] === i ? 'voted' : ''}" style="--c:${n.color}" ${n.locked ? 'disabled' : ''} data-act='${JSON.stringify({ t: 'route', i })}'>
         <span class="ic">${n.icon}</span><b>${esc(n.name)}</b><span>${esc(n.desc)}</span>${voting ? `<em class="votes">${tally[i] ? `${tally[i]} vote${tally[i] > 1 ? 's' : ''}` : ''}${votes[me?.id] === i ? ' · yours' : ''}</em>` : ''}</button>`).join('')}</div>
@@ -972,6 +977,7 @@ export function createUI(root, api) {
           return `<div class="item ${on ? '' : 'off'}"><b>${i + 1}. ${gunLabel(gun.id)} <small>⚡${G.power}${on ? '' : ' · NO POWER'}</small></b><span>${G.desc}</span>${tech ? `<div class="row">${i > 0 ? btn('▲', { t: 'gunUp', gun: i }) : ''}${btn('Remove', { t: 'uninstall', gun: i })}</div>` : ''}</div>`; }).join('');
         const store = s.items.map((it, i) => { const G = SHIP_GUNS[it.id]; return `<div class="item"><b>${gunLabel(it.id)} <small>⚡${G.power}</small></b><span>${G.desc}</span>${tech ? btn('Install', { t: 'install', item: i }, s.guns.length < s.gunSlots) : '<em>missile tech installs</em>'}</div>`; }).join('');
         return head('D-Weapons Bay', 'Pick the enemy room our guns and D-missiles hit. Bubbles stop most guns, not missiles. Lose this room and we can\'t fire at all.') + sysLine +
+          (g.squid ? `<div class="row">${btn(s.aimSquid ? '🎯 Guns are on the squid (stop)' : '🦑 Turn every gun on the GIANT SQUID', { t: 'aimSquid', on: !s.aimSquid }, tech || !g.crew.some((c) => c.cls === 'missiletech'))}</div>` : '') +
           `<p>Weapons power: ⚡${g.pw('weapons')} (the first guns in the rack get it first) · rack ${s.guns.length}/${s.gunSlots}
           ${tech && s.gunSlots < 10 ? btn(`Extend the rack (+1 slot, ${40 + 25 * (s.rackUp || 0)} scrap)`, { t: 'expandRack' }, s.scrap >= 40 + 25 * (s.rackUp || 0)) : ''}</p>
           <div class="grid2">${rack}</div>

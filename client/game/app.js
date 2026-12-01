@@ -536,6 +536,10 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
       case 'backstab': sfx.stab(); break;
       case 'xp': if (e.crew === me.id) sfx.xp(); break;
       case 'roomclean': sfx.hallelujah(); break;
+      case 'squid': sfx.gulp?.(); sfx.mainevent?.(); break;
+      case 'slam': sfx.stomp?.(); sfx.crunch?.(); break;
+      case 'squidgold': sfx.secret?.(); break;
+      case 'squiddie': sfx.creatureDie?.(); sfx.victory?.(); break;
       case 'motherload': sfx.fanfare?.(); break;
       case 'help': sfx.helpcall?.(); break;
       case 'rammed': sfx.boom?.(120); sfx.crunch?.(); break;

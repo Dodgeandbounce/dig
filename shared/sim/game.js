@@ -26,6 +26,7 @@ import { clamp, dist, uid } from './util.js';
 import { buySecret, secretWorldTick, sec, missileSecrets } from './secrets.js';
 import { waterMax, placeHose, updateMilk, dropHose } from './water.js';
 import { hazardTick, leakTick, HELP, HELP_TASKS } from './hazards.js';
+import { startSquid, squidTick, hurtSquid, squidLetsGo } from './squid.js';
 import { CUBES, MON_STATS, MON_STAT_MAX, monRec, monTrainCost } from './monsters.js';
 
 const START_LAYOUT = [
@@ -610,6 +611,8 @@ export class Game {
     }
     secretWorldTick(this, dt);
     hazardTick(this, dt);
+    squidTick(this, dt);
+    if (this.squid && this.phase === 'descent') squidGuns(this, dt);
     leakTick(this, dt);
     if (this.help && this.time >= this.help.until) { this.log('crew', `🆘 ${this.crew.find((c) => c.id === this.help.by)?.name || 'They'} is back on top of ${HELP_TASKS[this.help.cls] || 'it'}. Thanks, crew!`); this.help = null; }
     if (s.evasiveT > 0) s.evasiveT -= dt;
@@ -720,7 +723,7 @@ export class Game {
 
   // -------------------------------------------------------------------------
   // phases
-  setPhase(p) { this.phase = p; this.phaseT = 0; this.fx({ t: 'phase', phase: p }); }
+  setPhase(p) { if (p !== 'descent' && this.squid) squidLetsGo(this); this.phase = p; this.phaseT = 0; this.fx({ t: 'phase', phase: p }); }
 
   startBriefing() {
     this.levelDone = false;
@@ -1591,7 +1594,7 @@ export class Game {
   autoPower() {
     const s = this.ship, sci = this.crew.find((c) => c.cls === 'scientist');
     if (sci?.human) return;
-    const fight = this.phase === 'encounter';
+    const fight = this.phase === 'encounter' || !!this.squid;   // (the squid's a fight too: the guns need their power)
     const a = s.power.alloc;
     const want = { engine: 1, shield: 1, weapons: 0, systems: 1, kitchen: 1, armory: 1, farm: 1, closet: 1, vault: 1, crew: 1 };
     want.weapons = s.guns.reduce((n, g) => n + SHIP_GUNS[g.id].power, 0);
@@ -1871,6 +1874,33 @@ export function goldRaid(g) {
   g.fx({ t: 'goldraid' });
 }
 
+/**
+ * The ship's guns on the Giant Squid (once the missile technician turns them on it; with no missile tech
+ * aboard they go for it on their own): every powered gun fires on its own clock, and a ready D-missile goes too.
+ */
+function squidGuns(g, dt) {
+  const s = g.ship;
+  const tech = g.crew.find((c) => c.cls === 'missiletech');
+  if (tech && !s.aimSquid) return;
+  const wr = g.rooms.find((r) => r.owner === 'us' && r.type === 'weapons');
+  if (!wr || wr.sys.hp <= 0) return;
+  let power = g.pw('weapons');
+  for (const [mi, gun] of s.guns.entries()) {
+    const G = SHIP_GUNS[gun.id];
+    gun.on = power >= G.power; if (!gun.on) continue;
+    power -= G.power;
+    gun.t = (gun.t || 0) + dt;
+    if (gun.t < gunPeriod(s, gun.id)) continue;
+    gun.t = 0;
+    for (let k = 0; k < G.shots; k++) g.fx({ t: 'dfire', who: 'us', w: 'gun', gun: gun.id, squid: true, delay: k * 0.12, mi });
+    hurtSquid(g, gunDmg(s, gun.id) * G.shots * (G.pierce ? 1.3 : 1), tech);
+  }
+  if (s.missiles > 0) {
+    s.missileT += dt;
+    if (s.missileT >= 9 / (1 + 0.1 * s.up.dmissile)) { s.missileT = 0; s.missiles--; g.fx({ t: 'dfire', who: 'us', w: 'missile', squid: true, mi: 'm' }); hurtSquid(g, 60 + 15 * s.up.dmissile, tech); }
+  }
+}
+
 /** One thing happens on the way down (deeper: more likely bad, and worse). */
 function randomEvent(g) {
   const L = g.level;
@@ -1878,6 +1908,8 @@ function randomEvent(g) {
   const pool = {};
   const nGood = Object.values(EVENTS).filter((e) => e.good).length, nBad = Object.values(EVENTS).length - nGood;
   for (const [id, e] of Object.entries(EVENTS)) pool[id] = e.good ? good / nGood : (1 - good) / nBad;
+  // the Giant Squid: only deep down, and likelier the deeper we go
+  pool.squid = g.tier < 2 || g.squid ? 0 : (pool.squid || 0) * (0.5 + 0.4 * g.tier);
   if (L < 5) { pool.worms = 0; pool.tentacles = 0; pool.virus *= 0.5; pool.storks *= 0.4; }
   if (L < 3) { pool.pirates = 0; pool.milkshakes = 0; }
   if (g.workingEngines() < 1) pool.engine = 0;
@@ -1970,6 +2002,7 @@ function randomEvent(g) {
     }
     case 'rocks': eventSpawn(g, 'rockmon', n(2, 0.7)); break;
     case 'tentacles': eventSpawn(g, 'tentacle', n(3, 1)); break;
+    case 'squid': startSquid(g); break;
     case 'worms': eventSpawn(g, 'burrower', n(1, 0.5)); break;
   }
 }
@@ -2084,11 +2117,7 @@ const PHASES = {
       // "Do I go?" is a player's call, never a bot's. With nobody aboard to ask, the autopilot picks what the ship needs;
       // if the players just never decide, the ship drifts into whichever tunnel it's pointing at
       if (!anyHuman && g.route.t > 2.5) { const pick = bestRoute(g); if (pick) g.arrive(pick); }
-      else if (anyHuman && g.route.t > ROUTE_AFK) {
-        const open = g.route.nodes.filter((n) => !n.locked);
-        const pick = g.rng.pick(open);
-        if (pick) { g.log('ship', `⏱ Nobody picked. The ship drifts into the nearest tunnel: ${pick.name || pick.type}.`); g.arrive(pick); }
-      }
+      // (with players aboard nothing picks for them: the fork waits until they decide)
     },
   },
   discovery: {
@@ -2568,7 +2597,7 @@ export function voteWeights(g) {
 }
 function tallyRoute(g) {
   const tally = voteWeights(g);
-  const pilot = g.crew.find((x) => x.cls === 'pilot');
+  const pilot = g.skipper;
   const pv = pilot && g.route.votes?.[pilot.id];
   let best = null;
   for (const [i, w] of Object.entries(tally)) if (best == null || w > tally[best] || (w === tally[best] && +i === pv)) best = i;
@@ -2666,7 +2695,7 @@ const COMMANDS2 = {
     if (humans.length <= 1) { g.arrive(n); return; }
     g.route.votes ||= {};
     g.route.votes[c.id] = cmd.i;
-    if (g.route.voteT == null) { g.route.voteT = g.route.t; g.log('ship', `🗳 ${c.name} votes for ${n.name || n.type}. Everyone vote! (the pilot's vote counts ${PILOT_VOTE}x)`); }
+    if (g.route.voteT == null) { g.route.voteT = g.route.t; g.log('ship', `🗳 ${c.player || c.name} votes for ${n.name || n.type}. Everyone vote! (${g.skipper?.cls === 'pilot' ? "the pilot's" : "the captain's"} vote counts ${PILOT_VOTE}x)`); }
     else g.log('ship', `🗳 ${c.name} votes for ${n.name || n.type}.`);
     if (humans.every((x) => g.route.votes[x.id] != null)) tallyRoute(g);
   },
@@ -3121,6 +3150,8 @@ const COMMANDS2 = {
   },
   pause(g, c, cmd) { g.paused = !!cmd.on; },
   release(g, c, cmd) { const i = c.monsters.findIndex((m) => (cmd.mid != null ? m.id === cmd.mid : m.type === cmd.type) && !m.out); if (i >= 0) c.monsters.splice(i, 1); },
+  /** The missile technician turns the ship's guns on the Giant Squid (or back off it). */
+  aimSquid(g, c, cmd, s) { const tech = g.crew.some((x) => x.cls === 'missiletech'); if (tech && c.cls !== 'missiletech') return { error: 'Only the missile technician aims the guns' }; s.aimSquid = !!cmd.on; if (s.aimSquid && g.squid) g.log('ship', `🎯 ${c.player || c.name} turns every gun on the GIANT SQUID!`); },
   /** Trainer: the HUD's recall button (same as R). */
   recallAll(g, c) { if (c.cls === 'trainer') ABILITY_RECALL(g, c); },
   /** HELP! Swamped: for a while everyone else gets your powers (B uses your Q; engineers' and janitors' speed rubs off). */

@@ -232,6 +232,7 @@ export function drawMob(ctx, m, type, t, opts = {}) {
   // the old games' crews are their own sprites: upright, facing left or right
   if (type.body === 'sprite') { drawThemedMob(ctx, m, type, t); ctx.restore(); return; }
   if (type.body === 'shake') { drawShake(ctx, m, type, t); ctx.restore(); drawMobAfter(ctx, m, r, t); return; }
+  if (type.body === 'arm') { drawArm(ctx, m, r, t); ctx.restore(); drawMobAfter(ctx, m, r, t); return; }
   if (type.body === 'plasmagen') { drawPlasmaGen(ctx, m, r, t); ctx.restore(); drawMobAfter(ctx, m, r, t); return; }
   ctx.rotate(m.facing || 0);
   const col = m.angryT > 0 ? '#e03030' : trapped ? mix(type.color, '#ff2a2a', 0.55) : type.color;
@@ -444,6 +445,26 @@ function drawShake(ctx, m, type, t) {
   ctx.restore();
 }
 
+/** A Giant Squid tentacle, punched down through the roof: a hole, and a thick arm rearing up out of it. */
+function drawArm(ctx, m, r, t) {
+  const gold = m.invuln && Math.sin(t * 18) > -0.3;
+  const col = gold ? '#e8b830' : '#8a2a5a', dark = gold ? '#a07010' : '#4a1230', spot = gold ? '#fff0a0' : '#e080b0';
+  ctx.rotate(-(m.facing || 0));   // (it doesn't turn: it sways)
+  ctx.fillStyle = 'rgba(0,0,0,.65)'; ctx.beginPath(); ctx.ellipse(0, r * 0.4, r * 1.3, r * 0.55, 0, 0, 7); ctx.fill();   // the hole
+  const swing = (m.atkT ?? 1) < 0.35 ? 1 : 0;   // (winding up to slam)
+  const sway = Math.sin(t * 2.4 + m.id) * 0.35 + swing * 0.9;
+  ctx.lineCap = 'round';
+  let x = 0, y = r * 0.3;
+  for (let k = 0; k < 6; k++) {
+    const a = -Math.PI / 2 + sway * (k / 6) + Math.sin(t * 3 + k + m.id) * 0.12, len = r * 0.55, w = r * (0.75 - k * 0.1);
+    const nx = x + Math.cos(a) * len, ny = y + Math.sin(a) * len;
+    ctx.strokeStyle = dark; ctx.lineWidth = w + 3; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(nx, ny); ctx.stroke();
+    ctx.strokeStyle = col; ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(nx, ny); ctx.stroke();
+    ctx.fillStyle = spot; ctx.beginPath(); ctx.arc((x + nx) / 2 + 2, (y + ny) / 2, Math.max(1.5, w * 0.16), 0, 7); ctx.fill();
+    x = nx; y = ny;
+  }
+  ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y, r * 0.18, 0, 7); ctx.fill();
+}
 /** The plasma generator (thieves' ships): a squat pylon, coils, and an orb of green-violet plasma crackling on top. */
 function drawPlasmaGen(ctx, m, r, t) {
   const k = m.hp / (m.maxHp || 1);

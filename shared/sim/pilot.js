@@ -37,7 +37,7 @@ export function descentTick(g, dt, pilotInput) {
     return;
   }
   const spd = speedFactor(g) * (d.boost ? 1.6 : 1) * g.speed;
-  d.progress += dt * spd / 86;   // ~1.5 minutes a level at normal speed (30 levels down)
+  d.progress += dt * spd / 86 * (g.squid ? 0.5 : 1);   // (the Giant Squid drags on us while it's holding on)   // ~1.5 minutes a level at normal speed (30 levels down)
   if (pilot?.atHelm || !pilotInput) gainXp(g, pilot, dt * 0.3);   // flying is the pilot's job
   // the tunnel bends now and then: the pilot banks into it (the view outside follows)
   d.turnT = (d.turnT ?? g.rng.range(4, 10)) - dt;

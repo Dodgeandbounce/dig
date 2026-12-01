@@ -12,6 +12,7 @@ import { clamp, norm, dist, dist2, angTo, uid } from './util.js';
 import { spillMilk, hosePressure, hoseRange } from './water.js';
 import { WATER, GOLD } from './data.js';
 import { say } from './classes.js';
+import { squidArmTick } from './squid.js';
 const URCHID_UP_LINES = ['Ugh. Fine. Time to supervise {name}.', 'Hey {name}! Wait up. I have notes.', 'Let me just get up... and follow {name} around. For science.', '{name}, I have been watching you. Closely. Disappointedly.', 'Okay {name}, show me what you call "working".'];
 const URCHID_DOWN_LINES = ['Okay, that\'s enough cardio. Back to the chair.', 'My work here is done. My work is insults.', '*sips coconut juice* That was exhausting for everyone.', 'Right, chair time. Call me if anybody does something dumb. Which they will.'];
 
@@ -324,13 +325,13 @@ function chooseGoal(g, c, home, enc, clear) {
     if (u.mode === 'sit' && g.time > u.until) {
       const pool = g.crew.filter((x) => x.alive && x !== c && x.cls !== 'urchid');
       const t = pool.length ? g.rng.pick(pool) : null;
-      if (t) { u.mode = 'follow'; u.target = t.id; u.until = g.time + g.rng.range(20, 35); u.next = g.time + 1.5; say(g, c, g.rng.pick(URCHID_UP_LINES).replace('{name}', t.name)); }
+      if (t) { u.mode = 'follow'; u.target = t.id; u.until = g.time + g.rng.range(45, 80); u.next = g.time + 1.5; say(g, c, g.rng.pick(URCHID_UP_LINES).replace('{name}', t.name)); }
       else u.until = g.time + 10;
     }
     if (u.mode === 'follow') {
       const t = g.crew.find((x) => x.id === u.target);
       if (t && t.alive && g.time < u.until) return { kind: 'tail', target: t };
-      u.mode = 'sit'; u.until = g.time + g.rng.range(25, 45);
+      u.mode = 'sit'; u.until = g.time + g.rng.range(18, 32);
       say(g, c, g.rng.pick(URCHID_DOWN_LINES));
     }
     return home ? { kind: 'station', room: home } : { kind: 'idle' };
@@ -623,6 +624,7 @@ export function mobTick(g, m, dt) {
   if (m.event === 'strawberry') return strawberryTick(g, m, dt, spd);
   if (m.event === 'milkshake') return milkshakeTick(g, m, dt, spd);
   if (m.event === 'plasmagen') return plasmaGenTick(g, m, dt);
+  if (m.squidArm) return squidArmTick(g, m, dt);
 
   // attacks of opportunity
   if (t && t.alive) {

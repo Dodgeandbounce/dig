@@ -10,7 +10,13 @@ const VOL_KEY = 'doigo.volume';
 const MASTER = 0.8, MUSIC = 0.17;
 const vol = { master: 1, sfx: 1, music: 1, amb: 1 };
 try { Object.assign(vol, JSON.parse(localStorage.getItem(VOL_KEY) || '{}')); } catch {}
-let curOut = null;   // which bus the sound being played right now goes to (null: the effects bus)
+let curOut = null;
+// How many sound voices are playing right now. A big fight could start hundreds at once, and the browser's
+// audio thread would choke on them (that's the sound cutting out): past the cap, new effects are skipped.
+let voices = 0;
+const MAX_VOICES = 64;
+const voiceDone = () => { voices = Math.max(0, voices - 1); };
+const roomFor = (n = 1) => voices + n <= MAX_VOICES;   // which bus the sound being played right now goes to (null: the effects bus)
 export const getVolumes = () => ({ ...vol });
 export function setVolume(kind, v) {
   if (!(kind in vol)) return;
@@ -53,7 +59,7 @@ export function toggleMute() { muted = !muted; try { localStorage.setItem('doigo
 // from wherever at() says
 const bufs = new Map();   // url -> AudioBuffer | 'loading' | 'bad'
 export function playSample(url, vol = 0.8) {
-  if (!ac || muted) return;
+  if (!ac || muted || !roomFor()) return;
   const p = place;
   const go = (buf) => {
     const src = ac.createBufferSource(); src.buffer = buf;
@@ -62,6 +68,7 @@ export function playSample(url, vol = 0.8) {
     src.connect(g);
     const bus = curOut || sfxGain;
     if (p?.pan && ac.createStereoPanner) { const sp = ac.createStereoPanner(); sp.pan.value = p.pan; g.connect(sp); sp.connect(bus); } else g.connect(bus);
+    voices++; src.onended = voiceDone;
     src.start();
   };
   const b = bufs.get(url);
@@ -113,7 +120,7 @@ function noise() {
  * delay = seconds from now, out = which bus. decay: 'exp' (default) or 'lin'.
  */
 function tone({ f = 440, f2, type = 'square', dur = 0.1, vol = 0.2, attack = 0.004, noise: isNoise = false, q, filter, j = 0.06, delay = 0, out, pan }) {
-  if (!ac || muted) return;
+  if (!ac || muted || !roomFor()) return;
   const t = ac.currentTime + delay;
   dur = jit(dur, j * 0.8); vol = jit(vol, 0.15) * (place ? place.vol : 1);
   const k = 1 + (R() - 0.5) * 2 * j;
@@ -134,6 +141,7 @@ function tone({ f = 440, f2, type = 'square', dur = 0.1, vol = 0.2, attack = 0.0
   const bus = out || curOut || sfxGain;
   if (p && ac.createStereoPanner) { const sp = ac.createStereoPanner(); sp.pan.value = p; g.connect(sp); sp.connect(bus); }
   else g.connect(bus);
+  voices++; src.onended = voiceDone;
   src.start(t, isNoise ? R() * 1.5 : 0); src.stop(t + dur + 0.02);
 }
 const nz = (o) => tone({ ...o, noise: true });
@@ -176,7 +184,7 @@ function explosion(r = 50) {
  */
 const VOWELS = { a: [800, 1200], e: [500, 1900], i: [320, 2400], o: [500, 900], u: [350, 700] };
 function yell({ f0 = 300, slide = 0.6, dur = 0.6, vowel = 'a', vib = 6, vibDepth = 0.04, vol = 0.16, delay = 0, wave = 'sawtooth', breath = 0.3 }) {
-  if (!ac || muted) return;
+  if (!ac || muted || !roomFor()) return;
   const t = ac.currentTime + delay, v = vol * (place ? place.vol : 1);
   const osc = ac.createOscillator(); osc.type = wave;
   osc.frequency.setValueAtTime(f0, t); osc.frequency.linearRampToValueAtTime(f0 * 1.15, t + dur * 0.15); osc.frequency.exponentialRampToValueAtTime(Math.max(40, f0 * slide), t + dur);
@@ -189,12 +197,12 @@ function yell({ f0 = 300, slide = 0.6, dur = 0.6, vowel = 'a', vib = 6, vibDepth
   const p = place?.pan ?? 0;
   const bus = curOut || sfxGain;
   if (p && ac.createStereoPanner) { const sp = ac.createStereoPanner(); sp.pan.value = p; g.connect(sp); sp.connect(bus); } else g.connect(bus);
-  osc.start(t); lfo.start(t); osc.stop(t + dur + 0.05); lfo.stop(t + dur + 0.05);
+  voices++; osc.onended = voiceDone; osc.start(t); lfo.start(t); osc.stop(t + dur + 0.05); lfo.stop(t + dur + 0.05);
   if (breath) nz({ f: f2, dur: dur * 0.8, vol: vol * breath, filter: 'bandpass', q: 1.5, delay });
 }
 /** One singer in the ship's choir: a steady note with a little vibrato, on a vowel. */
 function sing(f, dur, vowel = 'a', vol = 0.06, delay = 0) {
-  if (!ac || muted) return;
+  if (!ac || muted || !roomFor()) return;
   const t = ac.currentTime + delay;
   const osc = ac.createOscillator(); osc.type = 'sawtooth'; osc.frequency.setValueAtTime(f * 0.985, t); osc.frequency.linearRampToValueAtTime(f, t + 0.06);
   const lfo = ac.createOscillator(), lg = ac.createGain(); lfo.frequency.value = 5 + R() * 1.2; lg.gain.value = f * 0.012; lfo.connect(lg); lg.connect(osc.frequency);
@@ -202,12 +210,14 @@ function sing(f, dur, vowel = 'a', vol = 0.06, delay = 0) {
   const [f1, f2] = VOWELS[vowel] || VOWELS.a;
   for (const [ff, q, k] of [[f1, 6, 1], [f2, 8, 0.5]]) { const bq = ac.createBiquadFilter(); bq.type = 'bandpass'; bq.frequency.value = ff; bq.Q.value = q; const gg = ac.createGain(); gg.gain.value = k * 3; osc.connect(bq); bq.connect(gg); gg.connect(g); }
   g.connect(curOut || sfxGain);
-  osc.start(t); lfo.start(t); osc.stop(t + dur + 0.05); lfo.stop(t + dur + 0.05);
+  voices++; osc.onended = voiceDone; osc.start(t); lfo.start(t); osc.stop(t + dur + 0.05); lfo.stop(t + dur + 0.05);
 }
 /** The whole choir on one syllable: a chord (semitones over the root), with an octave below. */
 function choir(root, chord, dur, vowel, vol, delay) {
-  for (const s of chord) { const f = root * Math.pow(2, s / 12); sing(f, dur, vowel, vol, delay); sing(f * 1.003, dur, vowel, vol * 0.6, delay + 0.01); }
-  sing(root / 2, dur, vowel === 'i' ? 'e' : vowel, vol * 0.9, delay);
+  // (each phrase starts its voices when it's sung, so a long chorus never holds dozens of voices waiting)
+  const go = () => { for (const s of chord) sing(root * Math.pow(2, s / 12), dur, vowel, vol * 1.4, 0);
+    sing(root / 2, dur, vowel === 'i' ? 'e' : vowel, vol * 0.9, 0); };
+  if (delay > 0.02) setTimeout(go, delay * 1000); else go();
 }
 const HALLE = ['a', 'e', 'u', 'a'];   // hal-le-lu-jah
 // each class dies in its own voice
@@ -457,7 +467,13 @@ export const sfx = {
 // music: a drone that follows the depth, and a beat that speeds up in fights. The song moves
 // between sections, and every layer of the earth has its own scale, so it keeps changing.
 let intensity = 0, depth = 0, beatTimer = null, step = 0, section = 0, jukebox = 0;
-export function setIntensity(v, tier) { intensity = v; if (tier != null) depth = Math.max(0, Math.min(4, tier)); }
+let wakeT = 0;
+export function setIntensity(v, tier) {
+  intensity = v; if (tier != null) depth = Math.max(0, Math.min(4, tier));
+  // (called every frame: every couple of seconds, make sure the audio is still running)
+  const now = performance.now();
+  if (ac && now - wakeT > 2000) { wakeT = now; if (ac.state !== 'running' && !document.hidden) ac.resume().catch(() => {}); }
+}
 /** The jukebox from a Deep City: 0 off, else which song. It replaces the ship's music, fights and all. */
 export function setJukebox(song) { jukebox = song | 0; }
 // the jukebox songs: [bass line, chord roots, swing?, beat] in semitones over A (110 Hz)
@@ -527,10 +543,12 @@ function startMusic() {
   tick();
 }
 function mtone(f, dur, type, vol, isNoise) {
+  if (voices > MAX_VOICES + 24) return;
   const t = ac.currentTime; const g = ac.createGain();
   g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
   let src, node;
   if (isNoise) { src = noise(); const hp = ac.createBiquadFilter(); hp.type = f > 2000 ? 'highpass' : 'bandpass'; hp.frequency.value = f; src.connect(hp); node = hp; }
   else { src = ac.createOscillator(); src.type = type; src.frequency.value = f; node = src; }
+  voices++; src.onended = voiceDone;
   node.connect(g); g.connect(musicGain); src.start(t, isNoise ? R() : 0); src.stop(t + dur + 0.02);
 }

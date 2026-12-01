@@ -605,7 +605,7 @@ export const ENEMY_WEAPONS = [
 // The Ship-Eater: once a run the enemy mix is a single thing, "100%", and it is the main event. Heavily
 // armoured, a mountain of health, hits hard, and it EATS SHIPS: it chews through walls, swallows whole
 // rooms (theirs too, if their ship is docked), grabs our scrap and gets bigger and nastier as it feeds.
-export const HOARDER = { name: 'The Ship-Eater', race: 'golem', body: 'hoarder', color: '#5a5048', eye: '#ffb020', size: 3.2, hp: 1500, speed: 50, dmgMul: 2.4, weapon: 'maul' };
+export const HOARDER = { name: 'The Ship-Eater', race: 'golem', body: 'hoarder', color: '#5a5048', eye: '#ffb020', size: 3.2, hp: 1900, speed: 60, dmgMul: 2.9, weapon: 'maul' };   // (a bit tougher, faster and meaner: it was going down too easily)
 
 // Every ship we fight has a crew like ours: the same jobs, each one a class of its own (drawn as foxes
 // in their colours, a red band on the arm). Lose one and their ship loses what that job does, so a
@@ -644,6 +644,7 @@ export const THIEVES = [
 export const EVENT_CREATURES = [
   { id: 'stork',      name: 'Stork Army',     body: 'stork',   color: '#e8e8e0', eye: '#202020', size: 1.0, hp: 30,  speed: 260, dmg: 1.0, weapon: 'claws' },
   { id: 'rockmon',    name: 'Rock Monster',   body: 'rock',    color: '#6a6460', eye: '#ffa040', size: 1.8, hp: 260, speed: 48,  dmg: 1.8, weapon: 'club', armor: 0.35 },
+  { id: 'squidarm',   name: 'Giant Squid Tentacle', body: 'arm', color: '#8a2a5a', eye: '#ffe060', size: 1.6, hp: 170, speed: 0, dmg: 1.2, weapon: 'claws', armor: 0.1 },
   { id: 'tentacle',   name: 'Tentacle Thing', body: 'squid',   color: '#6a2a6a', eye: '#f0ff60', size: 1.5, hp: 120, speed: 90,  dmg: 1.4, weapon: 'harpoon' },
   { id: 'burrower',   name: 'Burrowing Worm', body: 'worm',    color: '#c08070', eye: '#101010', size: 1.7, hp: 220, speed: 110, dmg: 1.6, weapon: 'drill' },
   { id: 'strawberry', name: 'Giant Strawberry', body: 'berry', color: '#e02840', eye: '#fff0a0', size: 1.6, hp: 90,  speed: 210, dmg: 1.3, weapon: 'claws' },
@@ -692,6 +693,7 @@ export const EVENTS = {
   virus:      { good: false, name: 'Virus outbreak',      text: 'Something in the storage hold is screaming. And multiplying. Kill it before it fills the room!' },
   rocks:      { good: false, name: 'Rock monsters',       text: 'Rock monsters shoulder in through the hull. Slow, all health, all punch.' },
   tentacles:  { good: false, name: 'Tentacles',           text: 'Tentacles. Through the walls. Why is it always tentacles.' },
+  squid:      { good: false, name: 'THE GIANT SQUID',     text: 'Something enormous wraps round the ship. Its tentacles come smashing down through the roof!' },
   milkshakes: { good: false, name: 'Milkshake monsters',  text: 'GIANT MILKSHAKES waddle in through the hull. They tip over and slosh ice cream everywhere: it puts fires out, but standing in it HURTS. Smash them!' },
   worms:      { good: false, name: 'Burrowing worms',     text: 'Burrowing worms are tunnelling in and out of the ship, eating holes everywhere. Kill them before the dirt (and worse) pours in!' },
 };

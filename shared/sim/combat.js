@@ -222,6 +222,11 @@ export function killMob(g, m, src = {}) {
   // drops
   if (m.carryGems) { const p = dropPickup(g, m.x, m.y, 'gem', m.carryGems); p.val = m.carryVal; }
   if (m.carryGold) { g.objs.push({ id: uid(), kind: 'crate', gold: true, bars: m.carryGold, x: m.x, y: m.y, owner: 'us', dropped: true }); g.fx({ t: 'text', x: m.x, y: m.y - 24, text: 'the gold! (E to pick it up)', color: '#ffd84a' }); }
+  if (m.squidArm && g.squid) {   // a tentacle chopped off: the squid feels it
+    g.squid.hp -= g.squid.maxHp * 0.06;
+    g.fx({ t: 'squidhit', x: g.squid.x, y: g.squid.y, dmg: Math.round(g.squid.maxHp * 0.06) });
+    g.log('combat', `🦑 Tentacle down! The squid shudders (${Math.max(0, Math.round(g.squid.hp / g.squid.maxHp * 100))}% left).`);
+  }
   if (m.plasmaFor != null) {
     const es = g.enemyShips.find((s) => s.id === m.plasmaFor);
     if (es) { es.plasma = 0; g.log('alert', `⚡ ${es.name}'s PLASMA GENERATOR is smashed! Its shield is down: our guns and missiles can hit it now.`); }

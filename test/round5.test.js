@@ -34,7 +34,7 @@ test('port: the pilot can go early during the warning', () => {
   assert.notEqual(g.phase, 'port');
 });
 
-test('route: with a player aboard the bots never pick, only the AFK timer does (by what the ship needs)', () => {
+test('route: with a player aboard nothing picks for them, not the bots and not a timer (the fork waits)', () => {
   const g = live(5);
   const pilot = g.crew.find((c) => c.cls === 'pilot'); pilot.human = false;
   const me = g.crew.find((c) => c.cls !== 'pilot' && c.cls !== 'urchid'); me.human = true;
@@ -46,7 +46,9 @@ test('route: with a player aboard the bots never pick, only the AFK timer does (
   assert.equal(g.phase, 'route', 'still waiting for the player');
   g.command(pilot, { t: 'route', i: 0 });
   assert.equal(g.phase, 'route', 'a bot cannot vote');
-  step(g, ROUTE_AFK - 28);
+  step(g, ROUTE_AFK + 30);
+  assert.equal(g.phase, 'route', "still waiting, minutes later: it is the players' call");
+  g.command(me, { t: 'route', i: 1 });
   assert.notEqual(g.phase, 'route');
 });
 
