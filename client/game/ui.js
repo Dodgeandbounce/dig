@@ -6,7 +6,7 @@ import {
   TILE, SLOT_W, SLOT_H, STARTER_MONSTERS, FURNITURE, FURNITURE_SPOTS, HEALTH_TREE, HEALTH_UP_MAX, HEALTH_VIT, HEALTH_THICK, HEALTH_MEND, WATER, SECRET_UPGRADES, SECRET_MAX, secretCost,
   GUN_RARITY, CHEF_FOODS, KITCHEN_GEAR, recipeGear, goldBarValue, powerMax,
 } from '../shared/sim/data.js';
-import { interactTarget, DASH_COST, fixKey, healthOpen } from '../shared/sim/classes.js';
+import { interactTarget, DASH_COST, fixKey, healthOpen, REEL_LEN, reelAt, slotMaxBet } from '../shared/sim/classes.js';
 import { secretOpen } from '../shared/sim/secrets.js';
 import { CUBES, MON_STATS, MON_STAT_MAX, monNeed, monTrainCost } from '../shared/sim/monsters.js';
 import { HELP, HELP_TASKS } from '../shared/sim/hazards.js';
@@ -67,7 +67,10 @@ export function createUI(root, api) {
   const modal = $('.g-modal'), card = $('.g-card');
   let modalKind = null, modalData = null, lastHtml = '';
   let lastG = null, myVote = null;
-  let chefCart = {};   // the chef's market: what's in the cart (food id -> how many)   // (what I last voted on: the vote window stays shut once you have)
+  let chefCart = {};
+  let slotBet = 20;               // the slot machine's bet
+  let gtBase = { gt: 0, at: 0 };  // the game's clock, smoothed between frames (the reels scroll on it)
+  const gameNow = () => gtBase.gt + Math.min(0.25, (performance.now() - gtBase.at) / 1000);   // the chef's market: what's in the cart (food id -> how many)   // (what I last voted on: the vote window stays shut once you have)
   let logItems = [];
   let briefShownFor = -1;
   let portTab = 'market';
@@ -95,6 +98,9 @@ export function createUI(root, api) {
     if (act.pick) { roomPick = act.pick; render(true); return; }
     if ('pickF' in act) { furnPick = act.pickF; render(true); return; }
     if (act.t === 'buyFurniture') furnPick = null;
+    if (act.slotBet != null) { const me = api.me(); slotBet = act.slotBet === 'max' ? Math.max(5, slotMaxBet(me)) : Math.max(5, Math.min(slotMaxBet(me), slotBet + act.slotBet)); render(true); return; }
+    if (act.t === 'slotsStop') act.at = gameNow();
+    if (act.t === 'slotsPull') act.bet = slotBet;
     if (act.cart) { chefCart[act.cart] = Math.max(0, (chefCart[act.cart] || 0) + act.d); if (!chefCart[act.cart]) delete chefCart[act.cart]; render(true); return; }
     if (act.cartClear) { chefCart = {}; render(true); return; }
     if (act.cartFill) {
@@ -201,6 +207,7 @@ export function createUI(root, api) {
 
   // -------------------------------------------------------------------------
   function update(g, me, view) {
+    if (g.time !== gtBase.gt) gtBase = { gt: g.time, at: performance.now() };
     root.classList.toggle('piloting', !!view.pilot);
     // top bar
     const s = g.ship;
@@ -334,7 +341,11 @@ export function createUI(root, api) {
       if (g.phase === 'route' && modalKind !== 'route' && !voted && modalKind !== 'story') openModal('route');
       if (g.phase !== 'port') portLeft = false;
       if (g.phase === 'port' && !portLeft && modalKind !== 'port' && modalKind !== 'upgrades') openModal('port');
-      if (g.phase === 'aftermath' && modalKind !== 'aftermath' && aftermathSeen !== aftermathKey(g) && (!modalKind || modalKind === 'stranded')) openModal('aftermath');
+      if (g.phase === 'aftermath' && modalKind !== 'aftermath' && aftermathSeen !== aftermathKey(g) && (!modalKind || modalKind === 'stranded')) {
+        const boss = g.skipper;
+        if (!boss || boss === me || !boss.human) openModal('aftermath');
+        else { aftermathSeen = aftermathKey(g); toast(`🏆 Victory! Loot their ship (E on the crates). ${boss.player || boss.name} calls everyone back aboard.`); }
+      }
       if (modalKind === 'route' && g.phase !== 'route') closeModal();
       if (modalKind === 'port' && g.phase !== 'port') closeModal();
       if (modalKind === 'aftermath' && g.phase !== 'aftermath') closeModal();
@@ -473,9 +484,11 @@ export function createUI(root, api) {
     btn.classList.toggle('hidden', !can);
     if (can) {
       const left = Math.max(0, (me.helpAt ?? -1e9) + HELP.cooldown - g.time);
-      const label = left > 0 ? `🆘 Help! ${Math.ceil(left)}s` : '🆘 Help!';
+      const on = g.help?.by === me.id && g.time < g.help.until;
+      const label = on ? `🆘 HELP ON · ${Math.ceil(g.help.until - g.time)}s (click to stop)` : left > 0 ? `🆘 Help! ${Math.ceil(left)}s` : '🆘 Help!';
       if (btn.textContent !== label) btn.textContent = label;
-      btn.disabled = left > 0;
+      btn.disabled = !on && left > 0;
+      btn.classList.toggle('on', on);
     }
     const h = g.help && g.time < g.help.until ? g.help : null;
     const mine = h && h.by === me.id;
@@ -515,6 +528,44 @@ export function createUI(root, api) {
   }
   function card_draw(g) {
     card.querySelectorAll('canvas[data-mon]').forEach((cv) => { const ty = g.roster[+cv.dataset.mon]; if (!ty) return; const c = cv.getContext('2d'); c.clearRect(0, 0, 48, 48); drawMob(c, { x: 24, y: 26, r: 14, facing: Math.PI / 2, id: +cv.dataset.mon, hp: 1, maxHp: 1 }, ty, 0); });
+  }
+  /** The reels, drawn every frame while the casino is open: each one a column of gem symbols dropping past a window. */
+  let slotLoop = false;
+  function slotAnim() {
+    if (slotLoop) return;
+    slotLoop = true;
+    const step = () => {
+      const cv = card.querySelector('canvas[data-reels]');
+      const me = api.me();
+      if (!cv || modalKind !== 'panel' || !me) { slotLoop = false; return; }
+      const c = cv.getContext('2d'), W = cv.width, H = cv.height;
+      const S = me.slot, last = me.lastSpin, now = gameNow();
+      c.fillStyle = '#1a0c10'; c.fillRect(0, 0, W, H);
+      const n = Math.round(W / 90);
+      for (let i = 0; i < n; i++) {
+        const x = i * 90 + 6, w = 78;
+        const gr = c.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, '#2a1a10'); gr.addColorStop(0.5, '#fff6e0'); gr.addColorStop(1, '#2a1a10');
+        c.fillStyle = gr; c.fillRect(x, 6, w, H - 12);
+        c.save(); c.beginPath(); c.rect(x, 6, w, H - 12); c.clip();
+        c.font = '34px system-ui'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = '#5a1a20';
+        const reel = S?.reels[i];
+        if (reel) {
+          // the strip drops past: fractional position for smooth scrolling (stopped: snaps to its symbol)
+          const pos = reel.stop != null ? reel.stop : reel.off + Math.max(0, now - S.t0) * reel.speed;
+          const base = Math.floor(pos), frac = reel.stop != null ? 0 : pos - base;
+          for (let k = -2; k <= 2; k++) {
+            const idx = ((base - k) % REEL_LEN + REEL_LEN) % REEL_LEN;
+            c.fillText(reel.strip[idx], x + w / 2, H / 2 + (k + frac) * 46);
+          }
+        } else if (last?.reels?.[i]) c.fillText(last.reels[i], x + w / 2, H / 2);
+        else c.fillText('7', x + w / 2, H / 2);
+        c.restore();
+        // the window: what you get is what's in it when you stop
+        c.strokeStyle = reel?.stop != null ? '#7cff9a' : '#f4c542'; c.lineWidth = 3; c.strokeRect(x + 2, H / 2 - 24, w - 4, 48);
+      }
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
   }
   function weaponName(me) {
     return { pistol: 'Blaster', wrench: 'Wrench (repairs too)', heckle: 'Heckle', dualpistol: 'Dual pistols', cleaver: 'Cleaver', axe: 'Axe', rocket: 'Rockets', rifle: 'Assault rifle',
@@ -1016,7 +1067,7 @@ export function createUI(root, api) {
         const used = g.powerUsed();
         const cells = Array.from({ length: s.power.cells }, (_, k) => `<i class="${k < used ? 'on' : ''}"></i>`).join('');
         const rows = Object.entries(POWER_SYS).map(([k, P]) => { const n = s.power.alloc[k] || 0, mx = powerMax(s, k), has = g.hasRack ? g.hasRack(k) : true;
-          return `<div class="prow ${has ? '' : 'off'}"><b>${P.name}</b><span class="pips">${Array.from({ length: mx }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('')}</span>
+          return `<div class="prow ${has ? '' : 'off'}"><b>${P.name}</b><span class="pips">${Array.from({ length: mx }, (_, i) => sci && has ? `<i class="${i < n ? 'on' : ''} click" title="Set to ${i + 1}" data-act='${JSON.stringify({ t: 'power', sys: k, set: n === i + 1 ? i : i + 1 })}'></i>` : `<i class="${i < n ? 'on' : ''}"></i>`).join('')}</span>${sci && has ? btn('Max', { t: 'power', sys: k, set: mx }, n < mx && used < s.power.cells) : ''}
             ${sci ? `${btn('−', { t: 'power', sys: k, d: -1 }, n > 0)}${btn('+', { t: 'power', sys: k, d: 1 }, used < s.power.cells && n < mx && has)}` : ''}<small>${esc(P.desc)}${has ? '' : ` <i class="bad">(no ${ROOMS[P.room]?.name || P.room} aboard)</i>`}</small></div>`; }).join('');
         return head('Laboratory', 'Research takes time at the lab and costs scrap. The power cells are routed from here.') + sysLine +
           `<h3>⚡ Power routing</h3><div class="cells">${cells}<small>${used}/${s.power.cells} cells in use${sci ? '' : ' · only the scientist can move them (without one, they spread out on their own)'}</small></div>
@@ -1033,10 +1084,16 @@ export function createUI(root, api) {
       case 'bubbler': return head('Bubble Grotto', 'You can see the air currents: one runs all the way round the outer walkway, and a couple wind from room to room. They shift with every docking. Bubbles ride them, and so can you: Space hops onto a bubble.') + sysLine + close;
       case 'office': return head('Field Office', 'Marked targets show a gold ring. Take them out with the PPK.') + sysLine + `<p>Mission rank: ${me.missionRank || 0}. Higher rank = more dangerous marks, bigger pay.</p>` + close;
       case 'casino': {
-        const last = me.lastSpin;
-        return head('Casino Nook', 'Spin yourself for 5. Matching symbols pay; any real win doubles the money you pick up for 30s.') + sysLine +
-          `${last ? `<div class="reels">${last.reels.map((r) => `<span>${r}</span>`).join('')}</div><p>${last.win ? `Won ${last.win}!` : 'Nothing.'}</p>` : ''}
-          <div class="row">${me.cls === 'slots' ? btn('Spin (5)', { t: 'spin' }, me.wallet >= 5) : '<span class="muted">Only the Slot Machine plays itself.</span>'}</div>` + close;
+        const last = me.lastSpin, S = me.slot, maxBet = slotMaxBet(me);
+        slotBet = Math.max(5, Math.min(Math.max(5, maxBet), slotBet));
+        if (me.cls !== 'slots') return head('Casino Nook', 'The Slot Machine plays itself here.') + sysLine + '<p class="muted">Only the Slot Machine can play.</p>' + close;
+        setTimeout(slotAnim, 0);
+        const n = S ? S.reels.length : 3 + Math.min(2, me.upgrades[0]);
+        return head('Casino Nook', 'Bet your own money and pull the lever. Every reel drops at its own speed: hit STOP when the symbol you want is in the window. Matches pay (pair: your bet back · three: 3× · four: 6× · all: 10×, 💎 20×, 7s 50×). A win of 3× or more doubles the money you pick up for 30s.') + sysLine +
+          `<canvas class="slotreels" data-reels width="${n * 90}" height="150"></canvas>
+          ${S ? `<div class="row slotstops">${S.reels.map((r, i) => btn(r.stop != null ? '✓' : `STOP ${i + 1}`, { t: 'slotsStop', i }, r.stop == null)).join('')}</div><p class="muted">Bet ${S.bet}. Stop them one by one.</p>`
+            : `<div class="row slotbet"><button class="ghost" data-act='{"slotBet":-10}'>−10</button><b>Bet ${slotBet}</b><button class="ghost" data-act='{"slotBet":10}'>+10</button><button class="ghost" data-act='{"slotBet":"max"}'>Max (${maxBet})</button>${btn('🎰 PULL THE LEVER', { t: 'slotsPull' }, me.wallet >= 5 && slotBet <= me.wallet)}</div>`}
+          ${last && !S ? `<p class="${last.win > (last.bet || 5) ? 'good' : ''}">${last.reels.join(' ')} · ${last.win ? `won ${last.win}${last.bet ? ` on a bet of ${last.bet}` : ''}!` : 'nothing this time.'}</p>` : ''}` + close;
       }
       case 'guardpost': return head('Guard Post', 'The Vurfenstaff becomes anything: staff, blade, rifle, shotgun (F). Phase out of this dimension (Q). Ice cubes (RMB) block bullets.') + sysLine + close;
       case 'lounge': return head("Urchid's Lounge", 'You sink into the lounge chair. The coconut juice is excellent. You have contributed nothing. Perfect.') + close;

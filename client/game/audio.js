@@ -14,6 +14,16 @@ let curOut = null;
 // How many sound voices are playing right now. A big fight could start hundreds at once, and the browser's
 // audio thread would choke on them (that's the sound cutting out): past the cap, new effects are skipped.
 let voices = 0;
+const VOICE_MAX = 0.22;   // (the loudest any one synth voice gets)
+// the old games' recorded sounds were made at all sorts of volumes: each one is levelled to the same loudness
+const level = new Map();   // url -> gain that brings it to the target loudness
+function levelOf(buf) {
+  const d = buf.getChannelData(0), step = Math.max(1, Math.floor(d.length / 4000));
+  let sum = 0, n = 0, peak = 0;
+  for (let i = 0; i < d.length; i += step) { const v = d[i]; sum += v * v; n++; if (Math.abs(v) > peak) peak = Math.abs(v); }
+  const rms = Math.sqrt(sum / Math.max(1, n)) || 0.05;
+  return Math.max(0.15, Math.min(1.4, 0.09 / rms, 0.9 / (peak || 1)));
+}
 const MAX_VOICES = 64;
 const voiceDone = () => { voices = Math.max(0, voices - 1); };
 const roomFor = (n = 1) => voices + n <= MAX_VOICES;   // which bus the sound being played right now goes to (null: the effects bus)
@@ -64,7 +74,7 @@ export function playSample(url, vol = 0.8) {
   const go = (buf) => {
     const src = ac.createBufferSource(); src.buffer = buf;
     src.playbackRate.value = 1 + (R() - 0.5) * 0.08;   // (never quite the same twice)
-    const g = ac.createGain(); g.gain.value = vol * (p ? p.vol : 1);
+    const g = ac.createGain(); g.gain.value = vol * 0.6 * (level.get(url) ?? 1) * (p ? p.vol : 1);
     src.connect(g);
     const bus = curOut || sfxGain;
     if (p?.pan && ac.createStereoPanner) { const sp = ac.createStereoPanner(); sp.pan.value = p.pan; g.connect(sp); sp.connect(bus); } else g.connect(bus);
@@ -75,7 +85,7 @@ export function playSample(url, vol = 0.8) {
   if (b instanceof AudioBuffer) return go(b);
   if (b) return;   // (still loading, or it wouldn't decode)
   bufs.set(url, 'loading');
-  fetch(url).then((r) => r.arrayBuffer()).then((a) => ac.decodeAudioData(a)).then((buf) => { bufs.set(url, buf); go(buf); }).catch(() => bufs.set(url, 'bad'));
+  fetch(url).then((r) => r.arrayBuffer()).then((a) => ac.decodeAudioData(a)).then((buf) => { bufs.set(url, buf); level.set(url, levelOf(buf)); go(buf); }).catch(() => bufs.set(url, 'bad'));
 }
 
 // ---- a themed ship's music: while you're aboard one, its game's song plays and the synth fades out
@@ -122,7 +132,7 @@ function noise() {
 function tone({ f = 440, f2, type = 'square', dur = 0.1, vol = 0.2, attack = 0.004, noise: isNoise = false, q, filter, j = 0.06, delay = 0, out, pan }) {
   if (!ac || muted || !roomFor()) return;
   const t = ac.currentTime + delay;
-  dur = jit(dur, j * 0.8); vol = jit(vol, 0.15) * (place ? place.vol : 1);
+  dur = jit(dur, j * 0.8); vol = Math.min(VOICE_MAX, jit(vol, 0.15)) * (place ? place.vol : 1);
   const k = 1 + (R() - 0.5) * 2 * j;
   const g = ac.createGain();
   g.gain.setValueAtTime(0, t);

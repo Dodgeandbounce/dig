@@ -176,7 +176,7 @@ export function leakTick(g, dt) {
     if (g.rng.chance(dt * 0.8)) addMess(g, o.x + g.rng.range(-20, 20), o.y + g.rng.range(-20, 20), 'dirt', 1);
   }
 }
-export const LEAK_DRAIN = 1.1;   // water a second (it was 2.5 a leak)
+export const LEAK_DRAIN = 0.75;   // water a second (it was 2.5 a leak)
 /**
  * Holding the repair key (or E) next to a burst pipe patches it: the engineer (or anyone helping the engineer)
  * in under 2 seconds, anyone else in about 4. Returns true when there was a leak to work on.
@@ -197,7 +197,7 @@ export function patchLeak(g, c, dt) {
 
 // ---------------------------------------------------------------------------
 // HELP! A swamped crew member calls for help: for a while everybody else gets their powers.
-export const HELP = { time: 25, cooldown: 75 };
+export const HELP = { time: 90, cooldown: 30 };   // (a toggle: on until you switch it off, or 90 seconds; then a short cooldown)
 /** The job each class shouts for help with. */
 export const HELP_TASKS = {
   pilot: 'flying', engineer: 'repairs', urchid: 'insults', guard: 'the vault', chef: 'cooking', mrclean: 'cleaning and fires', missiletech: 'the guns',

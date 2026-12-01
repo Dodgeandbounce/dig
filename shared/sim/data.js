@@ -401,14 +401,14 @@ export const SHIP_UPGRADES = {
 // but a system with no cells can't run its extras.
 // Water: the vat feeds a fire hose on the wall of every room. Spraying drains it; ports sell more, but
 // only ever ration it out up to two-thirds of the vat (a bigger vat is how you carry more).
-export const WATER = {
-  base: 240, perVat: 120,        // vat size
-  flow: 16, flowPer: 5,          // water a second while spraying (Hose Pump: more)
+export const WATER = {   // (gentler than it was: a bigger vat, a thriftier hose, and ports fill it all the way)
+  base: 320, perVat: 140,        // vat size
+  flow: 11, flowPer: 4,          // water a second while spraying (Hose Pump: more)
   range: 150, rangePer: 30,      // how far the stream reaches (px)
   douse: 3.2,                    // how fast the stream kills a fire (an extinguisher: 0.6)
   hoseLen: 9 * 32,               // how far you can drag a hose from its reel
   kick: 330, kickPer: 40,        // the kickback (it's a FIREHOSE: hold on tight, or get a friend to grab it too)
-  price: 0.6, ration: 2 / 3,     // coins a unit at ports, and how full they'll fill it
+  price: 0.6, ration: 1,     // coins a unit at ports, and how full they'll fill it
 };
 // Spilt milk (from the milkshake monsters): it puts fires out, hurts whoever stands in it, and dries up.
 export const MILK = { life: 22, dps: 6, r: 26 };
@@ -440,7 +440,7 @@ export const POWER_SYS = {
   crew:    { name: 'Class-room racks', max: 4, desc: "Each cell: +5% damage and 5% faster abilities for everyone (powers the racks in every crew member's room)." },
 };
 /** Most cells a system can take: Power Racks (ship upgrade) add one to every crew room's rack every 2 levels. */
-export const powerMax = (s, k) => (POWER_SYS[k]?.max || 0) + ((POWER_SYS[k]?.room || k === 'crew') ? Math.floor((s?.up?.racks || 0) / 2) : 0);
+export const powerMax = (s, k) => k === 'weapons' ? Math.max(POWER_SYS.weapons.max, 4 * (s?.gunSlots || GUN_SLOTS)) : (POWER_SYS[k]?.max || 0) + ((POWER_SYS[k]?.room || k === 'crew') ? Math.floor((s?.up?.racks || 0) / 2) : 0);
 export const POWER_DEFAULT = { engine: 1, shield: 1, weapons: 1, systems: 1, kitchen: 1, armory: 0, farm: 0, closet: 0, vault: 0, crew: 0 };
 
 // Ship guns. The D-gun comes with the ship. The rest are found in enemy wrecks or bought at ports,
@@ -484,7 +484,7 @@ export function rollGun(rng, tier = 0, not = [], trader = false) {
   }
   return Object.keys(w).length ? rng.weighted(w) : 'pea';
 }
-export const GUN_SLOTS = 3;           // guns the weapons bay starts with (+1 per extra weapons bay, +1 per rack extension: up to 10)
+export const GUN_SLOTS = 4;           // guns the weapons bay starts with (+1 per extra weapons bay, +1 per rack extension: up to 10)
 
 // ---------------------------------------------------------------------------
 // Gems: all kinds, worth different amounts. Deeper down the rich ones turn up more often.
@@ -605,7 +605,7 @@ export const ENEMY_WEAPONS = [
 // The Ship-Eater: once a run the enemy mix is a single thing, "100%", and it is the main event. Heavily
 // armoured, a mountain of health, hits hard, and it EATS SHIPS: it chews through walls, swallows whole
 // rooms (theirs too, if their ship is docked), grabs our scrap and gets bigger and nastier as it feeds.
-export const HOARDER = { name: 'The Ship-Eater', race: 'golem', body: 'hoarder', color: '#5a5048', eye: '#ffb020', size: 3.2, hp: 1900, speed: 60, dmgMul: 2.9, weapon: 'maul' };   // (a bit tougher, faster and meaner: it was going down too easily)
+export const HOARDER = { name: 'The Ship-Eater', race: 'golem', body: 'hoarder', color: '#5a5048', eye: '#ffb020', size: 3.2, hp: 3000, speed: 64, dmgMul: 3.4, weapon: 'maul' };   // (a bit tougher, faster and meaner: it was going down too easily)
 
 // Every ship we fight has a crew like ours: the same jobs, each one a class of its own (drawn as foxes
 // in their colours, a red band on the arm). Lose one and their ship loses what that job does, so a

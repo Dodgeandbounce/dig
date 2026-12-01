@@ -163,6 +163,21 @@ Max **every** class star (all three tracks at 8) and the upgrades screen (Tab) s
 | Agent | **Licence to Kill** (marked targets take +100/200/300% damage from everyone) · **Golden Gun** (every 6th/5th/4th PPK shot does 8x) |
 | Slot Machine | **Progressive Jackpot** (every win rains gems across the ship) · **High Roller** (coin shots are sometimes free, and hit harder) |
 
+## Round 14 notes
+
+- **The slot machine, played for real** (the casino nook, as the Slot Machine): set your bet (−10 / +10 / Max: 100, plus 100 per Reels or Luck star, never more than you have), pull the lever, and every reel drops at its own random speed; hit **STOP** on each one when the symbol you want is in the window. Pair: your bet back · three of a kind 3× (7s 5×) · four 6× · all of them 10× (💎 20×, 7s 50× plus a coin explosion). 3× or better doubles the money you pick up for 30s. The F "Spin the Reels" ability is still the quick spin.
+- **HELP!** is a toggle: press it to call for help, press it again when you're back on top of it (it runs out on its own after 90s; then a 30s cooldown). The B key (borrowing their power) now works online too: the server wasn't letting it through.
+- **Heckling** (the Urchid's left mouse) is short jabs ("Boo!", "Pfft.", "Next!") and earns XP; **Q** is the full insults and class roasts. **The Golden Throne** (the Urchid's secret upgrade) turns the lounge chair into a towering golden throne on a red dais, the Urchid sitting high above everyone, gold sparkling off it.
+- **The lab**: click a power pip to set the line to there, or **Max** to fill it.
+- **After a fight** only whoever calls the undock (the pilot, or the captain with a bot pilot) gets the "Victory" box; everyone else gets a note and loots.
+- **Every gun brings its own power cells** and the weapons line takes 4 cells per rack slot, so a full rack of the best guns can always be powered. Enemy racks get power and a slot for every gun too (less as their Power Cores fall).
+- **Enemy ships match ours**: at least as many guns (rolled a little better than our best), as many bubbles, a hull to match, weapons bays and cores to run them; their guns hit harder. Deeper ships are bigger (up to 9 × 4 rooms). Everything has 35% more health; the Ship-Eater has 3,000 (and more per level) and armour.
+- **A ship that dies** goes up in a chain of explosions right across it, debris flying, then one huge blast.
+- **The Giant Squid has the ship**: while it (or any boss) is alive, the descent can't reach the next stop, and no other events or raids start.
+- **Water**: a bigger vat (320), a thriftier hose, slower leaks, and ports fill it right to the top. **Fires** and boarders bashing our walls wear down the hull a little.
+- **Lag**: loose gems past 110 on the floor are swept into the stores; mess piles onto existing heaps when there's a lot of it; fewer slot-machine confetti bits; a lower particle cap. **Sound**: no synth voice gets louder than the rest, and the old games' recorded sounds are each levelled to the same loudness.
+- **Credits** at the end roll up the middle of the screen.
+
 ## The Giant Squid
 
 Deep down (from the third depth tier, likelier the deeper we go) a random event: **the Giant Squid** wraps itself round the ship and starts to eat it (`shared/sim/squid.js`). Its body clings to the outside of the hull (a huge mantle and two big eyes, its arms wrapped over the top and bottom of the ship) where nobody can reach it. Every few seconds a **tentacle slams down through the roof** into one of our rooms and stays there a while, swinging: every swing smashes the room's system, dents the hull and hurts anyone close. **Kill the tentacles** (each one takes 6% of the squid's health with it) and have the **missile technician turn the guns on it** (a button in the weapons bay; with no missile tech aboard, the guns go for it on their own): every powered gun and the D-missiles pound the body. Now and then it **flashes gold** and nothing hurts it (or its tentacles) for a few seconds. While it holds on, the descent drags at half speed; if it's still alive at the next stop it lets go. Kill it for a pile of gems, XP and score.

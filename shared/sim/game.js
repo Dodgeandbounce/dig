@@ -18,7 +18,7 @@ import {
   updateProjectiles, updatePickups, damage, hitTile, damageSystem, addMess, dropPickup, rainPickup, tickBuffs,
   addBuff, roomAt, tileOwner, healActor, explode, igniteRoom, updateFires, inOurBox, gainXp, addGems, gemType, buildAir, unstick,
 } from './combat.js';
-import { recallMonsters as ABILITY_RECALL } from './classes.js';
+import { recallMonsters as ABILITY_RECALL, slotsStart, slotsStop } from './classes.js';
 import { crewTick, interactTarget, say, spinSlots, quip, recalcCrewHp, autoSpendXp, ventTo, healthOpen } from './classes.js';
 import { botInput, mobTick, rebuildFields, updateObjects, pickMissileTarget } from './ai.js';
 import { newDescent, descentTick, feeders, speedFactor } from './pilot.js';
@@ -407,7 +407,9 @@ export class Game {
     for (let k = 0; k < s.farm.plots.length; k++) s.farm.plots[k] ||= { stage: 0, t: 0 };
     // power cells: the base bank plus every Power Core that's still running
     const cores = this.rooms.filter((r) => r.owner === 'us' && r.type === 'power');
-    s.power.cells = POWER_BASE + POWER_PER_CORE * cores.filter((r) => r.sys.hp > 0).length + (s.up.racks || 0);
+    // (every gun in the rack brings its own cells: a full rack of the best guns can always be powered)
+    const gunCells = (s.guns || []).reduce((a, x) => a + (SHIP_GUNS[x.id]?.power || 0), 0);
+    s.power.cells = POWER_BASE + POWER_PER_CORE * cores.filter((r) => r.sys.hp > 0).length + (s.up.racks || 0) + gunCells;
     trimPower(s);
     s.gunSlots = Math.min(RACK_MAX, GUN_SLOTS + Math.max(0, (counts.weapons || 0) - 1) + (s.rackUp || 0));
     while (s.guns.length > s.gunSlots) s.items.push({ id: s.guns.pop().id });
@@ -439,7 +441,7 @@ export class Game {
     // older types keep up a little, every level adds a bit, and each one is a bit random
     // (themed boarders' sheet stats are for the surface: they scale with the depth like the regular tiers do)
     const tierScale = (ty.theme ? THEME_HP[this.tier] : 1 + Math.max(0, this.tier - ty.tier) * 0.3) * (1 + 0.02 * (this.level - 1) / RUN_SCALE) * (opts.team === 'crew' ? 1 : this.rng.range(0.85, 1.2));
-    const hp = ty.hp * tierScale * (opts.hpMul || 1) * (this.storyMode && opts.team !== 'crew' ? 0.25 : 1) * (1 + 0.08 * Math.max(0, this.humanCount() - 1));
+    const hp = ty.hp * tierScale * (opts.hpMul || 1) * (this.storyMode && opts.team !== 'crew' ? 0.25 : 1) * (1 + 0.08 * Math.max(0, this.humanCount() - 1)) * (opts.team === 'crew' ? 1 : ENEMY_HP_MUL);
     const m = {
       id: uid(), type: typeIdx, team: opts.team || 'enemy', name: ty.name, x, y, r: 11 * ty.size, hp, maxHp: hp, alive: true,
       speed: ty.speed, dmgMul: ty.dmgMul * (ty.theme ? THEME_DMG[this.tier] / THEME_HP[this.tier] : 1) * tierScale * (opts.dmgMul || 1), weapon: ty.weapon, role: ty.role, armor: ty.armor,
@@ -450,7 +452,7 @@ export class Game {
       // a third of the boarders smash walls on their way to our systems
       breaker: ty.role === 'carver' || ty.role === 'hoarder' || (!ty.creature && this.rng.chance(0.3)),
     };
-    if (ty.hoarder) { m.hoarder = true; m.hp = m.maxHp = m.hp * (1 + 0.05 * this.level); m.fed = 0; }
+    if (ty.hoarder) { m.hoarder = true; m.hp = m.maxHp = m.hp * (1 + 0.08 * this.level); m.fed = 0; m.armor = Math.max(m.armor || 0, 0.3); }
     if (ty.thief) { m.thief = ty.thiefId; m.hacker = !!ty.hacker; }
     if (ty.event) m.event = ty.event;
     if (ty.theme) m.theme = ty.theme;
@@ -1062,6 +1064,7 @@ export class Game {
       layout.wave += Math.floor(crewN / 5);
       // several ships share the gunnery: each one fires less often
       layout.gunPeriod *= 0.7 + 0.3 * n; layout.missilePeriod *= 0.7 + 0.3 * n;
+      if (kind === 'ship' && !layout.swarm && !layout.solo) matchUs(this, layout, rng, tier);
       if (kind === 'ship' && rng.chance(THEMED_SHIP_CHANCE)) this.themeLayout(layout);
       const es = this.planEnemyShip(layout, kind, delay);
       if (!es) break;
@@ -1465,7 +1468,8 @@ export class Game {
     if (!es || es.done) return;
     es.done = true; es.destroyed = true;
     this.log('loot', `💥 ${es.name} is breaking apart! Everybody off it!`);
-    this.fx({ t: 'shipdie' });
+    const R = es.rect;
+    this.fx({ t: 'shipdie', x: R ? (R.x0 + R.w / 2) * TILE : 0, y: R ? (R.y0 + R.h / 2) * TILE : 0, w: R ? R.w * TILE : 0, h: R ? R.h * TILE : 0, pts: es.rooms.map((id) => roomCenter(this.rooms[id])) });
     for (const id of es.rooms) { const r = this.rooms[id]; const p = roomCenter(r); this.fx({ t: 'boom', x: p.x, y: p.y, r: 90 }); }
     // keep the wreck long enough for the explosion, then detach
     es.detachT = 1.2;
@@ -1663,8 +1667,8 @@ function enemyLayout(kind, tier, rng, ourName, k = 0, level = 1) {
   // grown cell by cell (L shapes, T shapes, snakes, blobs), some cells become long thin crawlways and
   // some neighbours merge into big double rooms.
   const TS = [1, 1.7, 2.7, 4, 5.6][tier];
-  const maxCols = clamp(3 + tier, 3, 6), maxRows = clamp(1 + Math.ceil(tier / 1.5), 1, 3);
-  const want = clamp(3 + rng.int(0, 2) + tier * 1.4 | 0, 3, maxCols * maxRows);
+  const maxCols = clamp(3 + tier + (tier >= 3 ? 2 : 0), 3, 9), maxRows = clamp(1 + Math.ceil(tier / 1.5) + (tier >= 4 ? 1 : 0), 1, 4);
+  const want = clamp(3 + rng.int(0, 2) + tier * 1.9 + (tier >= 3 ? rng.int(1, 4) : 0) | 0, 3, maxCols * maxRows);
   const cells = new Map([['0,0', true]]);
   const key = (c, r) => `${c},${r}`;
   for (let guard = 0; cells.size < want && guard < 400; guard++) {
@@ -1799,9 +1803,9 @@ function extrasTick(g, dt) {
     }
   }
   // gold aboard: everybody knows. A trader turns up to buy it, and thieves and hackers come to take it
-  if (g.phase === 'descent' && g.goldRaid && (g.ship.goldBars || 0) > 0 && !g.descent.stranded && g.descent.progress >= 0.18 && !g.storyOpen && !g.enemyShips?.length) { g.goldRaid = false; goldRaid(g); }
+  if (g.phase === 'descent' && g.goldRaid && (g.ship.goldBars || 0) > 0 && !g.descent.stranded && g.descent.progress >= 0.18 && !g.storyOpen && !g.enemyShips?.length && !g.squid) { g.goldRaid = false; goldRaid(g); }
   // the random event for this layer
-  if (g.phase === 'descent' && g.eventAt != null && !g.descent.stranded && g.descent.progress >= g.eventAt && !g.storyOpen) {
+  if (g.phase === 'descent' && g.eventAt != null && !g.squid && !g.descent.stranded && g.descent.progress >= g.eventAt && !g.storyOpen) {
     const at = g.descent.progress;
     g.eventAt = null; randomEvent(g);
     // more shuffled in: deeper down, a second (even a third) thing can happen on the same layer
@@ -1842,6 +1846,20 @@ function extrasTick(g, dt) {
       }
     }
   }
+}
+
+/** An enemy ship is never weaker than ours: at least as many guns (as good), as many bubbles, and a hull to match. */
+function matchUs(g, layout, rng, tier) {
+  const s = g.ship;
+  const ourBest = Math.max(0, ...s.guns.map((x) => ['common', 'uncommon', 'rare', 'epic', 'legendary'].indexOf(SHIP_GUNS[x.id]?.rarity)));
+  while (layout.guns.length < s.guns.length) layout.guns.push(rollGun(rng, tier + 1 + ourBest, [], true));
+  layout.guns.length = Math.min(layout.guns.length, 10);
+  layout.bubble = Math.max(layout.bubble, s.bubbleMax);
+  layout.hull = Math.max(layout.hull, Math.round(s.hullMax * (0.75 + 0.1 * tier)));
+  // (a weapons bay for every three guns, and power cores to run them)
+  const have = (t) => layout.rooms.filter((r) => r.type === t).length;
+  const spare = layout.rooms.filter((r) => ['quarters', 'corridor', 'storage', 'kennel', 'closet'].includes(r.type) && !r.thin);
+  for (const t of ['weapons', 'power']) while (have(t) < Math.ceil(layout.guns.length / 3) && spare.length > 3) spare.shift().type = t;
 }
 
 /** What a raid of this difficulty is like. */
@@ -2116,7 +2134,8 @@ const PHASES = {
       if (g.route.voteT != null) { if (g.route.t - g.route.voteT > ROUTE_VOTE_AFK) tallyRoute(g); return; }
       // "Do I go?" is a player's call, never a bot's. With nobody aboard to ask, the autopilot picks what the ship needs;
       // if the players just never decide, the ship drifts into whichever tunnel it's pointing at
-      if (!anyHuman && g.route.t > 2.5) { const pick = bestRoute(g); if (pick) g.arrive(pick); }
+      g.route.noHumanT = anyHuman ? 0 : (g.route.noHumanT || 0) + dt;
+      if (!anyHuman && g.route.noHumanT > (g.crew.some((c) => c.player) ? 12 : 2.5)) { const pick = bestRoute(g); if (pick) g.arrive(pick); }
       // (with players aboard nothing picks for them: the fork waits until they decide)
     },
   },
@@ -2394,7 +2413,8 @@ function enemyRack(g, es, mine, dt, dodge) {
   const bays = mine.filter((r) => r.type === 'weapons' && r.sys.hp > 0).length;
   const cores = mine.filter((r) => r.type === 'power');
   const live = cores.filter((r) => r.sys.hp > 0).length;
-  let cells = 2 + 3 * live + tier;   // (deeper ships carry more power for their racks)
+  const need = es.guns.reduce((a, x) => a + (SHIP_GUNS[x.id]?.power || 0), 0);
+  let cells = cores.length ? Math.ceil(need * (0.3 + 0.7 * live / cores.length)) : need;   // (enough for every gun, until their Power Cores go down)
   if (cores.length && live < cores.length) {
     if (g.officerOk(es, 'scientist') && es.crewCls?.includes('scientist')) {
       es.rerouteT += dt;
@@ -2404,7 +2424,7 @@ function enemyRack(g, es, mine, dt, dodge) {
       }
     } else if (!es.noReroute) { es.noReroute = true; g.log('ship', `${es.name} lost a Power Core and has nobody to reroute it. Some of its guns go dark.`); }
   } else es.rerouteT = 0;
-  let slots = bays * 3;
+  let slots = bays > 0 ? es.guns.length : 0;   // (a slot for every gun while they have a weapons bay)
   for (const [gi, gun] of es.guns.entries()) {
     const mi = 1 + gi;
     const G = SHIP_GUNS[gun.id];
@@ -2412,7 +2432,7 @@ function enemyRack(g, es, mine, dt, dodge) {
     if (!gun.on) continue;
     slots--; cells -= G.power;
     gun.t += dt;
-    if (gun.t < G.period * 2) continue;
+    if (gun.t < G.period * 1.4) continue;
     gun.t = 0;
     const r = enemyTarget(g, es);
     const room = r ? g.rooms.indexOf(r) : null;
@@ -2420,7 +2440,7 @@ function enemyRack(g, es, mine, dt, dodge) {
       const delay = k * 0.12;
       if (s.evasiveT > 0 || g.rng.chance(dodge)) { g.fx({ t: 'dfire', who: 'them', w: 'gun', gun: gun.id, miss: true, from: es.id, delay, room, mi }); continue; }
       if (s.bubble > 0 && !G.pierce) { s.bubble = Math.max(0, s.bubble - (G.bubbleDmg || 1)); s.bubbleT = 0; g.fx({ t: 'dfire', who: 'them', w: 'gun', gun: gun.id, blocked: true, from: es.id, delay, room, mi }); continue; }
-      const dmg = Math.round(G.dmg * (0.2 + 0.07 * tier));
+      const dmg = Math.round(G.dmg * (0.4 + 0.12 * tier) / Math.sqrt(Math.max(1, g.fightingShips.length)));
       if (!g.storyMode) { s.hull -= dmg; if (r) damageSystem(g, r, dmg * 0.5 * (G.sysMul || 1)); if (G.fire && r && g.rng.chance(0.6)) igniteRoom(g, r, 2); }
       g.fx({ t: 'dfire', who: 'them', w: 'gun', gun: gun.id, dmg, from: es.id, room, delay, mi });
     }
@@ -2566,6 +2586,8 @@ export const gunPrice = (id) => Math.max(40, Math.round((SHIP_GUNS[id]?.cost || 
 export const PILOT_VOTE = 3;
 /** With players aboard, how long the fork waits before the autopilot picks (somebody went AFK). */
 export const ROUTE_AFK = 120;
+/** Every enemy is this much tougher than its listed health (they were going down too easily). */
+export const ENEMY_HP_MUL = 1.35;
 export const MUSIC_TAKEOVER = 0.35;   // chance a docking ship's music takes over ours
 export const ROUTE_VOTE_AFK = 40;   // a vote that somebody never answers closes this long after the first vote
 export const STORY_VOTE_AFK = 45;
@@ -2882,6 +2904,11 @@ const COMMANDS2 = {
     if (c.cls !== 'scientist') return { error: 'Only the scientist routes power' };
     const k = cmd.sys; if (!POWER_SYS[k]) return;
     const a = s.power.alloc;
+    if (Number.isInteger(cmd.set)) {   // (clicking a pip: fill the line up to there, or empty it down to there)
+      const want = Math.max(0, Math.min(powerMax(s, k), cmd.set)), free = s.power.cells - g.powerUsed() + (a[k] || 0);
+      a[k] = g.hasRack(k) ? Math.min(want, free) : 0;
+      return;
+    }
     if (cmd.d > 0 && g.powerUsed() < s.power.cells && (a[k] || 0) < powerMax(s, k) && g.hasRack(k)) a[k] = (a[k] || 0) + 1;
     if (cmd.d < 0 && a[k] > 0) a[k]--;
   },
@@ -3152,11 +3179,16 @@ const COMMANDS2 = {
   release(g, c, cmd) { const i = c.monsters.findIndex((m) => (cmd.mid != null ? m.id === cmd.mid : m.type === cmd.type) && !m.out); if (i >= 0) c.monsters.splice(i, 1); },
   /** The missile technician turns the ship's guns on the Giant Squid (or back off it). */
   aimSquid(g, c, cmd, s) { const tech = g.crew.some((x) => x.cls === 'missiletech'); if (tech && c.cls !== 'missiletech') return { error: 'Only the missile technician aims the guns' }; s.aimSquid = !!cmd.on; if (s.aimSquid && g.squid) g.log('ship', `🎯 ${c.player || c.name} turns every gun on the GIANT SQUID!`); },
+  /** The Slot Machine plays itself for real: bet, pull, and stop each reel. */
+  slotsPull(g, c, cmd) { slotsStart(g, c, cmd.bet | 0); },
+  slotsStop(g, c, cmd) { slotsStop(g, c, Number.isInteger(cmd.i) ? cmd.i : undefined, +cmd.at); },
   /** Trainer: the HUD's recall button (same as R). */
   recallAll(g, c) { if (c.cls === 'trainer') ABILITY_RECALL(g, c); },
   /** HELP! Swamped: for a while everyone else gets your powers (B uses your Q; engineers' and janitors' speed rubs off). */
   help(g, c) {
     if (c.cls === 'urchid' || !c.alive) return;
+    // a toggle: pressing it again while your call is on switches it off
+    if (g.help?.by === c.id && g.time < g.help.until) { g.help = null; c.helpAt = g.time; g.log('crew', `🆘 ${c.player || c.name} is back on top of it. Thanks, crew!`); g.fx({ t: 'helpoff', crew: c.id }); return; }
     if ((c.helpAt ?? -1e9) + HELP.cooldown > g.time) return { error: `Help is on cooldown (${Math.ceil(c.helpAt + HELP.cooldown - g.time)}s)` };
     c.helpAt = g.time;
     g.help = { by: c.id, cls: c.cls, until: g.time + HELP.time };

@@ -12,6 +12,7 @@ import { CUBES, spawnMonster, monRec } from './monsters.js';
 import { helpingAs, patchLeak } from './hazards.js';
 import { URCHID_CLASS_LINES } from './urchid-lines.js';
 
+const HECKLES = ['Boo!', 'Pfft.', 'Nerd!', 'Lame!', 'BOOOO!', 'Get off the stage!', 'Yawn.', 'Seen better.', 'Try harder!', 'Is that it?', 'Weak!', '*raspberry*', 'Hah!', 'Ugh.', 'Embarrassing.', 'Next!', 'Zzz.', 'My grandma digs faster.', 'Cringe.', 'Oof.', 'Sit down!', 'Wow. No.', 'Clown.', 'Bless your heart.', 'Not even close.', 'Ha. Ha. Ha.', 'Pathetic!', 'Who taught you that?', 'Snooze.', 'Do better!'];
 const MELEE_CLASSES = new Set(['engineer', 'chef', 'mrclean', 'dog', 'chameleon', 'trainer', 'vaelift']);
 export const DASH_COST = 34;
 
@@ -237,9 +238,14 @@ function primary(g, c, w, inp) {
   }
   if (g.phase === 'encounter' && g.rng.chance(0.03)) quip(g, c, 'fight');
   switch (w.kind) {
-    case 'heckle': {
+    case 'heckle': { // quick jabs (the proper insults and class roasts are on Q)
       const target = nearestCrew(g, c);
-      say(g, c, pickInsult(g, c), target);
+      const recent = (c.recentHeckles ||= []);
+      let s = g.rng.pick(HECKLES); for (let k = 0; k < 6 && recent.includes(s); k++) s = g.rng.pick(HECKLES);
+      recent.push(s); if (recent.length > 8) recent.shift();
+      say(g, c, s, target);
+      g.fx({ t: 'heckle', x: c.x, y: c.y, crew: c.id });
+      gainXp(g, c, 0.6);   // (heckling is the Urchid's job too)
       break;
     }
     case 'melee': {
@@ -664,13 +670,70 @@ function chainsaw(g, c, held, dt) {
   c.sawTick = (c.sawTick || 0) - dt;
   if (c.sawTick > 0) return;
   c.sawTick = 0.1;
-  const hits = melee(g, c, { dmg: 7.5, range: 44, arc: 0.9 }, c.facing, 'crew', { kind: 'chainsaw' });
+  const hits = melee(g, c, { dmg: 7.5, range: 66, arc: 0.8 }, c.facing, 'crew', { kind: 'chainsaw' });
   if (!hits) hitThingsInFront(g, c, 6);
   g.fx({ t: 'saw', x: c.x, y: c.y, a: c.facing, hit: hits > 0 });
 }
 
 // ---------------------------------------------------------------------------
-// Slot machine
+// The slot machine, played for real (at the casino nook): bet your own money, pull the lever, and every reel
+// drops at its own speed until you stop it. What's in the window when you stop it is what you get. Matches pay.
+export const REEL_SYMS = ['💎', '❤', '🔷', '🟣', '🪙', '7'];
+const REEL_WEIGHT = { '💎': 1.2, '❤': 2, '🔷': 2.4, '🟣': 2.8, '🪙': 3.2, '7': 0.7 };
+export const REEL_LEN = 12;
+/** Most you can bet: more with your Reels and Luck stars (and never more than you have). */
+export const slotMaxBet = (c) => Math.min(Math.floor(c.wallet), 100 + 100 * ((c.upgrades?.[0] || 0) + (c.upgrades?.[2] || 0)));
+/** Which symbol a reel shows at game time `time` (its strip scrolling past at its own speed). */
+export function reelAt(reel, t0, time) { return Math.floor(reel.off + Math.max(0, time - t0) * reel.speed) % REEL_LEN; }
+export function slotsStart(g, c, bet) {
+  if (c.cls !== 'slots' || c.slot) return;
+  bet = Math.floor(Math.max(5, Math.min(slotMaxBet(c), bet || 5)));
+  if (c.wallet < bet || bet < 5) { g.fx({ t: 'text', x: c.x, y: c.y - 20, text: 'not enough money', color: '#ccc' }); return; }
+  c.wallet -= bet;
+  const n = 3 + Math.min(2, c.upgrades[0]), luck = c.upgrades[2];
+  const reels = [];
+  for (let k = 0; k < n; k++) {
+    const strip = Array.from({ length: REEL_LEN }, () => g.rng.weighted(REEL_WEIGHT));
+    reels.push({ strip, speed: g.rng.range(4.5, 12) * (1 - 0.05 * luck), off: g.rng.range(0, REEL_LEN), stop: null });
+  }
+  c.slot = { bet, t0: g.time, reels };
+  g.fx({ t: 'lever', crew: c.id, x: c.x, y: c.y });
+}
+/** Stop a reel (the next one still spinning if `i` isn't given). `at`: the game time the player saw when they hit stop. */
+export function slotsStop(g, c, i, at) {
+  const S = c.slot; if (!S) return;
+  const reel = Number.isInteger(i) ? S.reels[i] : S.reels.find((r) => r.stop == null);
+  if (!reel || reel.stop != null) return;
+  const time = Number.isFinite(at) ? Math.max(g.time - 0.6, Math.min(g.time, at)) : g.time;   // (what they saw, give or take the lag)
+  reel.stop = reelAt(reel, S.t0, time);
+  g.fx({ t: 'reelstop', crew: c.id, x: c.x, y: c.y });
+  if (S.reels.every((r) => r.stop != null)) slotsPay(g, c);
+}
+function slotsPay(g, c) {
+  const S = c.slot; c.slot = null;
+  const reels = S.reels.map((r) => r.strip[r.stop]), n = reels.length;
+  const counts = {}; for (const s of reels) counts[s] = (counts[s] || 0) + 1;
+  const best = Math.max(...Object.values(counts)), sym = Object.keys(counts).find((s) => counts[s] === best);
+  let mult = 0;
+  if (best === n) mult = sym === '7' ? 50 : sym === '💎' ? 20 : 10;
+  else if (best >= 4) mult = 6;
+  else if (best === 3) mult = sym === '7' ? 5 : 3;
+  else if (best === 2) mult = 1;
+  const win = Math.round(S.bet * mult);
+  c.wallet += win;
+  c.lastSpin = { reels, win, bet: S.bet };
+  gainXp(g, c, Math.min(40, 1 + win / 12));
+  if (mult >= 3) { c.coinWinT = 30; c.coinWinMul = best === n ? 3 : 2; jackpotRain(g, c); }
+  if (best === n && sym === '7') { // JACKPOT: a coin explosion
+    explode(g, c.x, c.y, 140, 60, 'crew', c, { kind: 'coin' });
+    for (let k = 0; k < 8; k++) dropPickup(g, c.x + g.rng.range(-60, 60), c.y + g.rng.range(-60, 60), 'coin', 3);
+  }
+  g.fx({ t: 'slots', crew: c.id, reels, win, x: c.x, y: c.y });
+  if (win > S.bet) g.log('crew', `🎰 ${c.player || c.name} hit ${reels.join(' ')}: won ${win} (bet ${S.bet})!`);
+}
+
+// ---------------------------------------------------------------------------
+// Slot machine (the bots' quick spin, and the Spin ability)
 const SYMBOLS = ['🍒', '💎', '🦊', '⛏', '7'];
 export function spinSlots(g, c) {
   if (c.wallet < 5) { g.fx({ t: 'text', x: c.x, y: c.y - 20, text: 'need 5 to spin', color: '#ccc' }); return false; }
@@ -1070,6 +1133,7 @@ function passive(g, c, dt) {
     const inPen = g.rooms[roomAt(g, c)]?.type === 'pen';
     m.reviveT -= dt * (inPen ? 2 : 1);
   }
+  if (c.slot && g.time - c.slot.t0 > 25) for (let k = 0; k < c.slot.reels.length && c.slot; k++) slotsStop(g, c, k);   // (walked away from it)
   if (c.cls === 'urchid' && !c.human) {
     const u = c.bot?.ur;
     if (u?.mode === 'follow') { // trailing somebody: a class-specific zinger every few seconds

@@ -140,7 +140,23 @@ export function createRenderer(canvas) {
       case 'sweep': parts.push(p(e.x, e.y, (R() - .5) * 60, -40, 0.4, '#b0a080', 3)); break;
       case 'impact': flash = 0.5; flashColor = '255,80,40'; cam.shake = Math.min(16, cam.shake + 8); break;
       case 'dfire': tracers.push({ who: e.who, w: e.w, gun: e.gun, from: e.from, blocked: e.blocked, plasma: e.plasma, mi: e.mi, miss: e.miss, room: e.room, delay: e.delay || 0, life: e.w === 'missile' ? 1.2 : 0.8, max: e.w === 'missile' ? 1.2 : 0.8 }); if (e.who === 'them' && !e.blocked && !e.miss) { flash = 0.25; cam.shake += 4; } break;
-      case 'shipdie': cam.shake = 20; flash = 0.6; flashColor = '255,200,120'; break;
+      case 'shipdie': { // a chain of explosions across the whole ship, debris flying, then one huge blast
+        cam.shake = 24; flash = 0.6; flashColor = '255,200,120';
+        const pts = e.pts?.length ? e.pts : [{ x: e.x, y: e.y }];
+        for (let k = 0; k < 14; k++) setTimeout(() => {
+          const q = pts[(R() * pts.length) | 0], x = q.x + (R() - .5) * 220, y = q.y + (R() - .5) * 140;
+          onFx({ t: 'boom', x, y, r: 50 + R() * 70 }, g);
+          for (let n = 0; n < 8; n++) { const a = R() * 7, s = 120 + R() * 360; parts.push(p(x, y, Math.cos(a) * s, Math.sin(a) * s, 1 + R(), R() < .4 ? '#3a3632' : R() < .6 ? '#8a5a3a' : '#ffb040', 3 + R() * 5, true)); }
+          cam.shake = Math.min(26, cam.shake + 4);
+        }, 120 + k * 150 + R() * 80);
+        setTimeout(() => {
+          flash = 1; flashColor = '255,230,170'; cam.shake = 34;
+          if (e.w) { parts.push({ ring: true, x: e.x, y: e.y, r: 30, R: Math.max(e.w, e.h) * 0.9, life: 1, max: 1, color: '255,200,120' }); light(e.x, e.y, Math.max(e.w, e.h), 1, '255,190,110', 0.8); }
+          for (let n = 0; n < 60; n++) { const a = R() * 7, s = 200 + R() * 600; parts.push(p(e.x + (R() - .5) * e.w * 0.6, e.y + (R() - .5) * e.h * 0.6, Math.cos(a) * s, Math.sin(a) * s, 1.4 + R(), R() < .5 ? '#2a2622' : '#ff9030', 4 + R() * 7, true)); }
+          texts.push(txt(e.x, e.y - 40, '💥 DESTROYED!', '#ffd0a0', 2.2, 26));
+        }, 2400);
+        break;
+      }
       case 'bossdie': cam.shake = 30; flash = 1; flashColor = '255,240,180'; break;
       case 'gameover': flash = 1; flashColor = '0,0,0'; break;
       case 'respawn': parts.push({ ring: true, x: e.x, y: e.y, r: 30, R: 4, life: 0.5, max: 0.5, color: '124,196,106' }); break;
@@ -187,7 +203,7 @@ export function createRenderer(canvas) {
     if (!e.win || e.win <= 6) return;
     const big = Math.min(4, e.win / 25);
     const cols = ['#f4c542', '#ff4060', '#40d0ff', '#80ff60', '#ff80ff', '#ffffff', '#ff9020'];
-    const n = Math.round(24 + big * 60);
+    const n = Math.round(14 + big * 22);
     for (let k = 0; k < n; k++) {
       const a = -Math.PI / 2 + (R() - .5) * 2.6, s = 120 + R() * (220 + big * 120);
       parts.push({ confetti: true, x: e.x, y: e.y - 10, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 1.4 + R() * (1 + big * 0.4), max: 2.4 + big * 0.4, color: cols[(R() * cols.length) | 0], size: 3 + R() * 3, rot: R() * 6, spin: (R() - .5) * 18 });
@@ -337,7 +353,9 @@ export function createRenderer(canvas) {
       if (room.sys || room.type === 'core' || room.type === 'pod') {
         const active = me && Math.hypot(me.x - room.station.x, me.y - room.station.y) < 46;
         const broken = room.sys && room.sys.hp <= 0;
-        drawStation(ctxs, room, t, active, room.type === 'lounge' ? g.crew.find((c) => c.cls === 'urchid')?.upgrades : null);
+        const throneLvl = room.type === 'lounge' ? (g.crew.find((c) => c.cls === 'urchid')?.secret?.throne || 0) : 0;
+        if (throneLvl) drawThrone(ctxs, room.station, throneLvl);
+        else drawStation(ctxs, room, t, active, room.type === 'lounge' ? g.crew.find((c) => c.cls === 'urchid')?.upgrades : null);
         if (room.sys && room.sys.hp < room.sys.max) bar(ctxs, room.station.x - 22, room.station.y + 15, 44, 4, room.sys.hp / room.sys.max, room.sys.hp <= 0 ? '#ff3a2a' : '#ff8a3a');
         if (broken && Math.sin(t * 8) > -0.3) { ctxs.fillStyle = '#ff6a50'; ctxs.font = 'bold 11px system-ui'; ctxs.textAlign = 'center'; ctxs.fillText(room.owner === 'us' ? '⚠ OFFLINE · REPAIR' : 'OFFLINE', room.station.x, room.station.y + 21); ctxs.textAlign = 'left'; }
         if (room.sys && room.sys.hp > 0 && room.sys.hp < room.sys.max * 0.5 && Math.random() < 0.15) onFx({ t: 'spark', x: room.station.x + (Math.random() - .5) * 30, y: room.station.y }, g);
@@ -400,7 +418,7 @@ export function createRenderer(canvas) {
       if (a.team === 'crew' && a.cls === 'urchid' && a.alive && !a.moving) {
         // lounging: stretched out in the chair, feet up, looking out over everything
         const lr = g.rooms.find((r) => r.type === 'lounge' && r.owner === 'us' && !r.gone);
-        if (lr && Math.hypot(a.x - lr.station.x, a.y - lr.station.y) < 20) { drawCrew(ctxs, { ...a, x: lr.station.x - 3, y: lr.station.y + 4, facing: 0 }, t, { own: a === me }); continue; }
+        if (lr && Math.hypot(a.x - lr.station.x, a.y - lr.station.y) < 20) { const high = a.secret?.throne ? 34 + 6 * a.secret.throne : 0; drawCrew(ctxs, { ...a, x: lr.station.x - 3, y: lr.station.y + 4 - high, facing: 0 }, t, { own: a === me }); continue; }
       }
       if (a.team === 'crew' && a.cls && a.resting && a.alive) {
         // asleep in a bed: tucked in, a few z's floating up
@@ -568,9 +586,13 @@ export function createRenderer(canvas) {
     for (let k = halos.length - 1; k >= 0; k--) if (halos[k].life <= 0) halos.splice(k, 1);
     // the blessing: the whole ship glows blue (bright at first, then softly while it lasts)
     if (g.box && (blessGlow > 0 || g.blessing?.left > 0)) {
-      const B = g.box, a = Math.max(blessGlow * 0.45, g.blessing?.left > 0 ? 0.06 + 0.03 * Math.sin(t * 2) : 0);
-      ctxs.fillStyle = `rgba(110,180,255,${a})`; ctxs.fillRect(B.x0 * TILE, B.y0 * TILE, (B.x1 - B.x0 + 1) * TILE, (B.y1 - B.y0 + 1) * TILE);
-      ctxs.strokeStyle = `rgba(170,220,255,${Math.min(0.9, a * 2.5)})`; ctxs.lineWidth = 6; ctxs.strokeRect(B.x0 * TILE - 4, B.y0 * TILE - 4, (B.x1 - B.x0 + 1) * TILE + 8, (B.y1 - B.y0 + 1) * TILE + 8);
+      // a halo of light hugging the outer hull, pulsing (brighter for a moment when it starts)
+      const B = g.box, pulse = 0.5 + 0.5 * Math.sin(t * 2.6), a = Math.min(1, 0.35 + 0.35 * pulse + blessGlow * 0.5);
+      const x0 = B.x0 * TILE, y0 = B.y0 * TILE, w = (B.x1 - B.x0 + 1) * TILE, h = (B.y1 - B.y0 + 1) * TILE;
+      for (const [pad, lw, al] of [[14, 16, 0.12], [8, 9, 0.28], [3, 3.5, 0.75]]) {
+        ctxs.strokeStyle = `rgba(110,190,255,${al * a})`; ctxs.lineWidth = lw;
+        ctxs.strokeRect(x0 - pad, y0 - pad, w + pad * 2, h + pad * 2);
+      }
       blessGlow = Math.max(0, blessGlow - dt * 0.18);
     }
 
@@ -1333,7 +1355,7 @@ export function createRenderer(canvas) {
     }
     c.globalAlpha = 1;
     for (let k = parts.length - 1; k >= 0; k--) if (parts[k].life <= 0) parts.splice(k, 1);
-    if (parts.length > 1500) parts.splice(0, parts.length - 1500);
+    if (parts.length > 900) parts.splice(0, parts.length - 900);
   }
 
   // ships coming in to dock: you see them dig toward you before they latch on
@@ -1588,6 +1610,31 @@ export function createRenderer(canvas) {
     for (let y = ty0; y <= ty1; y++) for (let x = tx0; x <= tx1; x++) if (LIVE.has(G.tiles[idx(x, y)])) drawTileTo(c, g, x, y);
     // (keep the cache small: the chunks we haven't drawn for a while go)
     if (chunks.size > 48) for (const [k, ch] of chunks) if (chunkFrame - ch.used > 120) chunks.delete(k);
+  }
+  /** The Urchid's Golden Throne: a huge, high, gleaming gold throne on a stepped dais, gems in it, gold sparkling off it. */
+  function drawThrone(c, st, lvl) {
+    const x = st.x - 3, y = st.y + 4, s = 1 + 0.15 * lvl;
+    c.save(); c.translate(x, y); c.scale(s, s);
+    const gold = (y0, y1) => { const gr = c.createLinearGradient(0, y0, 0, y1); gr.addColorStop(0, '#fff2a0'); gr.addColorStop(0.35, '#ffd040'); gr.addColorStop(0.7, '#c08a10'); gr.addColorStop(1, '#7a5208'); return gr; };
+    // the dais: three steps up
+    for (let k = 0; k < 3; k++) { c.fillStyle = k % 2 ? '#8a1a2a' : '#a02032'; c.fillRect(-46 + k * 8, 30 - k * 9, 92 - k * 16, 10); c.fillStyle = '#e0b030'; c.fillRect(-46 + k * 8, 30 - k * 9, 92 - k * 16, 2); }
+    // the back: tall, arched, spiked crown on top
+    c.fillStyle = gold(-90, 10); c.beginPath(); c.moveTo(-26, 8); c.lineTo(-26, -60); c.quadraticCurveTo(0, -92, 26, -60); c.lineTo(26, 8); c.closePath(); c.fill();
+    c.strokeStyle = '#7a5208'; c.lineWidth = 2; c.stroke();
+    c.fillStyle = '#a01828'; c.beginPath(); c.moveTo(-17, 4); c.lineTo(-17, -52); c.quadraticCurveTo(0, -74, 17, -52); c.lineTo(17, 4); c.closePath(); c.fill();   // velvet
+    c.fillStyle = gold(-100, -78); for (const k of [-18, -9, 0, 9, 18]) { c.beginPath(); c.moveTo(k - 4, -76 - (k === 0 ? 6 : 0) + Math.abs(k) * 0.5); c.lineTo(k, -94 - (k === 0 ? 8 : 0) + Math.abs(k) * 0.6); c.lineTo(k + 4, -76 - (k === 0 ? 6 : 0) + Math.abs(k) * 0.5); c.fill(); }
+    // jewels
+    for (const [jx, jy, col] of [[0, -66, '#e02040'], [-14, -40, '#3060e0'], [14, -40, '#40d080'], [0, -84, '#a060e0']]) { c.fillStyle = col; c.beginPath(); c.arc(jx, jy, 3.4, 0, 7); c.fill(); c.fillStyle = 'rgba(255,255,255,.8)'; c.fillRect(jx - 1.5, jy - 2, 1.4, 1.4); }
+    // arms and seat
+    c.fillStyle = gold(-6, 14); c.fillRect(-34, -6, 12, 20); c.fillRect(22, -6, 12, 20); c.fillRect(-24, 2, 48, 10);
+    c.fillStyle = '#c01a30'; c.fillRect(-22, 0, 44, 5);
+    // a big glow round it
+    const gl = c.createRadialGradient(0, -30, 10, 0, -30, 120); gl.addColorStop(0, `rgba(255,220,100,${0.22 + 0.08 * Math.sin(t * 3)})`); gl.addColorStop(1, 'rgba(255,200,60,0)');
+    c.fillStyle = gl; c.beginPath(); c.arc(0, -30, 120, 0, 7); c.fill();
+    c.restore();
+    // gold sparkles drifting off it (a few, not a flood)
+    if (Math.random() < 0.35 + 0.1 * lvl) parts.push(p(x + (Math.random() - .5) * 90 * s, y - Math.random() * 90 * s, (Math.random() - .5) * 30, -30 - Math.random() * 50, 1.2, Math.random() < .5 ? '#ffd84a' : '#fff4b0', 2 + Math.random() * 2));
+    if (Math.random() < 0.08) light(x, y - 40, 140, 0.6, '255,210,90', 0.3);
   }
   // ---- the Giant Squid: a huge mantle clinging to the outside of the hull, eyes, arms wrapped round the
   // ship, and it flashes gold while it can't be hurt

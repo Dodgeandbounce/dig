@@ -162,7 +162,15 @@ function drawTool(ctx, a, t) {
     case 'guard': gun(r * 0.8); ctx.translate(0, -r * 1.5); gun(r * 0.8); break;
     case 'chef': ctx.fillStyle = '#ccc'; ctx.fillRect(0, -3, r * 1.0, 7); ctx.fillStyle = '#5a3a1a'; ctx.fillRect(-4, -2, 5, 5); break;
     case 'mrclean': ctx.strokeStyle = '#6a4a2a'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(r * 1.4, 0); ctx.stroke(); ctx.fillStyle = '#ccd'; ctx.beginPath(); ctx.moveTo(r * 1.1, -2); ctx.lineTo(r * 1.5, -8); ctx.lineTo(r * 1.6, 6); ctx.fill(); break;
-    case 'missiletech': gun(r * 1.3, '#556', 6); if (a.chainsawOn) { ctx.translate(0, -r * 1.5); ctx.fillStyle = '#e0a020'; ctx.fillRect(0, -3, r * 1.4, 6); ctx.strokeStyle = '#333'; ctx.setLineDash([2, 2]); ctx.lineDashOffset = t * 60; ctx.strokeRect(r * 0.4, -4, r * 1.0, 8); } break;
+    case 'missiletech': gun(r * 1.3, '#556', 6); if (a.chainsawOn) {
+      ctx.translate((Math.random() - 0.5) * 1.6, -r * 1.5 + (Math.random() - 0.5) * 1.6);   // (it shakes)
+      const L = r * 3.4;
+      ctx.fillStyle = '#e0a020'; ctx.fillRect(-2, -5, 10, 10); ctx.fillStyle = '#3a3a3a'; ctx.fillRect(-1, -3, 6, 6);   // the engine housing
+      ctx.fillStyle = '#9aa0a8'; ctx.beginPath(); ctx.moveTo(8, -3.5); ctx.lineTo(L, -3.5); ctx.arc(L, 0, 3.5, -Math.PI / 2, Math.PI / 2); ctx.lineTo(8, 3.5); ctx.fill();   // the bar
+      ctx.strokeStyle = '#2a2a2a'; ctx.lineWidth = 2.2; ctx.setLineDash([2.4, 2]); ctx.lineDashOffset = -t * 140;   // the chain, racing round
+      ctx.beginPath(); ctx.moveTo(8, -4.4); ctx.lineTo(L, -4.4); ctx.arc(L, 0, 4.4, -Math.PI / 2, Math.PI / 2); ctx.lineTo(8, 4.4); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = '#ddd'; for (let k = 0; k < 8; k++) { const xx = 10 + ((k * (L - 10) / 8 + t * 140) % (L - 10)); ctx.fillRect(xx, -6, 1.6, 2); ctx.fillRect(xx, 4, 1.6, 2); }   // teeth
+    } break;
     case 'commando': gun(r * 1.3, '#2a2a2a', 4); break;
     case 'farmer': gun(r * 1.2, '#5a4030', 4); break;
     case 'scientist': ctx.fillStyle = a.jar === 'acid' ? '#c0f040' : a.jar === 'explosive' ? '#ff6020' : a.jar === 'buff' ? '#f4c542' : '#a050e0'; ctx.fillRect(0, -4, 7, 9); break;

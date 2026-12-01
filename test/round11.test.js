@@ -83,10 +83,17 @@ test('HELP!: everyone else gets your powers for a while (then a cooldown)', () =
   COMMANDS.help(g, eng);
   assert.equal(g.help.cls, 'engineer');
   assert.ok(repairRate(pilot, g) > slow * 2, 'the pilot repairs like an engineer');
-  assert.ok(COMMANDS.help(g, eng)?.error, 'cooldown');
-  for (let i = 0; i < 30 * (HELP.time + 1); i++) g.update(1 / 30);
+  // it's a toggle: press it again and it's off (then a short cooldown)
+  COMMANDS.help(g, eng);
   assert.equal(g.help, null);
   assert.equal(repairRate(pilot, g), slow);
+  assert.ok(COMMANDS.help(g, eng)?.error, 'cooldown');
+  // left on, it runs out by itself
+  for (let i = 0; i < 30 * (HELP.cooldown + 1); i++) g.update(1 / 30);
+  COMMANDS.help(g, eng);
+  assert.ok(g.help);
+  for (let i = 0; i < 30 * (HELP.time + 1); i++) g.update(1 / 30);
+  assert.equal(g.help, null);
 });
 
 test('HELP! from the trainer: B throws the trainer\'s cubes, and what they catch joins the trainer\'s team', () => {

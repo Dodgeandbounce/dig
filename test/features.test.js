@@ -78,13 +78,15 @@ test('personal upgrades are bought with XP that you earn doing your job', () => 
 test('power: cells are routed, unpowered guns do not fire, power cores add cells', () => {
   const g = live();
   const s = g.ship;
-  assert.equal(s.power.cells, 5);
+  assert.equal(s.power.cells, 5 + 1, 'the bank, plus a cell for the D-gun (every gun brings its own)');
   s.items.push({ id: 'rail' });
   g.addCrew('missiletech'); g.ensureRoomFor('missiletech');
   const tech = g.crew.find((c) => c.cls === 'missiletech');
   assert.ok(g.command(g.crew[0], { t: 'install', item: 0 })?.error, 'only the missile tech installs');
   g.command(tech, { t: 'install', item: 0 });
   assert.deepEqual(s.guns.map((x) => x.id), ['dgun', 'rail']);
+  g.recalcShip();
+  assert.equal(s.power.cells, 5 + 1 + 3, 'and the rail driver brings its 3');
   const sci = g.addCrew('scientist'); g.ensureRoomFor('scientist'); sci.human = true;
   for (const k of Object.keys(s.power.alloc)) while (s.power.alloc[k] > 0) g.command(sci, { t: 'power', sys: k, d: -1 });
   g.command(sci, { t: 'power', sys: 'weapons', d: 1 });

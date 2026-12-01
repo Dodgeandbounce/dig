@@ -697,6 +697,7 @@ export function mobTick(g, m, dt) {
       m.atkT = Math.max(0.4, w.rate);
       const dmg = (w.kind === 'melee' ? w.dmg : 10) * m.dmgMul * (w.wallDmg || 1);
       hitTile(g, s.tx, s.ty, dmg);
+      if (!g.storyMode && tileOwner(g, s.tx, s.ty) === 'us' && g.ship.hull > 1) g.ship.hull = Math.max(1, g.ship.hull - dmg * 0.06);   // (bashing our walls hurts the ship)
       g.fx({ t: 'bang', x: s.x, y: s.y });
     }
     return;

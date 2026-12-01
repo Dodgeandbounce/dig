@@ -413,6 +413,7 @@ export function updateFires(g, dt) {
     // and the system in the room
     const ri = g.grid.room[o.i];
     if (ri >= 0 && g.rooms[ri]?.sys && g.rng.chance(dt * 2)) damageSystem(g, g.rooms[ri], 1.2 * o.f);
+    if (!g.storyMode && (ri < 0 || g.rooms[ri]?.owner === 'us') && g.box && g.ship.hull > 1) g.ship.hull = Math.max(1, g.ship.hull - 0.12 * o.f * dt);   // (a fire eats at the hull too)
     // on their ship (our fire gun), their crew has to stop and put it out
     const theirs = ri >= 0 && g.rooms[ri]?.owner === 'them';
     if (theirs) for (const m of g.mobs) if (m.alive && m.team === 'enemy' && !m.wild && Math.abs(m.x - o.x) < 50 && Math.abs(m.y - o.y) < 50) { o.f -= 0.35 * dt; if (o.f <= 0) dead.add(o); }
@@ -770,6 +771,8 @@ export function rainPickup(g, x, y, kind, amt, sub) {
 export function addMess(g, x, y, sub, amt = 1) {
   // merge with a nearby mess
   for (const o of g.objs) if (o.kind === 'mess' && o.sub === sub && Math.abs(o.x - x) < 30 && Math.abs(o.y - y) < 30) { o.amt = Math.min(8, o.amt + amt); return; }
+  // (lots of mess: it piles onto the nearest heap instead of making yet another one)
+  if (g.objs.length > 220) { let best = null, bd = Infinity; for (const o of g.objs) if (o.kind === 'mess') { const d = (o.x - x) ** 2 + (o.y - y) ** 2; if (d < bd) { bd = d; best = o; } } if (best && bd < 300 * 300) { best.amt = Math.min(8, best.amt + amt); return; } }
   g.objs.push({ id: uid(), kind: 'mess', sub, x, y, amt });
 }
 
@@ -789,8 +792,21 @@ export function updatePickups(g, dt) {
     }
     if (!taken) keep.push(p);
   }
+  // (hundreds of loose gems late in a run were a big part of the lag: past a cap, the oldest ones on the
+  // floor are swept up into the ship's stores by the feeders)
+  if (keep.length > PICKUP_CAP) {
+    keep.sort((a, b) => b.t - a.t);
+    const s = g.ship;
+    for (const p of keep.splice(PICKUP_CAP)) {
+      if (p.z > 0) continue;
+      if (p.kind === 'gem' && s.gems < s.gemCap) { const G = GEMS[p.sub] || GEMS.quartz, n = Math.min(s.gemCap - s.gems, p.amt); s.gems += n; s.gemValue = (s.gemValue || 0) + (p.val ? Math.round(p.val * n / p.amt) : G.value * n); }
+      else if (p.kind === 'ore') s.scrap += p.amt * 3;
+      else if (p.kind === 'food' && p.sub) s.food[p.sub] = (s.food[p.sub] || 0) + p.amt;
+    }
+  }
   g.pickups = keep;
 }
+const PICKUP_CAP = 110;
 
 function collect(g, c, p) {
   const s = g.ship;

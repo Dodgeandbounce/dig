@@ -15,7 +15,7 @@ const FX_LIMIT = 400;
 const ONLINE_STARTERS = ['pilot', 'engineer', 'urchid'];
 // Commands a player may send. 'pause' is solo-only: one player can't freeze everyone.
 const BLOCKED = new Set(['pause']);
-const PRESS_KEYS = ['q', 'f', 'e', 'r', 'g', 'x', 'space', 'rmb'];
+const PRESS_KEYS = ['q', 'f', 'e', 'r', 'g', 'x', 'space', 'rmb', 'b'];   // (b: a borrowed power, when someone calls for help)
 
 function newRun(number, lobby = false) {
   return {
