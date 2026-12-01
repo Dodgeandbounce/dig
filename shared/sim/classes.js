@@ -8,6 +8,8 @@ import {
 import { clamp, norm, dist, dist2, angTo, uid } from './util.js';
 import { secretTick, secretShot, freeCoin, extraBullets, sec, botSecrets, jackpotRain } from './secrets.js';
 import { toggleHose, dropHose, hoseTick } from './water.js';
+import { CUBES, spawnMonster, monRec } from './monsters.js';
+import { helpingAs } from './hazards.js';
 
 const MELEE_CLASSES = new Set(['engineer', 'chef', 'mrclean', 'dog', 'chameleon', 'trainer', 'vaelift']);
 export const DASH_COST = 34;
@@ -195,6 +197,8 @@ export function crewTick(g, c, inp, dt) {
   else if (P.rmb && def.abilities.rmb) useAbility(g, c, def.abilities.rmb, inp, 'rmb');
   else if (P.rmb && c.cls === 'chef') useAbility(g, c, 'fish', inp, 'f');
   if (P.space && def.abilities.space) useAbility(g, c, def.abilities.space, inp, 'space');
+  // HELP! someone called for help: B borrows their main power (their Q) while it lasts
+  if (P.b && g.help && g.time < g.help.until && g.help.by !== c.id) { const q = CLASSES[g.help.cls]?.abilities.q; if (q) useAbility(g, c, q, inp, 'b'); }
   // X: swap between your own weapon and a makeshift gun
   if (P.x && c.makeshift?.ammo > 0) { c.makeshift.away = !c.makeshift.away; g.fx({ t: 'text', x: c.x, y: c.y - 22, text: c.makeshift.away ? 'own weapon' : 'makeshift gun', color: '#90a050' }); }
 
@@ -510,23 +514,30 @@ const ABILITY_FNS = {
   },
   capture(g, c) {
     const a = c.facing;
-    spawnProj(g, { kind: 'cube', x: c.x, y: c.y, vx: Math.cos(a) * 460, vy: Math.sin(a) * 460, dmg: 0, team: 'crew', owner: c, life: 0.9, r: 6 });
+    // (somebody helping the trainer throws the trainer's cubes: whatever they catch joins the trainer's team)
+    const owner = c.cls === 'trainer' ? c : g.crew.find((x) => x.id === g.help?.by && x.cls === 'trainer') || c;
+    if (owner.cls !== 'trainer') return false;
+    const sp = CUBES[owner.cube || 0].speed;
+    spawnProj(g, { kind: 'cube', x: c.x, y: c.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, dmg: 0, team: 'crew', owner, life: 0.9, r: 6, grade: owner.cube || 0 });
+  },
+  /** Trainer, R: every monster that's out comes back into its cube. */
+  recall(g, c) {
+    const out = g.mobs.filter((m) => m.alive && m.isMonster && m.ownerId === c.id);
+    if (!out.length) { g.fx({ t: 'text', x: c.x, y: c.y - 20, text: 'nobody is out', color: '#ccc' }); return false; }
+    for (const m of out) { m.alive = false; const mon = c.monsters.find((x) => (m.monId != null ? x.id === m.monId : x.type === m.type)); if (mon) mon.out = false; g.fx({ t: 'poof', x: m.x, y: m.y }); }
+    say(g, c, out.length > 1 ? 'Everybody, come back!' : 'Come back!');
   },
   summon(g, c) {
     const out = g.mobs.filter((m) => m.alive && m.isMonster && m.ownerId === c.id);
     const limit = 1 + c.upgrades[0];
     const ready = c.monsters.filter((m) => !m.out && m.reviveT <= 0);
-    if (out.length >= limit || !ready.length) {
-      if (!out.length) { g.fx({ t: 'text', x: c.x, y: c.y - 20, text: c.monsters.length ? 'all resting' : 'no monsters yet', color: '#ccc' }); return false; }
-      for (const m of out) { m.alive = false; const mon = c.monsters.find((x) => x.type === m.type); if (mon) mon.out = false; g.fx({ t: 'poof', x: m.x, y: m.y }); }
-      say(g, c, 'Come back!');
-      return;
-    }
-    const mon = ready[c.summonIdx++ % ready.length];
+    if (out.length >= limit) { g.fx({ t: 'text', x: c.x, y: c.y - 20, text: `team's full (${out.length}/${limit}) · R to recall`, color: '#ccc' }); return false; }
+    if (!ready.length) { g.fx({ t: 'text', x: c.x, y: c.y - 20, text: c.monsters.length ? 'all resting' : 'no monsters yet', color: '#ccc' }); return false; }
+    const mon = monRec(ready[0]);   // (the first one ready, in lineup order)
     mon.out = true;
     const p = inFront(c, 30);
     const leg = 1 + 0.6 * sec(c, 'legend');   // (Legendary Team)
-    g.spawnMob(mon.type, p.x, p.y, { team: 'crew', isMonster: true, ownerId: c.id, hpMul: mon.hpMul * leg, dmgMul: mon.dmgMul * leg });
+    spawnMonster(g, c, mon, p, leg);
     say(g, c, `Go, ${mon.name}!`);
   },
   bigbubble(g, c) {
@@ -844,7 +855,7 @@ export function repairHold(g, c, dt) {
   }
   if (best) { repairSystem(g, c, best, dt); return true; }
   const t = repairTarget(g, c, 58);
-  if (t) { repairTile(g, c, t, repairRate(c) * dt); return true; }
+  if (t) { repairTile(g, c, t, repairRate(c, g) * dt); return true; }
   return false;
 }
 
@@ -861,13 +872,13 @@ function interactHold(g, c, dt) {
     if (r.sys.hp < r.sys.max) { repairSystem(g, c, r, dt); return; }
   }
   const t = repairTarget(g, c);
-  if (t) repairTile(g, c, t, repairRate(c) * dt);
+  if (t) repairTile(g, c, t, repairRate(c, g) * dt);
   else if (!(c.cls === 'farmer' && (c.carrying || 0) < 5)) sweep(g, c, dt);   // nothing to fix: tidy up (slowly)
 }
 
 /** Hold E on a mess: anyone can sweep it up, slowly. The janitor is fast at it, and gets paid. */
 function sweep(g, c, dt) {
-  const janitor = c.cls === 'mrclean';
+  const janitor = c.cls === 'mrclean' || helpingAs(g, c, 'mrclean');
   for (const o of g.objs) if (o.kind === 'mess' && dist(o, c) < 34) {
     o.sweep = (o.sweep || 0) + dt * (janitor ? 1.6 + 1.6 * c.upgrades[1] : 0.35) * (1 + 0.35 * (g.pw ? g.pw('closet') : 0));
     if (o.sweep >= 1) { o.sweep = 0; o.amt--; if (janitor) c.wallet += 2; g.stats.cleaned++; gainXp(g, c, janitor ? 1.5 : 0.6); if (o.amt <= 0) g.objs.splice(g.objs.indexOf(o), 1); g.fx({ t: 'sweep', x: o.x, y: o.y }); }
@@ -876,16 +887,19 @@ function sweep(g, c, dt) {
   return false;
 }
 
-export function repairRate(c) {
+/** Every one of the trainer's monsters that's out comes back (R, or the HUD button). */
+export function recallMonsters(g, c) { return ABILITY_FNS.recall(g, c); }
+export function repairRate(c, g) {
   let rate = 15.4;   // (everyone's base repair: +10%)
   if (c.cls === 'engineer') rate *= 2.2 * (1 + 0.25 * c.upgrades[0]);
+  else if (helpingAs(g, c, 'engineer')) rate *= 2.2;   // (lending the engineer a hand: engineer speed)
   if (c.isJoe) rate *= 4;
   if (c.cls === 'guard') rate *= 1.3;
   return rate * (1 + stat(c, 'special') * (c.cls === 'engineer' ? 0.4 : 0));
 }
 
 export function repairSystem(g, c, r, dt, amount) {
-  let amt = amount ?? repairRate(c) * dt;
+  let amt = amount ?? repairRate(c, g) * dt;
   if (r.type === 'engine' && c.cls !== 'engineer' && !c.isJoe) amt *= 0.45; // engineers fix engines best
   if (r.type === 'vault' && c.cls === 'guard') amt *= 2;
   const cost = amt * 0.06;
@@ -1032,6 +1046,7 @@ function passive(g, c, dt) {
     const r = g.rooms[roomAt(g, c)];
     if (r?.type === 'kennel' && !c.moving) healActor(c, (4 + 3 * c.upgrades[1]) * dt);
   }
+  if (c.cls === 'trainer') for (const m of c.monsters) monRec(m);   // (older saves' monsters get their level and tree)
   if (c.cls === 'trainer') for (const m of c.monsters) if (m.reviveT > 0) {
     const inPen = g.rooms[roomAt(g, c)]?.type === 'pen';
     m.reviveT -= dt * (inPen ? 2 : 1);

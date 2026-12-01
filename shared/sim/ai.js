@@ -504,6 +504,7 @@ export function mobTick(g, m, dt) {
   if (!m.alive) return;
   if (m.dummy) { if (m.hurtT > 0) m.hurtT -= dt; return; }   // (the tutorial's training dummy just stands there)
   if (m.hurtT > 0) m.hurtT -= dt;
+  if (m.regen && m.hp < m.maxHp) m.hp = Math.min(m.maxHp, m.hp + m.regen * dt);
   // stuck inside a wall (one got rebuilt on it, it got knocked or spawned into rock) where bullets can't reach it:
   // it pops out to the nearest free spot, and if there's nowhere to go, the wall crushes it
   if (!m.hoarder && !(m.walker && m.boss)) {

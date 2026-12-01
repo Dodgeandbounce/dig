@@ -385,3 +385,33 @@
 .dbar.plasma i { background: linear-gradient(90deg, #80ffc0, #c080ff); }
 .prow.off { opacity: .5; }
 .g-res span { white-space: nowrap; }
+/* round 11: the trainer's team and catalog, HELP!, leaks */
+.g-team { position: absolute; left: .7rem; bottom: 14.5rem; width: 240px; padding: .45rem .55rem; background: rgba(10,18,10,.88); border: 1px solid #3a6a3a; border-radius: 10px; font-size: .74rem; z-index: 2; }
+.g-team .th { display: flex; justify-content: space-between; align-items: center; margin-bottom: .25rem; }
+.g-team .th span { color: #a0f0a0; font-weight: 700; } .g-team .th span.full { color: #f4c542; }
+.g-team ul { list-style: none; margin: 0; padding: 0; }
+.g-team li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.g-team li { display: grid; grid-template-columns: 9px 1fr auto; gap: .35rem; align-items: center; padding: .08rem 0; }
+.g-team li i { width: 8px; height: 8px; border-radius: 50%; background: #ccc; }
+.g-team li.out i { background: #50e070; box-shadow: 0 0 6px #50e070; } .g-team li.ko { opacity: .55; } .g-team li.ko i { background: #806040; }
+.g-team li small { color: var(--muted); } .g-team li em { font-style: normal; color: var(--muted); font-size: .68rem; }
+.g-team .more { margin: .2rem 0 0; color: var(--muted); }
+.g-team .row { display: flex; gap: .3rem; margin-top: .35rem; } .g-team button { flex: 1; font-size: .7rem; padding: .25rem .3rem; }
+.g-helpbtn { position: absolute; left: calc(min(520px, 46vw) + 1.4rem); bottom: .7rem; z-index: 2; padding: .55rem .9rem; font-weight: 900; font-size: .95rem; background: #c0302a; color: #fff; border: 2px solid #ff8070; border-radius: 12px; cursor: pointer; box-shadow: 0 0 12px rgba(255,80,60,.45); }
+.g-helpbtn:disabled { background: #4a2a28; border-color: #6a3a34; box-shadow: none; color: #c0a0a0; cursor: default; }
+.g-helpbar { position: absolute; left: 50%; top: 5.2rem; transform: translateX(-50%); z-index: 9; padding: .45rem 1rem; background: rgba(60,10,10,.92); border: 2px solid #ff6a5a; border-radius: 10px; color: #ffe0da; font-size: .88rem; pointer-events: none; animation: helppulse .8s infinite alternate; }
+@keyframes helppulse { from { box-shadow: 0 0 4px #ff5040; } to { box-shadow: 0 0 18px #ff5040; } }
+.mons { display: grid; gap: .6rem; }
+.mon { border: 1px solid #3a5a3a; border-radius: 10px; padding: .5rem .6rem; background: rgba(20,32,20,.5); }
+.mon.out { border-color: #50e070; } .mon.ko { opacity: .7; }
+.mon .mhead { display: flex; gap: .55rem; align-items: center; } .mon .mhead > div { flex: 1; }
+.mon .ord { font-weight: 900; color: #a0f0a0; width: 1.4rem; text-align: center; }
+.mon canvas { background: #142014; border-radius: 8px; }
+.mon .mxp { height: 4px; background: #0c0806; border-radius: 2px; overflow: hidden; margin: .2rem 0; } .mon .mxp i { display: block; height: 100%; background: #80e080; }
+.mon .mhead > .mord { flex: 0 0 auto; display: flex; flex-direction: column; gap: .2rem; } .mon .mord button { padding: .1rem .45rem; }
+.mon .tree { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: .2rem .8rem; margin: .4rem 0; }
+.mon .branch { display: grid; grid-template-columns: 6.2rem 1fr auto; gap: .4rem; align-items: center; font-size: .78rem; }
+.mon .branch .pips { display: flex; gap: 2px; } .mon .branch .pips i { width: 9px; height: 9px; border-radius: 2px; background: #2a3a2a; } .mon .branch .pips i.on { background: #80e080; }
+.mon .branch button { padding: 0 .45rem; }
+.mon .row { display: flex; gap: .4rem; align-items: center; flex-wrap: wrap; } .mon .sp { flex: 1; color: #c8f0a0; }
+.piloting .g-helpbtn, .piloting .g-team { display: none; }

@@ -412,7 +412,8 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
       if (k === 'KeyE' && view.pilot) { session.cmd({ t: 'helm', on: false }); return; }
       if (k === 'KeyE' && ui.kind() === 'panel') { ui.closeModal(); return; }
       if (['KeyQ', 'KeyF', 'KeyR', 'KeyG', 'Space'].includes(k) && blocking()) { menuClank(); return; }
-      if (['KeyQ', 'KeyF', 'KeyE', 'KeyR', 'KeyG', 'KeyX', 'Space'].includes(k)) pressed[{ KeyQ: 'q', KeyF: 'f', KeyE: 'e', KeyR: 'r', KeyG: 'g', KeyX: 'x', Space: 'space' }[k]] = true;
+      if (k === 'KeyK' && me.cls === 'trainer') { if (ui.kind() === 'catalog') ui.closeModal(); else if (!ui.isOpen() || ui.kind() === 'panel') ui.openModal('catalog'); return; }
+      if (['KeyQ', 'KeyF', 'KeyE', 'KeyR', 'KeyG', 'KeyX', 'KeyB', 'Space'].includes(k)) pressed[{ KeyQ: 'q', KeyF: 'f', KeyE: 'e', KeyR: 'r', KeyG: 'g', KeyX: 'x', KeyB: 'b', Space: 'space' }[k]] = true;
     }
     if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(k)) e.preventDefault();
     if (down) keys.add(k); else keys.delete(k);
@@ -535,6 +536,11 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
       case 'backstab': sfx.stab(); break;
       case 'xp': if (e.crew === me.id) sfx.xp(); break;
       case 'roomclean': sfx.hallelujah(); break;
+      case 'motherload': sfx.fanfare?.(); break;
+      case 'help': sfx.helpcall?.(); break;
+      case 'rammed': sfx.boom?.(120); sfx.crunch?.(); break;
+      case 'shipahead': sfx.alarm?.(); break;
+      case 'hazard': if (e.id === 'dirtstorm') sfx.wave?.(); else if (e.id === 'leak') sfx.hiss?.(); else if (e.id === 'rockfall') sfx.stomp?.(); break;
       case 'blessing': sfx.chorus(); break;
       case 'giggle': sfx.giggle(); break;
       case 'splash': sfx.splash(); break;

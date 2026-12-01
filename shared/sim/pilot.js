@@ -66,8 +66,10 @@ export function descentTick(g, dt, pilotInput) {
     const r = g.rng();
     let kind = r < 0.55 ? 'rock' : r < 0.7 ? 'boulder' : r < 0.82 ? 'creature' : r < 0.95 ? 'gems' : 'fuel';
     if (g.tier === 0 && kind === 'creature') kind = 'rock';
+    // now and then a whole dig-ship lumbers across the tunnel ahead: ram it and it's a raid
+    if (!d.shipSeen && g.level >= 3 && !g.enemyShips?.length && g.rng.chance(0.007)) { kind = 'ship'; d.shipSeen = true; g.fx({ t: 'shipahead' }); g.log('alert', '☠ A dig-ship is crossing the tunnel ahead! Pilot: ram it to raid it, or steer clear.'); }
     // they appear further out (z 1.5) so the pilot sees them coming
-    d.obstacles.push({ kind, x: g.rng.range(-1, 1), y: g.rng.range(-1, 1), z: 1.5, r: kind === 'boulder' ? 0.42 : kind === 'rock' ? 0.24 : kind === 'creature' ? 0.22 : 0.2,
+    d.obstacles.push({ kind, x: g.rng.range(kind === 'ship' ? -0.6 : -1, kind === 'ship' ? 0.6 : 1), y: g.rng.range(kind === 'ship' ? -0.5 : -1, kind === 'ship' ? 0.5 : 1), z: 1.5, r: kind === 'ship' ? 0.5 : kind === 'boulder' ? 0.42 : kind === 'rock' ? 0.24 : kind === 'creature' ? 0.22 : 0.2,
       vx: kind === 'creature' ? g.rng.range(-0.4, 0.4) : 0, vy: kind === 'creature' ? g.rng.range(-0.3, 0.3) : 0, spin: g.rng() * 6 });
   }
   const dz = dt * 0.42 * spd;   // (slower than it was: room to dodge)
@@ -79,7 +81,8 @@ export function descentTick(g, dt, pilotInput) {
     if (o.z <= 0 && !o.done) {
       o.done = true;
       const near = Math.hypot(o.x - d.steer.x, o.y - d.steer.y) < o.r + 0.13;
-      if (!near) continue;
+      if (!near) { if (o.kind === 'ship') g.log('ship', 'The dig-ship rumbles past into the dark.'); continue; }
+      if (o.kind === 'ship') { ram(g, pilot); return; }
       if (o.kind === 'gems') { collectVein(g, 'gem', 3 + g.tier * 2); d.collected++; g.fx({ t: 'vein', kind: 'gem' }); gainXp(g, pilot, 3); }
       else if (o.kind === 'fuel') { s.fuel = Math.min(s.fuelMax, s.fuel + 12); g.fx({ t: 'vein', kind: 'fuel' }); g.log('ship', '+12 fuel from a fuel pocket.'); }
       else impact(g, o.kind);
@@ -88,6 +91,15 @@ export function descentTick(g, dt, pilotInput) {
   d.obstacles = d.obstacles.filter((o) => o.z > -0.15);
 
   feeders(g, dt);
+}
+
+/** We flew our drill straight into a dig-ship: it's stuck on our nose, and it's a raid. */
+function ram(g, pilot) {
+  if (g.phase !== 'descent') return;
+  g.fx({ t: 'impact', kind: 'ship', dmg: 0 });
+  if (pilot) gainXp(g, pilot, 25);
+  g.resume = g.descent;
+  g.startEncounter('ship', { rammed: true, raid: 2 });
 }
 
 function botSteer(g, d) {

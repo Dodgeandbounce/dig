@@ -269,6 +269,10 @@ export const sfx = {
   nova() { for (let k = 0; k < 8; k++) tone({ f: 1800 + R() * 2400, type: 'sine', dur: 0.12, vol: 0.05, delay: k * 0.025 }); nz({ f: 5000, dur: 0.3, vol: 0.08, filter: 'highpass' }); },
   nuke() { explosion(200); tone({ f: 60, f2: 25, type: 'sine', dur: 1.6, vol: 0.3 }); nz({ f: 300, f2: 60, dur: 2, vol: 0.18, filter: 'lowpass', delay: 0.2 }); },
   coconut() { if (throttle('coco', 80)) { tone({ f: 420, f2: 300, type: 'triangle', dur: 0.06, vol: 0.12 }); nz({ f: 1200, dur: 0.05, vol: 0.08, filter: 'bandpass', q: 3 }); } },
+  /** A vein of riches: a brass fanfare. */
+  fanfare() { const was = place; place = null; [[523, 0], [659, 0.12], [784, 0.24], [1047, 0.36], [784, 0.52], [1047, 0.64]].forEach(([f, d]) => { tone({ f, type: 'sawtooth', dur: 0.22, vol: 0.06, delay: d, filter: 'lowpass', j: 0 }); tone({ f: f * 2, type: 'triangle', dur: 0.2, vol: 0.03, delay: d, j: 0 }); }); for (let k = 0; k < 10; k++) tone({ f: 2400 + R() * 2400, type: 'sine', dur: 0.12, vol: 0.03, delay: 0.7 + k * 0.04, j: 0 }); place = was; },
+  /** HELP! a whistle and a siren blip. */
+  helpcall() { const was = place; place = null; tone({ f: 1400, f2: 2200, type: 'sine', dur: 0.2, vol: 0.07, j: 0 }); tone({ f: 2200, f2: 1400, type: 'sine', dur: 0.2, vol: 0.07, delay: 0.22, j: 0 }); tone({ f: 1400, f2: 2200, type: 'sine', dur: 0.2, vol: 0.07, delay: 0.44, j: 0 }); place = was; },
   /** Trying to fight with a menu open (it's in the way): a dull clank. */
   clank() { if (!throttle('clank', 250)) return; const was = place; place = null; metal(170, 0.35, 0.14); nz({ f: 500, f2: 120, dur: 0.12, vol: 0.12, filter: 'lowpass' }); place = was; },
   /** Healed all the way up in a bed: a contented sigh and a little chime. */

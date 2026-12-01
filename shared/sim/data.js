@@ -167,7 +167,7 @@ export const CLASSES = {
   trainer: {
     name: 'Monster Trainer', def: 'Dyke', room: 'pen', color: '#70b070', hp: 110, speed: 140, clearance: false, unlock: 6,
     weapon: 'whip',
-    abilities: { q: 'capture', f: 'summon' },
+    abilities: { q: 'capture', f: 'summon', r: 'recall' },
     blurb: 'Throws cubes at weakened enemies to capture them, then summons them to fight. Knocked-out monsters revive in the pen.',
   },
   jorbal: {
@@ -250,8 +250,9 @@ export const ABILITIES = {
   howl:      { name: 'Howl',              cd: 20, desc: 'Enemies nearby flee in terror for 3s.' },
   cloak:     { name: 'Cloak',             cd: 1,  desc: 'Blend in. Move slowly to stay hidden. Attacking reveals you.' },
   smoke:     { name: 'Smoke Bomb',        cd: 12, desc: 'Blind everyone nearby and re-cloak instantly.' },
-  capture:   { name: 'Capture Cube',      cd: 3,  desc: 'Throw a cube. Captures enemies under 35% HP (one per type).' },
-  summon:    { name: 'Summon',            cd: 1.5, desc: 'Summon the next monster from your roster (or recall).' },
+  capture:   { name: 'Capture Cube',      cd: 3,  desc: 'Throw a cube. Captures enemies under 35% HP (better cubes from ports catch healthier ones).' },
+  summon:    { name: 'Summon',            cd: 1.5, desc: 'Send out the next monster in your lineup (C → catalog to change the order).' },
+  recall:    { name: 'Recall',            cd: 1,  desc: 'Call every monster you have out back into its cube.' },
   bigbubble: { name: 'Big Bubble',        cd: 7,  desc: 'A huge bubble that can trap big enemies.' },
   burst:     { name: 'Bubble Burst',      cd: 6,  desc: 'Pop every bubble near you. Chains!' },
   hop:       { name: 'Hop',               cd: 0.6, desc: 'Jump onto a bubble and ride the air currents.' },
@@ -495,6 +496,7 @@ export const GEMS = {
   amethyst: { name: 'amethyst', value: 7,  color: '#a060e0', hi: '#e0c0ff', shape: 'shard', depth: 1 },
   sapphire: { name: 'sapphire', value: 10, color: '#3060e0', hi: '#a0c0ff', shape: 'oval', depth: 2 },
   ruby:     { name: 'ruby',     value: 14, color: '#e02040', hi: '#ffa0b0', shape: 'heart', depth: 3 },
+  diamond:  { name: 'diamond',  value: 20, color: '#e8f8ff', hi: '#ffffff', shape: 'diamond', depth: 3 },
 };
 export const GEM_ORDER = Object.keys(GEMS);
 
@@ -755,6 +757,7 @@ export const NODE_TYPES = {
   nest:      { name: 'Creature Nest',  icon: '♨', color: '#c070d0', desc: 'Wild things. Rich gems. Bad idea?' },
   city:      { name: 'Deep City',      icon: '⌂', color: '#a0a0ff', desc: 'A whole city in the dirt. Food, music, beds.' },
   repair:    { name: 'Repair Dock',    icon: '⚒', color: '#d0d0d0', desc: 'Fix bent frames and broken engines.' },
+  raid:      { name: 'Raid a Big Ship', icon: '⚔', color: '#ff8a3a', desc: 'A ship out of our league. Bigger, better armed, richer. Pick your fight.' },
 };
 
 export const PORT_NAMES = ['Rusty Gulch', 'Mole Harbor', 'Pebble Point', 'Old Tunnel 9', 'Gem Market', 'The Burrow', 'Ember Wharf',

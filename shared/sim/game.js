@@ -5,7 +5,7 @@ import {
   LEVELS, KM_PER_LEVEL, MIN_KM, MAX_KM, EXTRA_LEVELS, ROOMS, CLASSES, CLASS_ORDER, STARTER_CLASSES, BUYABLE_ROOMS, SHIP_UPGRADES, SHIP_UP_MAX, CLASS_UP_MAX,
   CLASS_UPGRADES, UPGRADE_BASE_COST, RECIPES, recipeGear, CHEF_FOODS, KITCHEN_GEAR, RESEARCH, NODE_TYPES, PORT_NAMES, PORT_FLAVOR, JOE_NOTES,
   TRANSPONDER_NOTE, JOURNAL_TEXT, BROTHER_NOTES, ENDINGS, AGENT_BRIEFS, CREW_HP_MUL, BLAST_DOOR_HP, RING,
-  roomSize, BRIDGE_W, POWER_BASE, POWER_PER_CORE, POWER_SYS, POWER_DEFAULT, powerMax, SHIP_GUNS, GUN_SLOTS, rollGun, GUN_RARITY, GOLD, goldBarValue, BLESSING, GEMS, xpCost, XP_JOIN_PER_LEVEL,
+  roomSize, BRIDGE_W, POWER_BASE, POWER_PER_CORE, POWER_SYS, POWER_DEFAULT, powerMax, SHIP_GUNS, GUN_SLOTS, rollGun, ABILITIES, GUN_RARITY, GOLD, goldBarValue, BLESSING, GEMS, xpCost, XP_JOIN_PER_LEVEL,
   EARLY_WARNINGS, TRANSPONDER_PILOT, HOARDER, BOSSES, EVENTS, CANDY, STARTER_MONSTERS, MISSION_PAPERS, THIEVES, DEATH_LINES, DISTRESS_LINES,
   GIGGLES, ENEMY_CREW, ENEMY_CORE_CREW, ENEMY_EXTRA_CREW, FURNITURE, FURNITURE_SPOTS, RUN_SCALE, HEALTH_TREE, HEALTH_MEND, WATER,
 } from './data.js';
@@ -18,12 +18,15 @@ import {
   updateProjectiles, updatePickups, damage, hitTile, damageSystem, addMess, dropPickup, rainPickup, tickBuffs,
   addBuff, roomAt, tileOwner, healActor, explode, igniteRoom, updateFires, inOurBox, gainXp, addGems, gemType, buildAir, unstick,
 } from './combat.js';
+import { recallMonsters as ABILITY_RECALL } from './classes.js';
 import { crewTick, interactTarget, say, spinSlots, quip, recalcCrewHp, autoSpendXp, ventTo, healthOpen } from './classes.js';
 import { botInput, mobTick, rebuildFields, updateObjects, pickMissileTarget } from './ai.js';
 import { newDescent, descentTick, feeders, speedFactor } from './pilot.js';
 import { clamp, dist, uid } from './util.js';
 import { buySecret, secretWorldTick, sec, missileSecrets } from './secrets.js';
 import { waterMax, placeHose, updateMilk, dropHose } from './water.js';
+import { hazardTick, leakTick, HELP, HELP_TASKS } from './hazards.js';
+import { CUBES, MON_STATS, MON_STAT_MAX, monRec, monTrainCost } from './monsters.js';
 
 const START_LAYOUT = [
   { type: 'engine', sx: 3, sy: 2 },
@@ -596,6 +599,9 @@ export class Game {
       for (const r of this.rooms) if (r.owner === 'us' && r.sys && r.sys.hp > 0 && r.sys.hp < r.sys.max) r.sys.hp = Math.min(r.sys.max, r.sys.hp + r.sys.max * 0.002 * dr * dt);
     }
     secretWorldTick(this, dt);
+    hazardTick(this, dt);
+    leakTick(this, dt);
+    if (this.help && this.time >= this.help.until) { this.log('crew', `🆘 ${this.crew.find((c) => c.id === this.help.by)?.name || 'They'} is back on top of ${HELP_TASKS[this.help.cls] || 'it'}. Thanks, crew!`); this.help = null; }
     if (s.evasiveT > 0) s.evasiveT -= dt;
     for (const r of this.rooms) if (r.reinforced > 0) r.reinforced -= dt;
     // breaches leak dirt and drain the hull
@@ -766,6 +772,11 @@ export class Game {
       used.add(t); add(t);
     }
     if (!nodes.some((x) => x.type === 'ship' || x.type === 'nest')) nodes[nodes.length - 1] = { type: 'ship', ...NODE_TYPES.ship };
+    // and (from layer 3) a raid or two: a ship out of our league, rated by how much trouble it is and what's aboard
+    if (L >= 3) {
+      const diffs = this.rng.shuffle([1, 2, 3, 4, 5]).slice(0, this.rng.chance(0.5) ? 2 : 1).sort((a, b) => a - b);
+      for (const diff of diffs) nodes.push({ type: 'raid', ...NODE_TYPES.raid, diff, name: `Raid ${'★'.repeat(diff)}${'☆'.repeat(5 - diff)}`, desc: raidDesc(diff) });
+    }
     if (L === this.transponderLevel && this.joe.state === 'missing') nodes.push({ type: 'discovery', derelict: true, locked: true, ...NODE_TYPES.discovery, name: 'Transponder Signal', icon: '?', desc: 'Type the transponder ID into the targeting computer.' });
     return nodes;
   }
@@ -779,6 +790,7 @@ export class Game {
     if (node.derelict) return this.startEncounter('derelict');
     switch (node.type) {
       case 'ship': return this.startEncounter('ship');
+      case 'raid': return this.startEncounter('ship', { raid: node.diff || 1 });
       case 'nest': return this.startEncounter('nest');
       case 'discovery': return this.startDiscovery();
       default: return this.startPort(node.type);
@@ -1017,15 +1029,18 @@ export class Game {
       n = [1 + (this.level >= 4 && rng.chance(0.25) ? 1 : 0), 1 + (rng.chance(0.5) ? 1 : 0), 2 + (rng.chance(0.35) ? 1 : 0), 2 + (rng.chance(0.65) ? 1 : 0), 3 + (rng.chance(0.55) ? 1 : 0)][tier];
       if (this.path === 'brother' && rng.chance(0.4)) n++;
       if (opts.harder) n++;
+      if (opts.raid || opts.rammed) n = opts.raid >= 4 ? 2 : 1;
       // the closer to the core, the more of them; a big ship has room for more to latch on
       if (this.level >= 18 * RUN_SCALE && rng.chance(0.5)) n++;
       if (this.level >= 25 * RUN_SCALE && rng.chance(0.5)) n++;
       const room = this.ourRooms.length >= 22 ? 6 : this.ourRooms.length >= 16 ? 5 : 4;
       n = Math.min(MAX_DOCKED, room, n);
     }
-    let delay = kind === 'ship' ? rng.range(6, 8) : 4;
+    let delay = opts.rammed ? 0.6 : kind === 'ship' ? rng.range(6, 8) : 4;
     for (let k = 0; k < n; k++) {
-      const layout = enemyLayout(kind, tier, rng, this.ship.name, k, this.level);
+      const raid = opts.raid || 0;
+      const layout = enemyLayout(kind, raid ? Math.min(4, tier + 1 + (raid >> 1)) : tier, rng, this.ship.name, k, this.level);
+      if (raid) raidLayout(layout, raid, rng, tier);
       if (this.path === 'brother' && kind === 'ship') layout.boarders = Math.round(layout.boarders * 1.3);
       if (opts.harder) { layout.boarders = Math.round(layout.boarders * 1.3); layout.hull = Math.round(layout.hull * 1.3); layout.name = 'The Huge ' + layout.name.replace(/^(The|Big) /, ''); }
       // bigger crew, bigger fights: lots of enemies (split between the ships)
@@ -1037,6 +1052,8 @@ export class Game {
       if (kind === 'ship' && rng.chance(THEMED_SHIP_CHANCE)) this.themeLayout(layout);
       const es = this.planEnemyShip(layout, kind, delay);
       if (!es) break;
+      if (raid) es.raid = raid;
+      if (opts.rammed && k === 0) es.rammed = true;
       delay += rng.range(14, 26);
     }
     // no room for anyone to dock (the ship is huge): they send their crews down the tunnels instead
@@ -1177,6 +1194,11 @@ export class Game {
     let home = 0, hd = Infinity;
     this.rooms.forEach((r, k) => { if (r.owner !== 'us') return; const c = roomCenter(r); const d = Math.hypot(c.x / TILE - dockX, c.y / TILE - dockY); if (d < hd) { hd = d; home = k; } });
     Object.assign(es, { docked: true, rooms: rooms.map((r) => this.rooms.indexOf(r)), tunnel, dock: { x: dockX, y: dockY, room: home }, airlock: { x: ax, y: ay } });
+    if (es.rammed) {
+      es.bubble = 0; es.hull = Math.round(es.hull * 0.75); es.gunT = -12; es.missileT = -15;
+      this.log('alert', `💥 WE RAMMED ${es.name.toUpperCase()}! Our drill is buried in its hull: their bubble's gone and their gunners are reeling. RAID THEM!`);
+      this.fx({ t: 'rammed', x: (dockX + .5) * TILE, y: (dockY + .5) * TILE });
+    }
     // now and then a docked ship cranks its music up so loud it takes over our whole ship, until it's destroyed or gone
     if (this.musicShip == null && this.rng.chance(MUSIC_TAKEOVER)) {
       this.musicShip = es.id;
@@ -1187,7 +1209,7 @@ export class Game {
     // once there's an agent with C4 aboard, their ships start keeping a vault behind armoured doors that
     // only C4 can open. The loot inside is heavy: the chameleon can vent in and out, but can't carry it.
     const agentAboard = this.crew.some((c) => c.cls === 'agent');
-    if (kind === 'ship' && !layout.solo && !layout.swarm && (agentAboard ? this.rng.chance(0.4 + 0.12 * tier) : tier >= 1 && this.rng.chance(0.2 + 0.08 * tier))) {
+    if (kind === 'ship' && !layout.solo && !layout.swarm && (layout.vault || agentAboard ? this.rng.chance(0.4 + 0.12 * tier) : tier >= 1 && this.rng.chance(0.2 + 0.08 * tier))) {
       const cand = rooms.filter((r) => !r.thin && r !== airRoom && !['bridge', 'weapons', 'engine', 'shield'].includes(r.type));
       const v = cand.length ? this.rng.pick(cand) : null;
       if (v) {
@@ -1807,6 +1829,22 @@ function extrasTick(g, dt) {
       }
     }
   }
+}
+
+/** What a raid of this difficulty is like. */
+function raidDesc(diff) {
+  return ['', 'A bit bigger than us. A little extra loot.', 'Bigger and better armed. A vault of gold aboard.', 'Well out of our league. Gold, and a rare gun.',
+    'Two monsters of ships. Big gold, an epic gun, a lot of pain.', 'Suicide run. Two fortresses at full strength. The best loot in the dirt.'][diff];
+}
+/** Beef a ship up for a raid: hull, crew, bubbles and extra guns, and a vault of gold (2 stars and up). */
+function raidLayout(layout, diff, rng, tier) {
+  layout.hull = Math.round(layout.hull * (1 + 0.3 * diff));
+  layout.boarders = Math.round(layout.boarders * (1 + 0.15 * diff));
+  layout.bubble += diff;
+  for (let k = 0; k < diff; k++) layout.guns.push(rollGun(rng, tier + diff, [], true));
+  layout.guns.length = Math.min(layout.guns.length, 7);
+  if (diff >= 2) layout.vault = true;
+  layout.name = ['', 'The Big ', 'The Mighty ', 'The Dread ', 'The Colossal ', 'The Unholy '][diff] + layout.name.replace(/^(The|Big|Old|Mean|Rusty|Black|Grim|Mad) /, '');
 }
 
 /** The gold raid: a trader alongside (they'll pay well for gold) and a fleet of thieves and hackers in plasma-shielded ships. */
@@ -2439,6 +2477,12 @@ Game.prototype.endEncounter = function (win) {
   // every ship beaten pays; surrendered ones pay more, ones that got away less
   let mul = ships.length ? 0 : 1;
   for (const es of ships) mul += es.kind === 'derelict' || es.kind === 'pod' ? 0.6 : es.surrendered ? 1.5 : es.fled ? 0.5 : 1;
+  // a raid pays far more (and the bigger ones carry something really good)
+  if (!this.weFled) for (const es of ships) if (es.raid && (es.surrendered || es.destroyed)) {
+    mul += 0.6 * es.raid;
+    if (es.raid >= 3) this.findGun(null, rollGun(this.rng, Math.min(6, tier + es.raid)));
+    for (const c of this.crew) if (c.alive) gainXp(this, c, 8 * es.raid);
+  }
   if (this.weFled) mul = 0.2;
   loot.scrap *= mul; loot.money *= mul; loot.gems = Math.round(loot.gems * mul);
   if (ships.some((es) => es.kind === 'derelict' || es.kind === 'pod')) loot.gems = 0;
@@ -3064,7 +3108,47 @@ const COMMANDS2 = {
     }
   },
   pause(g, c, cmd) { g.paused = !!cmd.on; },
-  release(g, c, cmd) { const i = c.monsters.findIndex((m) => m.type === cmd.type && !m.out); if (i >= 0) c.monsters.splice(i, 1); },
+  release(g, c, cmd) { const i = c.monsters.findIndex((m) => (cmd.mid != null ? m.id === cmd.mid : m.type === cmd.type) && !m.out); if (i >= 0) c.monsters.splice(i, 1); },
+  /** Trainer: the HUD's recall button (same as R). */
+  recallAll(g, c) { if (c.cls === 'trainer') ABILITY_RECALL(g, c); },
+  /** HELP! Swamped: for a while everyone else gets your powers (B uses your Q; engineers' and janitors' speed rubs off). */
+  help(g, c) {
+    if (c.cls === 'urchid' || !c.alive) return;
+    if ((c.helpAt ?? -1e9) + HELP.cooldown > g.time) return { error: `Help is on cooldown (${Math.ceil(c.helpAt + HELP.cooldown - g.time)}s)` };
+    c.helpAt = g.time;
+    g.help = { by: c.id, cls: c.cls, until: g.time + HELP.time };
+    const q = ABILITIES[CLASSES[c.cls].abilities.q]?.name;
+    g.log('alert', `🆘 ${c.player || c.name} the ${CLASSES[c.cls].name} needs HELP with ${HELP_TASKS[c.cls] || 'their job'}! For ${HELP.time}s everyone gets their powers${q ? ` (press B: ${q})` : ''}.`);
+    g.fx({ t: 'help', crew: c.id, x: c.x, y: c.y, cls: c.cls });
+  },
+  /** Trainer: spend a monster's skill point on a branch of its tree. */
+  monsterUp(g, c, cmd) {
+    const m = c.monsters?.find((x) => x.id === cmd.mid); if (!m || !MON_STATS[cmd.stat]) return;
+    monRec(m);
+    if (m.sp <= 0 || m.tree[cmd.stat] >= MON_STAT_MAX) return;
+    m.sp--; m.tree[cmd.stat]++;
+  },
+  /** Trainer: train a monster by hand (your XP buys it a skill point). */
+  monsterTrain(g, c, cmd) {
+    const m = c.monsters?.find((x) => x.id === cmd.mid); if (!m) return;
+    monRec(m);
+    const cost = monTrainCost(m);
+    if ((c.xp || 0) < cost) return;
+    c.xp -= cost; m.sp++;
+  },
+  /** Trainer: move a monster up or down the lineup (the summon order). */
+  monsterMove(g, c, cmd) {
+    const i = c.monsters?.findIndex((x) => x.id === cmd.mid); if (i == null || i < 0) return;
+    const j = i + (cmd.d < 0 ? -1 : 1); if (j < 0 || j >= c.monsters.length) return;
+    [c.monsters[i], c.monsters[j]] = [c.monsters[j], c.monsters[i]];
+  },
+  /** Trainer: a better grade of capture cube (ports). */
+  buyCube(g, c, cmd) {
+    const k = cmd.grade | 0, C = CUBES[k];
+    if (g.phase !== 'port' || c.cls !== 'trainer' || !C || k !== (c.cube || 0) + 1 || c.wallet < C.cost) return;
+    c.wallet -= C.cost; c.cube = k;
+    g.log('crew', `🧊 ${c.name} upgraded to ${C.name}s: they catch healthier monsters, and fly faster.`);
+  },
 };
 Object.assign(COMMANDS, COMMANDS2);
 export { COMMANDS };

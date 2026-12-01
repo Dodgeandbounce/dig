@@ -8,6 +8,8 @@ import {
 } from '../shared/sim/data.js';
 import { interactTarget, DASH_COST, fixKey, healthOpen } from '../shared/sim/classes.js';
 import { secretOpen } from '../shared/sim/secrets.js';
+import { CUBES, MON_STATS, MON_STAT_MAX, monNeed, monTrainCost } from '../shared/sim/monsters.js';
+import { HELP, HELP_TASKS } from '../shared/sim/hazards.js';
 import { hoseFlow, hoseRange } from '../shared/sim/water.js';
 import { speedFactor } from '../shared/sim/pilot.js';
 import { gunPeriod, ROUTE_AFK } from '../shared/sim/game.js';
@@ -46,6 +48,9 @@ export function createUI(root, api) {
     <div class="g-prompt hidden"></div>
     <div class="g-banner hidden"></div>
     <div class="g-arrival hidden"></div>
+    <div class="g-team hidden"></div>
+    <button class="g-helpbtn hidden" title="Swamped? Everyone else gets your powers for a while"></button>
+    <div class="g-helpbar hidden"></div>
     <div class="g-cleanbar hidden"><label>🧽 Ship cleanliness</label><div class="bar"><i></i></div><span></span></div>
     <div class="g-xpready hidden"><b></b><div class="bar"><i></i></div></div>
     <div class="g-modal hidden"><div class="g-card"></div></div>
@@ -244,6 +249,7 @@ export function createUI(root, api) {
 
     // me
     if (me) renderMe(g, me);
+    if (me) { renderTeam(g, me); renderHelp(g, me); }
     // crew list
     renderCrew(g, me);
     // log
@@ -394,7 +400,6 @@ export function createUI(root, api) {
     if (me.cls !== 'urchid') slots.push(slot('SHIFT', 'Dash', (me.stam ?? sm) < DASH_COST ? (DASH_COST - (me.stam ?? sm)) / 26 : 0, DASH_COST / 26, 'A quick dash with a puff of smoke. Uses stamina.'));
     const buffs = (me.buffs || []).map((b) => `<span class="buff" title="${esc(JSON.stringify(b))}">${b.tag || 'buff'} ${Math.ceil(b.t)}s</span>`).join('');
     const extra = [];
-    if (me.cls === 'trainer') extra.push(`Monsters: ${me.monsters.map((m) => `${m.starter ? '★' : ''}${esc(m.name)}${m.out ? ' (out)' : m.reviveT > 0 ? ` (${Math.ceil(m.reviveT)}s)` : ''}`).join(', ') || 'none yet — weaken an enemy, then Q'}`);
     if (me.cls === 'engineer') { const n = g.objs.filter((o) => o.kind === 'turret' && o.owner === me.id).length, max = 2 + me.upgrades[1]; extra.push(`<b class="${n >= max ? 'good' : ''}">Turrets ${n}/${max}</b>`); }
     if (me.cls === 'agent') extra.push(`Mission rank ${me.missionRank || 0}${me.disguise != null ? ` · <b class="good">disguised as ${esc(g.roster[me.disguise]?.name || '?')}</b>` : ''}${(me.missionRank || 0) >= 4 ? ' · laser' : ''}`);
     if (me.cls === 'slots' && me.coinWinT > 0) extra.push(`<b class="good">WINNING STREAK ×${me.coinWinMul} (${Math.ceil(me.coinWinT)}s)</b>`);
@@ -414,6 +419,78 @@ export function createUI(root, api) {
     const pc = el.querySelector('.portrait').getContext('2d');
     pc.clearRect(0, 0, 56, 56);
     drawCrew(pc, { ...me, x: 28, y: 30, r: 16, facing: -Math.PI / 2, alive: true, hurtT: 0, cloaked: false, phased: false, moving: false, swingT: 0 }, performance.now() / 1000);
+  }
+  /** The trainer's team on the HUD: how many are out of how many, who's ready, and the recall/catalog buttons. */
+  let teamHtml = '';
+  function renderTeam(g, me) {
+    const el = $('.g-team');
+    const on = me.cls === 'trainer';
+    el.classList.toggle('hidden', !on);
+    if (!on) return;
+    const out = g.mobs.filter((m) => m.alive && m.isMonster && m.ownerId === me.id).length, limit = 1 + me.upgrades[0];
+    const list = me.monsters || [];
+    const row = (m) => `<li class="${m.out ? 'out' : m.reviveT > 0 ? 'ko' : 'ready'}"><i></i><span>${m.starter ? '★' : ''}${esc(m.name)} <small>Lv ${m.lvl || 1}${m.sp ? ` · ${m.sp} pt` : ''}</small></span><em>${m.out ? 'out' : m.reviveT > 0 ? `${Math.ceil(m.reviveT)}s` : 'ready'}</em></li>`;
+    const html = `<div class="th"><b>🐾 Team</b><span class="${out >= limit ? 'full' : ''}">out ${out}/${limit}</span></div>
+      ${list.length ? `<ul>${list.slice(0, 6).map(row).join('')}</ul>${list.length > 6 ? `<p class="more">+${list.length - 6} more in the catalog</p>` : ''}` : '<p class="more">No monsters yet: weaken one, then Q</p>'}
+      <div class="row"><button data-team="recall" ${out ? '' : 'disabled'}>↩ Recall all <kbd>R</kbd></button><button data-team="catalog">📖 Catalog <kbd>K</kbd></button></div>`;
+    if (html !== teamHtml) { el.innerHTML = html; teamHtml = html; }
+  }
+  $('.g-team').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-team]'); if (!b || b.disabled) return;
+    b.blur(); api.sfx?.ui();
+    if (b.dataset.team === 'recall') api.cmd({ t: 'recallAll' });
+    else openModal('catalog');
+  });
+  /** The HELP! button (with its cooldown), and the banner when somebody else has called for help. */
+  let helpBarHtml = '';
+  function renderHelp(g, me) {
+    const btn = $('.g-helpbtn'), bar = $('.g-helpbar');
+    const can = me.cls !== 'urchid' && g.phase !== 'ending';
+    btn.classList.toggle('hidden', !can);
+    if (can) {
+      const left = Math.max(0, (me.helpAt ?? -1e9) + HELP.cooldown - g.time);
+      const label = left > 0 ? `🆘 Help! ${Math.ceil(left)}s` : '🆘 Help!';
+      if (btn.textContent !== label) btn.textContent = label;
+      btn.disabled = left > 0;
+    }
+    const h = g.help && g.time < g.help.until ? g.help : null;
+    const mine = h && h.by === me.id;
+    bar.classList.toggle('hidden', !h);
+    if (!h) return;
+    const who = g.crew.find((c) => c.id === h.by), q = ABILITIES[CLASSES[h.cls].abilities.q];
+    const html = mine ? `🆘 Help is on the way! Everyone has your powers for <b>${Math.ceil(h.until - g.time)}s</b>.`
+      : `🆘 <b>${esc(who?.player || who?.name || '?')}</b> needs help with <b>${HELP_TASKS[h.cls] || 'their job'}</b>! ${q ? `<kbd>B</kbd> ${esc(q.name)}` : ''}${h.cls === 'engineer' ? ' · you repair like an engineer' : h.cls === 'mrclean' ? ' · you sweep and spray like a janitor' : ''} <small>${Math.ceil(h.until - g.time)}s</small>`;
+    if (html !== helpBarHtml) { bar.innerHTML = html; helpBarHtml = html; }
+  }
+  $('.g-helpbtn').addEventListener('click', (e) => { e.currentTarget.blur(); api.sfx?.ui(); api.cmd({ t: 'help' }); });
+
+  /** The monster catalog: the whole team, the lineup order, and each one's advancement tree. */
+  function catalogHtml(g, me) {
+    if (me.cls !== 'trainer') return '<h2>📖 Monster catalog</h2><p class="muted">Only the monster trainer has one.</p><div class="row end"><button data-act=\'{"close":1}\'>Close</button></div>';
+    const btn = (label, act, ok = true, cls = '') => `<button class="${cls}" ${ok ? '' : 'disabled'} data-act='${JSON.stringify(act)}'>${label}</button>`;
+    const list = me.monsters || [];
+    const cube = CUBES[me.cube || 0];
+    const card = (m, i) => {
+      const T = m.tree || {}, need = monNeed(m.lvl || 1), cost = monTrainCost(m);
+      const ty = g.roster[m.type];
+      return `<div class="mon ${m.out ? 'out' : m.reviveT > 0 ? 'ko' : ''}">
+        <div class="mhead"><span class="ord">${i + 1}</span><canvas data-mon="${m.type}" width="48" height="48"></canvas>
+          <div><b>${m.starter ? '★ ' : ''}${esc(m.name)}</b> <small>Lv ${m.lvl || 1} · ${esc(ty?.name || '')}</small>
+          <div class="mxp" title="${Math.floor(m.xp || 0)}/${need} xp to the next level"><i style="width:${pct(m.xp || 0, need)}"></i></div>
+          <small>${m.out ? '🟢 out fighting' : m.reviveT > 0 ? `💤 reviving ${Math.ceil(m.reviveT)}s` : '⚪ ready'} · ❤ ×${(m.hpMul || 1).toFixed(1)} · 💪 ×${(m.dmgMul || 1).toFixed(1)}</small></div>
+          <div class="mord">${btn('▲', { t: 'monsterMove', mid: m.id, d: -1 }, i > 0, 'ghost')}${btn('▼', { t: 'monsterMove', mid: m.id, d: 1 }, i < list.length - 1, 'ghost')}</div></div>
+        <div class="tree">${Object.entries(MON_STATS).map(([k, S]) => `<div class="branch" title="${esc(S.desc)}"><span>${S.icon} ${S.name}</span><span class="pips">${Array.from({ length: MON_STAT_MAX }, (_, j) => `<i class="${j < (T[k] || 0) ? 'on' : ''}"></i>`).join('')}</span>${btn('+', { t: 'monsterUp', mid: m.id, stat: k }, (m.sp || 0) > 0 && (T[k] || 0) < MON_STAT_MAX)}</div>`).join('')}</div>
+        <div class="row"><small class="sp">${m.sp || 0} skill point${m.sp === 1 ? '' : 's'} (they level up from their own kills)</small>${btn(`Train: +1 point (${cost} of your XP)`, { t: 'monsterTrain', mid: m.id }, (me.xp || 0) >= cost, 'ghost')}${m.out ? '' : btn('Release', { t: 'release', mid: m.id }, true, 'ghost danger')}</div>
+      </div>`;
+    };
+    setTimeout(() => card_draw(g), 0);
+    return `<h2>📖 Monster catalog <small class="muted">${list.length} monsters · ${cube.name}s</small></h2>
+      <p class="muted">The lineup order is the summon order (F sends out the first one that's ready). Each monster levels up from its own kills; spend its skill points on its tree, or train it with your own XP. Better capture cubes are sold at ports.</p>
+      <div class="mons">${list.map(card).join('') || '<p class="muted">Nobody yet. Weaken an enemy and throw a cube (Q).</p>'}</div>
+      <div class="row end"><button data-act='{"close":1}'>Close</button></div>`;
+  }
+  function card_draw(g) {
+    card.querySelectorAll('canvas[data-mon]').forEach((cv) => { const ty = g.roster[+cv.dataset.mon]; if (!ty) return; const c = cv.getContext('2d'); c.clearRect(0, 0, 48, 48); drawMob(c, { x: 24, y: 26, r: 14, facing: Math.PI / 2, id: +cv.dataset.mon, hp: 1, maxHp: 1 }, ty, 0); });
   }
   function weaponName(me) {
     return { pistol: 'Blaster', wrench: 'Wrench (repairs too)', heckle: 'Heckle', dualpistol: 'Dual pistols', cleaver: 'Cleaver', axe: 'Axe', rocket: 'Rockets', rifle: 'Assault rifle',
@@ -462,6 +539,7 @@ export function createUI(root, api) {
       case 'aftermath': html = aftermathHtml(g); break;
       case 'panel': html = panelHtml(g, me, modalData); break;
       case 'upgrades': html = upgradesHtml(g, me); break;
+      case 'catalog': html = catalogHtml(g, me); break;
       case 'crew': html = crewHtml(g, me); break;
       case 'pause': html = pauseHtml(g); break;
       case 'help': html = helpHtml(); break;
@@ -562,6 +640,7 @@ export function createUI(root, api) {
       body = `<div class="grid2">
         ${s.goldBars ? `<div class="item gold"><b>🥇 Sell gold bars</b><span>${s.goldBars} bars × ${goldBarValue(g.tier)} (10 gems' worth each) × ${P.gemPrice} = ${Math.round(s.goldBars * goldBarValue(g.tier) * P.gemPrice)}, split between ${g.crew.length} crew</span>${btn('Sell all', { t: 'sellGold' })}</div>` : ''}
         <div class="item"><b>💎 Sell gems</b><span>${s.gems} gems × ${P.gemPrice} = ${s.gems * P.gemPrice}, split between ${g.crew.length} crew</span>${btn('Sell all', { t: 'sell' }, s.gems > 0)}</div>
+        ${me.cls === 'trainer' && CUBES[(me.cube || 0) + 1] ? (() => { const k = (me.cube || 0) + 1, C = CUBES[k]; return `<div class="item"><b>🧊 ${C.name}s</b><span>Catch monsters with up to ${Math.round((0.35 + C.thr) * 100)}% health left (better with Better Cubes), thrown faster. Yours: ${CUBES[me.cube || 0].name}.</span>${btn(`Upgrade (${C.cost})`, { t: 'buyCube', grade: k }, me.wallet >= C.cost)}</div>`; })() : ''}
         <div class="item"><b>⛽ Fuel</b><span>${fuelNeed} needed · ${P.fuelPrice}/unit</span>${btn(`Fill up (${Math.ceil(fuelNeed * P.fuelPrice)})`, { t: 'buyFuel' }, fuelNeed > 0 && me.wallet >= 1)}</div>
         ${(() => { const cap = Math.floor(s.waterMax * WATER.ration), need = Math.max(0, cap - Math.floor(s.water || 0)), price = P.waterPrice || WATER.price;
           return `<div class="item"><b>💧 Water</b><span>${Math.floor(s.water || 0)}/${s.waterMax} in the vat · ${price}/unit · the port only rations it up to two-thirds (${cap})</span>${btn(need ? `Top up ${need} (${Math.ceil(need * price)})` : 'Rationed: full enough', { t: 'buyWater' }, need > 0 && me.wallet >= price)}</div>`; })()}
@@ -949,6 +1028,10 @@ export function createUI(root, api) {
       case 'recruit': toast(`🦊 ${e.name} the ${CLASSES[e.cls].name} joined the crew!`); arrival(e); break;
       case 'blessing': toast('✨ HALLELUJAH! The whole ship is spotless: +2 stars on everything for 8 stops!'); break;
       case 'goldraid': toast('🥷 Thieves and hackers are coming for the gold! Their plasma shields stop our guns: board them!'); break;
+      case 'motherload': toast(`🎺 ${e.name}! Grab it before it sinks into the dirt!`); break;
+      case 'help': if (e.crew !== me?.id) toast(`🆘 Someone needs help! Press B to use their powers.`); break;
+      case 'rammed': toast('💥 WE RAMMED THEM! Board and raid!'); break;
+      case 'shipahead': toast('☠ A dig-ship ahead! Ram it to raid it!'); break;
       case 'flag': if (e.crew === me?.id) toast("🏴 ENEMY FLAG'S STOLEN! It hangs in the crew quarters now."); break;
       case 'plasmadown': toast('⚡ Plasma shield down! The guns can hit that ship now.'); break;
       case 'watch': if (me && e.crew === me.id) toast(`⌚ New mark: ${e.target}. ${e.text}`); break;

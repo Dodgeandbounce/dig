@@ -4,6 +4,8 @@ import { idx, inMap, rw, rh, roomCenter } from './grid.js';
 import { clamp, norm, dist, dist2, angTo, angDiff, uid } from './util.js';
 import { secretHit, onExplode, singularity, megaPop, sec } from './secrets.js';
 import { spillMilk } from './water.js';
+import { CUBES, MON_MAX, monRec, monGainXp, recOf } from './monsters.js';
+import { helpingAs } from './hazards.js';
 
 // ---------------------------------------------------------------------------
 // experience: doing your job earns XP (blue "+xp" pops up now and then so you know it counted)
@@ -180,13 +182,15 @@ export function killMob(g, m, src = {}) {
   if (m.officer && m.team === 'enemy') g.officerDown?.(m);
   if (m.team === 'crew' && m.isMonster) { // summoned monster KO -> back to the pen
     const owner = g.crew.find((c) => c.id === m.ownerId);
-    const mon = owner?.monsters?.find((x) => x.type === m.type);
+    const mon = recOf(g, m);
     if (mon) { mon.out = false; mon.reviveT = 40 * (1 - 0.15 * (owner.upgrades[1] || 0)); }
     g.fx({ t: 'poof', x: m.x, y: m.y });
     return;
   }
   const type = g.roster[m.type];
   const killer = src.owner && src.owner.team === 'crew' ? (src.owner.isMonster ? g.crew.find((c) => c.id === src.owner.ownerId) : src.owner) : null;
+  // a monster that made the kill learns from it
+  if (src.owner?.isMonster) { const rec = recOf(g, src.owner); if (rec) monGainXp(g, killer, rec, 3 + type_tier(g, m)); }
   let money = type.bounty;
   if (killer && !killer.isMonster) {
     if (src.kind === 'coin') money *= 2;
@@ -426,7 +430,7 @@ export function extinguish(g, c, dt) {
   let best = null, bd = 48 * 48;
   for (const o of g.objs) if (o.kind === 'fire') { const d = dist2(o, c); if (d < bd) { bd = d; best = o; } }
   if (!best) return false;
-  const rate = c.cls === 'mrclean' ? 2.4 + 0.4 * (c.upgrades?.[1] || 0) : 0.6;
+  const rate = c.cls === 'mrclean' ? 2.4 + 0.4 * (c.upgrades?.[1] || 0) : helpingAs(g, c, 'mrclean') ? 2.4 : 0.6;
   best.f -= rate * dt;
   c.spraying = 0.2; c.sprayAt = { x: best.x, y: best.y };
   if (g.rng.chance(dt * 8)) g.fx({ t: 'spray', x: c.x, y: c.y, x2: best.x, y2: best.y });
@@ -570,14 +574,15 @@ export function isBehind(a, t) {
 // capture cube (Monster Trainer)
 function tryCapture(g, p, t) {
   const owner = p.owner;
-  const thr = Math.max((owner.upgrades[2] || 0) > 0 ? 0.5 : 0.35, [0, 0.6, 0.85, 1.01][sec(owner, 'masterball')]);
+  const thr = Math.max(((owner.upgrades[2] || 0) > 0 ? 0.5 : 0.35) + (CUBES[owner.cube || 0]?.thr || 0), [0, 0.6, 0.85, 1.01][sec(owner, 'masterball')]);
   const type = g.roster[t.type];
   if (t.boss || t.hoarder) { g.fx({ t: 'text', x: t.x, y: t.y - 20, text: 'too big!', color: '#fff' }); return; }
-  if (owner.monsters.find((m) => m.type === t.type)) { g.fx({ t: 'text', x: t.x, y: t.y - 20, text: 'already have one', color: '#ccc' }); return; }
+  if (owner.monsters.length >= MON_MAX) { g.fx({ t: 'text', x: t.x, y: t.y - 20, text: 'the catalog is full! (release one)', color: '#ccc' }); return; }
   if (t.hp / t.maxHp > thr) { g.fx({ t: 'text', x: t.x, y: t.y - 20, text: 'too healthy', color: '#ccc' }); return; }
   t.alive = false;
   // frenemies come out of the cube twice as tough and twice as mean as they went in
-  owner.monsters.push({ type: t.type, name: type.name, out: false, reviveT: 0, hpMul: 2 * (1 + g.rng.range(-0.15, 0.3)), dmgMul: 2 * (1 + g.rng.range(-0.15, 0.3)) });
+  const same = owner.monsters.filter((m) => m.type === t.type).length;
+  owner.monsters.push(monRec({ type: t.type, name: same ? `${type.name} ${same + 1}` : type.name, out: false, reviveT: 0, hpMul: 2 * (1 + g.rng.range(-0.15, 0.3)), dmgMul: 2 * (1 + g.rng.range(-0.15, 0.3)) }));
   g.fx({ t: 'capture', x: t.x, y: t.y });
   g.log('loot', `${owner.name} captured a ${type.name}!`);
   g.stats.captures++;
@@ -763,12 +768,13 @@ export function addMess(g, x, y, sub, amt = 1) {
   g.objs.push({ id: uid(), kind: 'mess', sub, x, y, amt });
 }
 
+const type_tier = (g, m) => g.roster[m.type]?.tier || 0;
 export function updatePickups(g, dt) {
   const keep = [];
   for (const p of g.pickups) {
     p.t += dt;
     if (p.z > 0) { p.vz -= 600 * dt; p.z = Math.max(0, p.z + p.vz * dt); if (p.z === 0) g.fx({ t: 'clink', x: p.x, y: p.y }); keep.push(p); continue; }
-    if (p.t > 90) continue;
+    if (p.t > (p.ttl || 90)) continue;   // (a vein's gems sink back into the dirt fast)
     let taken = false;
     for (const c of g.crew) {
       if (!c.alive || c.phased) continue;

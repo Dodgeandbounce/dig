@@ -103,6 +103,9 @@ export function createRenderer(canvas) {
         texts.push(txt(e.x, e.y - 30, 'CRASH!', '#ffd0e0', 1.3, 16));
         break;
       }
+      case 'rammed': cam.shake = 26; flash = 0.7; flashColor = '255,200,140'; texts.push(txt(e.x, e.y - 40, '💥 RAMMED!', '#ffd0a0', 2, 24)); for (let k = 0; k < 40; k++) { const a = R() * 7, s = 80 + R() * 260; parts.push(p(e.x, e.y, Math.cos(a) * s, Math.sin(a) * s, 0.9, R() < .5 ? '#6a4a30' : '#9a9aa0', 4 + R() * 3, true)); } break;
+      case 'motherload': flash = 0.4; flashColor = '255,230,140'; break;
+      case 'help': parts.push({ ring: true, x: e.x, y: e.y, r: 10, R: 120, life: 0.8, max: 0.8, color: '255,80,80' }); texts.push(txt(e.x, e.y - 40, '🆘 HELP!', '#ff8080', 1.6, 18)); break;
       case 'roomclean': { const r = g?.rooms?.[e.room]; if (r) halos.push({ x0: r.x0 * TILE, y0: r.y0 * TILE, w: rw(r) * TILE, h: rh(r) * TILE, life: 1.8, max: 1.8 }); light(e.x, e.y, 260, 1, '120,200,255', 0.6); texts.push(txt(e.x, e.y - 20, '✨ SPOTLESS ✨', '#bfe8ff', 1.6, 15)); break; }
       case 'blessing': blessGlow = 1; flash = 0.8; flashColor = '120,190,255'; if (g?.box) { const B = g.box; for (let k = 0; k < 90; k++) parts.push(p((B.x0 + R() * (B.x1 - B.x0)) * TILE, (B.y0 + R() * (B.y1 - B.y0)) * TILE, (R() - .5) * 40, -60 - R() * 120, 1.6 + R(), R() < .5 ? '#bfe8ff' : '#ffffff', 3)); } break;
       case 'splash': for (let k = 0; k < (e.small ? 4 : 12); k++) { const a = -Math.PI / 2 + (R() - .5) * 2.4, s = 50 + R() * (e.small ? 60 : 140); parts.push(p(e.x, e.y, Math.cos(a) * s, Math.sin(a) * s, 0.5, R() < .5 ? '#bfe8ff' : '#ffffff', 2.5, true)); } break;
@@ -441,6 +444,12 @@ export function createRenderer(canvas) {
     // pickups
     for (const pk of g.pickups) {
       if (pk.x < vx0 || pk.x > vx1 || pk.y < vy0 || pk.y > vy1) continue;
+      // a vein's gems: they glint, and blink when they're about to sink back into the dirt
+      if (pk.ttl) {
+        const left = pk.ttl - (pk.t || 0);
+        if (left < 6 && Math.sin(t * 14) < 0) continue;
+        ctxs.fillStyle = `rgba(255,240,180,${0.18 + 0.12 * Math.sin(t * 6 + pk.id)})`; ctxs.beginPath(); ctxs.arc(pk.x, pk.y, 13, 0, 7); ctxs.fill();
+      }
       drawPickup(ctxs, pk);
     }
 
@@ -1289,6 +1298,14 @@ export function createRenderer(canvas) {
         } else { c.fillStyle = '#9a7a3a'; c.fillRect(o.x - 10, o.y - 8, 20, 16); c.strokeStyle = '#5a4020'; c.lineWidth = 1.5; c.strokeRect(o.x - 10, o.y - 8, 20, 16); c.beginPath(); c.moveTo(o.x - 10, o.y - 8); c.lineTo(o.x + 10, o.y + 8); c.stroke(); }
         if (Math.sin(t * 4) > 0) { c.fillStyle = '#f4c542'; c.font = '9px system-ui'; c.textAlign = 'center'; c.fillText('E', o.x, o.y - 14); }
         break;
+      case 'leak': { // a burst pipe: water spraying out in a fan, a puddle spreading, the patch-up progress
+        c.fillStyle = 'rgba(80,160,220,.35)'; c.beginPath(); c.ellipse(o.x, o.y + 6, 22 + Math.min(14, (o.t || 0) * 0.6), 10, 0, 0, 7); c.fill();
+        c.fillStyle = '#6a7078'; c.fillRect(o.x - 10, o.y - 4, 20, 6);
+        for (let k = 0; k < 6; k++) { const a = -Math.PI / 2 + Math.sin(t * 9 + k * 1.7) * 0.9, l = 10 + ((t * 60 + k * 9) % 18); c.strokeStyle = `rgba(170,220,255,${0.9 - l / 30})`; c.lineWidth = 2; c.beginPath(); c.moveTo(o.x, o.y - 2); c.lineTo(o.x + Math.cos(a) * l, o.y - 2 + Math.sin(a) * l); c.stroke(); }
+        if (o.fix > 0) bar(c, o.x - 14, o.y + 12, 28, 3, o.fix, '#7cc46a');
+        if (Math.sin(t * 5) > 0) { c.fillStyle = '#a0e0ff'; c.font = 'bold 9px system-ui'; c.textAlign = 'center'; c.fillText('LEAK · hold R', o.x, o.y - 18); }
+        break;
+      }
       case 'skeleton': c.save(); c.translate(o.x, o.y); c.rotate(o.a); c.fillStyle = '#ddd5c0'; c.beginPath(); c.arc(0, -8, 6, 0, 7); c.fill(); c.fillRect(-1.5, -2, 3, 14); for (let k = 0; k < 3; k++) c.fillRect(-6, 1 + k * 4, 12, 1.5); c.fillStyle = '#222'; c.fillRect(-3, -10, 2, 2); c.fillRect(1, -10, 2, 2); c.restore(); break;
       case 'journal': c.fillStyle = '#7a3a2a'; c.fillRect(o.x - 7, o.y - 9, 14, 18); c.fillStyle = '#f0e0c0'; c.fillRect(o.x - 5, o.y - 7, 10, 2); if (!o.read && Math.sin(t * 4) > 0) { c.strokeStyle = '#f4c542'; c.lineWidth = 2; c.beginPath(); c.arc(o.x, o.y, 16, 0, 7); c.stroke(); } break;
     }
@@ -1725,6 +1742,14 @@ export function createRenderer(canvas) {
         c.fillStyle = '#ffe040'; c.beginPath(); c.arc(ox - rr * 0.3, oy - rr * 0.2, rr * 0.15, 0, 7); c.arc(ox + rr * 0.3, oy - rr * 0.2, rr * 0.15, 0, 7); c.fill();
       } else if (o.kind === 'gems') {
         c.fillStyle = '#5ec8e8'; for (let k = 0; k < 5; k++) { const a = k * 1.3 + o.spin; c.beginPath(); c.moveTo(ox + Math.cos(a) * rr * 0.6, oy + Math.sin(a) * rr * 0.6 - rr * 0.3); c.lineTo(ox + Math.cos(a) * rr * 0.6 + rr * 0.2, oy + Math.sin(a) * rr * 0.6); c.lineTo(ox + Math.cos(a) * rr * 0.6, oy + Math.sin(a) * rr * 0.6 + rr * 0.3); c.lineTo(ox + Math.cos(a) * rr * 0.6 - rr * 0.2, oy + Math.sin(a) * rr * 0.6); c.fill(); }
+      } else if (o.kind === 'ship') { // a dig-ship crossing the tunnel: hull, lit portholes, its big drill
+        const w = rr * 2.2, h = rr * 0.9;
+        c.fillStyle = '#3a2a22'; c.fillRect(ox - w / 2, oy - h / 2, w, h);
+        c.fillStyle = '#5a4030'; c.fillRect(ox - w / 2, oy - h / 2, w, h * 0.25);
+        c.fillStyle = `rgba(255,200,120,${0.6 + 0.3 * Math.sin(t * 4)})`; for (let k = 0; k < 5; k++) c.fillRect(ox - w * 0.4 + k * w * 0.18, oy - h * 0.1, w * 0.06, h * 0.18);
+        c.fillStyle = '#8a8a90'; c.beginPath(); c.moveTo(ox + w / 2, oy - h * 0.4); c.lineTo(ox + w / 2 + rr * 0.9, oy); c.lineTo(ox + w / 2, oy + h * 0.4); c.fill();
+        c.strokeStyle = '#ff4a3a'; c.lineWidth = 3 * dpr; c.setLineDash([8 * dpr, 6 * dpr]); c.strokeRect(ox - w / 2 - 6 * dpr, oy - h / 2 - 6 * dpr, w + 12 * dpr, h + 12 * dpr); c.setLineDash([]);
+        c.fillStyle = '#ffb0a0'; c.font = `bold ${Math.max(10, rr * 0.25)}px system-ui`; c.textAlign = 'center'; c.fillText('RAM IT!', ox, oy - h / 2 - 12 * dpr);
       } else if (o.kind === 'fuel') {
         c.fillStyle = `rgba(255,210,60,${0.6 + 0.4 * Math.sin(t * 8)})`; c.beginPath(); c.arc(ox, oy, rr * 0.7, 0, 7); c.fill(); c.fillStyle = '#402a04'; c.font = `bold ${Math.max(8, rr * 0.6)}px system-ui`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('F', ox, oy);
       }
