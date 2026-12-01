@@ -415,3 +415,10 @@
 .mon .branch button { padding: 0 .45rem; }
 .mon .row { display: flex; gap: .4rem; align-items: center; flex-wrap: wrap; } .mon .sp { flex: 1; color: #c8f0a0; }
 .piloting .g-helpbtn, .piloting .g-team { display: none; }
+/* where the fork took us */
+.g-dest { position: absolute; left: 50%; top: 17%; transform: translate(-50%, -50%); z-index: 200; text-align: center; pointer-events: none; padding: 1rem 2.4rem 1.1rem; border-radius: 18px; background: rgba(10,6,4,.82); border: 3px solid var(--c); box-shadow: 0 0 40px color-mix(in srgb, var(--c) 55%, transparent); }
+.g-dest.go { animation: destin 3.4s ease-out forwards; }
+.g-dest .ic { font-size: 2.6rem; line-height: 1; }
+.g-dest .tt { font-size: clamp(1.6rem, 4.4vw, 3rem); font-weight: 900; letter-spacing: .04em; color: var(--c); text-shadow: 0 3px 0 #000; }
+.g-dest .st { color: #e8d8c8; font-size: .95rem; margin-top: .2rem; }
+@keyframes destin { 0% { opacity: 0; transform: translate(-50%, -50%) scale(1.6); } 12% { opacity: 1; transform: translate(-50%, -50%) scale(1); } 80% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -60%) scale(.96); } }

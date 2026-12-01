@@ -1,5 +1,6 @@
 // AI: bot crew (each plays its class's job), boarders, defenders, creatures, allied monsters,
 // plus the gadgets lying around (turrets, traps, mines, TNT, gas clouds, ice).
+import { TILE_HP } from './data.js';
 import { T, TILE, CLASSES, ENEMY_WEAPONS, RECIPES, recipeGear, RESEARCH, WEAPONS, ENEMY_TAUNTS, URCHID_TAUNTS, THIEVES } from './data.js';
 import { idx, inMap, roomCenter, roomPoint } from './grid.js';
 import {
@@ -10,6 +11,9 @@ import { interactTarget, repairTarget, weaponOf, DASH_COST } from './classes.js'
 import { clamp, norm, dist, dist2, angTo, uid } from './util.js';
 import { spillMilk, hosePressure, hoseRange } from './water.js';
 import { WATER, GOLD } from './data.js';
+import { say } from './classes.js';
+const URCHID_UP_LINES = ['Ugh. Fine. Time to supervise {name}.', 'Hey {name}! Wait up. I have notes.', 'Let me just get up... and follow {name} around. For science.', '{name}, I have been watching you. Closely. Disappointedly.', 'Okay {name}, show me what you call "working".'];
+const URCHID_DOWN_LINES = ['Okay, that\'s enough cardio. Back to the chair.', 'My work here is done. My work is insults.', '*sips coconut juice* That was exhausting for everyone.', 'Right, chair time. Call me if anybody does something dumb. Which they will.'];
 
 const EW = Object.fromEntries(ENEMY_WEAPONS.map((w) => [w.id, w]));
 
@@ -49,9 +53,19 @@ export function rebuildFields(g) {
     const rep = [];
     for (const r of g.rooms) if (r.owner === 'us' && r.sys && r.sys.hp < r.sys.max * 0.97) rep.push(idx(Math.floor(r.station.x / TILE), Math.floor(r.station.y / TILE) + 1));
     for (const i of g.orig.keys()) if (g.grid.room[i] === -1 || g.rooms[g.grid.room[i]]?.owner !== 'them') {
-      // standable tile next to the broken one
+      // standable tile next to the broken one (diagonals too: hull corners only touch the walkway at a corner)
       const x = i % g.W, y = (i / g.W) | 0;
-      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const j = idx(x + dx, y + dy); if (PASS.has(g.grid.tiles[j]) && tileOwner(g, x + dx, y + dy) === 'us') { rep.push(j); break; } }
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]) { const j = idx(x + dx, y + dy); if (PASS.has(g.grid.tiles[j]) && tileOwner(g, x + dx, y + dy) === 'us') { rep.push(j); break; } }
+    }
+    // walls, hull and doors that are damaged but standing (they glow): fix those too
+    const B = g.box;
+    if (B) for (let y = B.y0; y <= B.y1; y++) for (let x = B.x0; x <= B.x1; x++) {
+      const i = idx(x, y), t = g.grid.tiles[i];
+      const hurt = (t === T.WALL || t === T.HULL) ? g.grid.hp[i] < TILE_HP[t] : t === T.DOOR ? (() => { const d = g.doors[g.grid.doorAt[i]]; return d && !d.broken && d.hp < d.maxHp; })() : false;
+      if (!hurt || tileOwner(g, x, y) === 'them') continue;
+      // somewhere to stand within two tiles of it, diagonals too (the corners of the hull only touch the walkway at a diagonal)
+      let found = false;
+      for (const k of [1, 2]) { for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]) { const j = idx(x + dx * k, y + dy * k); if (PASS.has(g.grid.tiles[j]) && tileOwner(g, x + dx * k, y + dy * k) === 'us') { rep.push(j); found = true; break; } } if (found) break; }
     }
     g.repairCount = rep.length;
     g.fields[`repair${+clear}`] = rep.length ? g.grid.flow(rep, cost) : null;
@@ -179,6 +193,14 @@ export function botInput(g, c, dt) {
       else { point = p; field = fieldTo(g, idx(d.x, d.y), clear); }
       break;
     }
+    case 'tail': { // the urchid trailing after its victim (a couple of steps behind)
+      const t = goal.target;
+      if (!t?.alive) { b.t = 0; break; }
+      inp.ax = t.x; inp.ay = t.y;
+      if (dist(c, t) < 70) point = null;
+      else { point = t; field = fieldTo(g, idx(Math.floor(t.x / TILE), Math.floor(t.y / TILE)), true); }
+      break;
+    }
     case 'leak': {
       const o = goal.o;
       if (!g.objs.includes(o)) { b.t = 0; break; }
@@ -297,7 +319,22 @@ function chooseGoal(g, c, home, enc, clear) {
     }
     return b.isl ? { kind: 'walk', p: b.isl } : { kind: 'idle' };
   }
-  if (cls === 'urchid') return home ? { kind: 'station', room: home } : { kind: 'idle' };
+  if (cls === 'urchid') {
+    const u = (c.bot.ur ||= { mode: 'sit', until: g.time + g.rng.range(15, 30) });
+    if (u.mode === 'sit' && g.time > u.until) {
+      const pool = g.crew.filter((x) => x.alive && x !== c && x.cls !== 'urchid');
+      const t = pool.length ? g.rng.pick(pool) : null;
+      if (t) { u.mode = 'follow'; u.target = t.id; u.until = g.time + g.rng.range(20, 35); u.next = g.time + 1.5; say(g, c, g.rng.pick(URCHID_UP_LINES).replace('{name}', t.name)); }
+      else u.until = g.time + 10;
+    }
+    if (u.mode === 'follow') {
+      const t = g.crew.find((x) => x.id === u.target);
+      if (t && t.alive && g.time < u.until) return { kind: 'tail', target: t };
+      u.mode = 'sit'; u.until = g.time + g.rng.range(25, 45);
+      say(g, c, g.rng.pick(URCHID_DOWN_LINES));
+    }
+    return home ? { kind: 'station', room: home } : { kind: 'idle' };
+  }
   const enemiesAboard = g.mobs.filter((m) => m.alive && m.team === 'enemy' && onOurShip(g, m));
   const near = nearestHostile(g, c, 'crew', 6 * TILE, true);
   // a repair that's under way gets finished: a bot that started fixing something stays on it until it's

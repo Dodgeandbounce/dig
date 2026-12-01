@@ -10,6 +10,7 @@ import { secretTick, secretShot, freeCoin, extraBullets, sec, botSecrets, jackpo
 import { toggleHose, dropHose, hoseTick } from './water.js';
 import { CUBES, spawnMonster, monRec } from './monsters.js';
 import { helpingAs, patchLeak } from './hazards.js';
+import { URCHID_CLASS_LINES } from './urchid-lines.js';
 
 const MELEE_CLASSES = new Set(['engineer', 'chef', 'mrclean', 'dog', 'chameleon', 'trainer', 'vaelift']);
 export const DASH_COST = 34;
@@ -216,7 +217,7 @@ function primary(g, c, w, inp) {
   const ang = c.facing;
   let mul = 1 + stat(c, 'dmg') + (g.ship.research.has('skilltree') ? 0.1 : 0) + (g.pw ? 0.06 * g.pw('armory') + 0.05 * g.pw('crew') : 0);
   if (c.special) mul += 0.4;
-  const rateMul = 1 + stat(c, 'rate');
+  const rateMul = 1 + stat(c, 'rate') + (c.cls === 'pilot' ? 0.12 * c.upgrades[1] : 0);   // (the pilot's Trigger Finger)
   const up = c.upgrades;
   c.cd.fire = w.rate / Math.max(0.3, rateMul);
   if (c.cloaked && w.kind !== 'heckle') c.cloakBreak = 1;
@@ -345,6 +346,17 @@ function nearestCrew(g, c) {
   for (const o of g.crew) if (o !== c && o.alive) { const d = dist2(o, c); if (d < bd) { bd = d; best = o; } }
   return best;
 }
+/** The Urchid lets someone have it, aimed at their job (never the same line twice in a row). */
+export function roast(g, c, t) {
+  const pool = URCHID_CLASS_LINES[t.cls]; if (!pool) return;
+  const recent = (c.recentRoasts ||= []);
+  let s = g.rng.pick(pool);
+  for (let k = 0; k < 8 && recent.includes(s); k++) s = g.rng.pick(pool);
+  recent.push(s); if (recent.length > 12) recent.shift();
+  say(g, c, s.replaceAll('{name}', t.name), t);
+  g.stats.insults++;
+  g.fx({ t: 'insult', x: c.x, y: c.y, crew: c.id });
+}
 export function say(g, c, text, to) {
   c.say = text; c.sayT = 3.2;
   g.fx({ t: 'say', id: c.id, text, to: to?.name });
@@ -390,9 +402,12 @@ const ABILITY_FNS = {
     g.ship.evasiveT = 4; g.log('ship', `${c.name}: Evasive maneuvers!`);
   },
   rally(g, c) {
-    const r = roomAt(g, c);
+    const r = roomAt(g, c), L = c.upgrades[0];
+    // Rally Leader: longer, stronger, and it reaches crew in the rooms around you too
+    const reach = 120 + 60 * L;
     let n = 0;
-    for (const o of g.crew) if (o.alive && roomAt(g, o) === r) { addBuff(o, { speed: 1, rate: 1 }, 6, 'rally'); n++; }
+    for (const o of g.crew) if (o.alive && (roomAt(g, o) === r || dist(o, c) < reach)) { addBuff(o, { speed: 1 + 0.08 * L, rate: 1 + 0.1 * L, dmg: 0.06 * L, armor: 0.03 * L }, 6 + 1.5 * L, 'rally'); n++; }
+    if (L) g.fx({ t: 'nova', x: c.x, y: c.y, r: reach });
     say(g, c, 'Hold together, crew! DOUBLE TIME!');
     gainXp(g, c, 1 + n);
   },
@@ -418,6 +433,7 @@ const ABILITY_FNS = {
   trap(g, c) { const p = inFront(c, 22); g.objs.push({ id: uid(), kind: 'trap', owner: c.id, x: p.x, y: p.y, lvl: c.upgrades[2], armT: 0.6 }); },
   insult(g, c) {
     const target = nearestCrew(g, c);
+    if (target && URCHID_CLASS_LINES[target.cls] && g.rng.chance(0.6)) { roast(g, c, target); gainXp(g, c, 2); return; }
     say(g, c, pickInsult(g, c, true), target);
     g.stats.insults++;
     gainXp(g, c, 2);   // (insulting people is the urchid's whole career)
@@ -764,7 +780,7 @@ function nearDoor(g, c) {
 }
 
 /** Nearest broken/damaged thing within reach: doors, walls, breaches (not systems; those are at stations). */
-export function repairTarget(g, c, reach = 46) {
+export function repairTarget(g, c, reach = 74) {   // (74: reaches the outer row of the two-thick hull from the walkway)
   const cx = Math.floor(c.x / TILE), cy = Math.floor(c.y / TILE);
   let best = null, bd = reach * reach;
   for (let ty = cy - 2; ty <= cy + 2; ty++) for (let tx = cx - 2; tx <= cx + 2; tx++) {
@@ -855,7 +871,7 @@ export function repairHold(g, c, dt) {
     if (d < bd && g.grid.los(c.x, c.y, r.station.x, r.station.y, g.doors)) { bd = d; best = r; }
   }
   if (best) { repairSystem(g, c, best, dt); return true; }
-  const t = repairTarget(g, c, 58);
+  const t = repairTarget(g, c, 74);
   if (t) { repairTile(g, c, t, repairRate(c, g) * dt); return true; }
   return false;
 }
@@ -1053,7 +1069,13 @@ function passive(g, c, dt) {
     const inPen = g.rooms[roomAt(g, c)]?.type === 'pen';
     m.reviveT -= dt * (inPen ? 2 : 1);
   }
-  if (c.cls === 'urchid' && !c.human && g.rng.chance(dt / 12)) ABILITY_FNS.insult(g, c);
+  if (c.cls === 'urchid' && !c.human) {
+    const u = c.bot?.ur;
+    if (u?.mode === 'follow') { // trailing somebody: a class-specific zinger every few seconds
+      const t = g.crew.find((x) => x.id === u.target);
+      if (t && g.time > (u.next || 0) && dist(c, t) < 160) { u.next = g.time + g.rng.range(3.5, 6.5); roast(g, c, t); }
+    } else if (g.rng.chance(dt / 16)) ABILITY_FNS.insult(g, c);
+  }
   if (c.cls === 'scientist') {
     const r = g.rooms[roomAt(g, c)];
     if (r?.type === 'lab') {

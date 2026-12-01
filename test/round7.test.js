@@ -41,6 +41,7 @@ test('a bot that starts a repair stays on it until it is done', () => {
   const room = g.rooms.find((r) => r.owner === 'us' && r.type === 'shield');
   // (a console at 90% is above every 'it needs fixing' line the bots used to have: it just sat there)
   room.sys.hp = Math.round(room.sys.max * 0.9);
+  g.hazT = 1e9;   // (no hazards: just this one repair)
   step(g, 60);
   assert.equal(Math.round(room.sys.hp), room.sys.max, `fixed all the way up (${Math.round(room.sys.hp)}/${room.sys.max})`);
 });

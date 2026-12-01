@@ -259,6 +259,7 @@ export class World {
     this.acc = Math.min(this.acc + dtMs / 1000, STEP * 8);
     while (this.acc >= STEP) {
       const t0 = g.time;
+      g.captainId = this.online.has(this.hostId) ? this.seats[this.hostId] ?? null : null;   // (a bot pilot's calls go to the host)
       g.update(STEP);
       this.acc -= STEP;
       // how long each player's latest input has been applied (for prediction in their browser)

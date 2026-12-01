@@ -27,11 +27,10 @@ export function descentTick(g, dt, pilotInput) {
   landChunks(g, d);
   const engines = g.rooms.filter((r) => r.owner === 'us' && r.type === 'engine').length;
   const pilot = g.crew.find((c) => c.cls === 'pilot');
-  const afterburner = pilot ? pilot.upgrades[1] : 0;
   d.boost = !!pilotInput?.shift && s.fuel > 0;
   // fuel
   // (deeper rock is harder going: it drinks more fuel the further down we are)
-  const burn = 0.6 * (1 + 0.3 * (engines - 1)) * (1 + 0.012 * g.level) * (d.boost ? 2 - 0.15 * afterburner : 1);
+  const burn = 0.6 * (1 + 0.3 * (engines - 1)) * (1 + 0.012 * g.level) * (d.boost ? 2 : 1);
   s.fuel = Math.max(0, s.fuel - burn * dt);
   if (s.fuel <= 0) {
     if (!d.stranded) { d.stranded = true; g.log('alert', 'Out of fuel! We\'re stranded. Call for a fuel drop (60 money) — every ship nearby will hear it.'); g.fx({ t: 'alarm' }); }
@@ -51,9 +50,8 @@ export function descentTick(g, dt, pilotInput) {
   let ix = 0, iy = 0;
   if (pilotInput && (pilotInput.mx || pilotInput.my)) { ix = pilotInput.mx; iy = pilotInput.my; }
   else if (!pilotInput) { const a = botSteer(g, d); ix = a.x; iy = a.y; }
-  const steady = pilot ? pilot.upgrades[0] : 0;
   // (a gentler, more responsive ship: lower top speed, snappier response)
-  const acc = 5 + 0.4 * steady;
+  const acc = 5.5;
   d.vel.x += (ix * 1.15 - d.vel.x) * Math.min(1, dt * acc) + (g.rng() - 0.5) * wobble * dt;
   d.vel.y += (iy * 1.15 - d.vel.y) * Math.min(1, dt * acc) + (g.rng() - 0.5) * wobble * dt;
   d.steer.x = clamp(d.steer.x + d.vel.x * dt, -1, 1);
@@ -150,7 +148,7 @@ function landChunks(g, d) {
 function impact(g, kind) {
   const s = g.ship, d = g.descent;
   const pilot = g.crew.find((c) => c.cls === 'pilot');
-  const dmg = (kind === 'boulder' ? 9 : kind === 'creature' ? 7 : 4) * (1 + g.tier * 0.35) * (1 - 0.1 * (pilot ? pilot.upgrades[0] : 0));
+  const dmg = (kind === 'boulder' ? 9 : kind === 'creature' ? 7 : 4) * (1 + g.tier * 0.35);
   // a boulder doesn't hit the whole ship at once: the pilot rams it, and a moment later the big chunk
   // comes tumbling out of the dirt and slams into one spot on the hull (you can see it coming)
   if (kind === 'boulder') {

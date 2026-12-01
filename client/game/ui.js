@@ -48,6 +48,7 @@ export function createUI(root, api) {
     <div class="g-prompt hidden"></div>
     <div class="g-banner hidden"></div>
     <div class="g-arrival hidden"></div>
+    <div class="g-dest hidden"></div>
     <div class="g-team hidden"></div>
     <button class="g-helpbtn hidden" title="Swamped? Everyone else gets your powers for a while"></button>
     <div class="g-helpbar hidden"></div>
@@ -178,6 +179,23 @@ export function createUI(root, api) {
     el.classList.remove('hidden');
     el.querySelector('b').textContent = `✦ ${Math.floor(me.xp || 0)} XP to spend! Press Tab for upgrades${secretOpen(me) ? ' (secret menu ✦)' : ''}`;
     el.querySelector('i').style.width = `${Math.max(0, 100 - t / NAG_ON * 100)}%`;
+  }
+  /** Where the fork took us: a big banner across the screen ("ARRIVING AT PORT", "RAIDING ★★" ...). */
+  const DEST = {
+    port: ['⚓', 'ARRIVING AT PORT', 'Shop, sell, refuel, recruit.', '#7cc46a'], fuel: ['⛽', 'PULLING INTO THE FUEL DEPOT', 'Cheap fuel, quick patch-up.', '#f4c542'],
+    city: ['⌂', 'ARRIVING AT THE DEEP CITY', 'Real beds. Real food. Live music.', '#a0a0ff'], repair: ['⚒', 'DOCKING AT THE REPAIR DOCK', 'Everything gets fixed.', '#d0d0d0'],
+    ship: ['☠', 'ENEMY DIG-SHIP AHEAD', 'Battle stations!', '#e0533a'], nest: ['♨', 'INTO THE CREATURE NEST', 'Wild things. Rich gems. Bad idea.', '#c070d0'],
+    discovery: ['✦', 'SOMETHING DOWN THERE...', 'Joe was here?', '#5ec8e8'], derelict: ['?', "JOE'S SHIP", 'Dark. Cold. Docking...', '#5ec8e8'],
+    rescue: ['♥', "JOE'S POD", 'Get to him before they do!', '#ff8080'], boss: ['☀', 'THE CORE', 'Something enormous is waiting.', '#ffd060'],
+  };
+  let destT = null;
+  function destination(e) {
+    const el = $('.g-dest');
+    const D = e.node === 'raid' ? ['⚔', `RAIDING! ${'★'.repeat(e.diff || 1)}`, `Star level ${e.diff || 1}: a ship out of our league.`, '#ff8a3a'] : DEST[e.node] || ['➜', String(e.name || e.node).toUpperCase(), '', '#f4c542'];
+    el.style.setProperty('--c', D[3]);
+    el.innerHTML = `<div class="ic">${D[0]}</div><div class="tt">${esc(D[1])}</div>${D[2] ? `<div class="st">${esc(D[2])}</div>` : ''}`;
+    el.classList.remove('hidden', 'go'); void el.offsetWidth; el.classList.add('go');
+    clearTimeout(destT); destT = setTimeout(() => el.classList.add('hidden'), 3400);
   }
   function toast(text) { const el = $('.g-toast'); el.textContent = text; el.classList.remove('hidden'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.add('hidden'), 2600); }
 
@@ -572,13 +590,15 @@ export function createUI(root, api) {
   function storyHtml(s, g, me) {
     if (!s) return '';
     const humans = g ? g.crew.filter((c) => c.human) : [];
-    const voting = humans.length > 1 && ['distress', 'choice', 'journal'].includes(s.kind);
+    const voting = humans.length > 1 && (['distress', 'choice', 'journal'].includes(s.kind) || s.joe);
     const votes = s.votes || {};
     const count = (id) => Object.values(votes).filter((v) => v === id).length;
     const mine = me && votes[me.id];
-    const head = voting ? `<p class="votehint">🗳 Everyone aboard votes on this one. ${humans.filter((c) => votes[c.id] == null).length} of ${humans.length} still to vote${s.voteT != null ? '' : ''}.${mine != null ? ' You voted: go defend the ship while you wait.' : ''}</p>` : '';
+    const left = humans.filter((c) => votes[c.id] == null).length;
+    const head = !voting ? '' : s.joe && !s.choices ? `<p class="votehint">📜 Everyone aboard reads Joe's notes before we go on. ${left} of ${humans.length} still reading.${mine != null ? ' Go defend the ship while you wait.' : ''}</p>`
+      : `<p class="votehint">🗳 Everyone aboard votes on this one. ${left} of ${humans.length} still to vote.${mine != null ? ' You voted: go defend the ship while you wait.' : ''}</p>`;
     const btns = s.choices ? head + s.choices.map((c) => `<button class="${mine === c.id ? 'voted' : ''}" ${mine != null ? 'disabled' : ''} data-act='${JSON.stringify({ t: 'storyOk', choice: c.id })}'>${esc(c.label)}${voting && count(c.id) ? ` · ${count(c.id)}` : ''}</button>`).join('')
-      : voting ? head + `<button ${mine != null ? 'disabled' : ''} data-act='{"t":"storyOk"}'>${mine != null ? 'Waiting for the others…' : s.kind === 'journal' ? 'Close the journal' : 'Keep digging'}</button>` : `<button data-act='{"t":"storyOk"}'>${s.kind === 'journal' ? 'Close the journal' : 'Keep digging'}</button>`;
+      : voting ? head + `<button ${mine != null ? 'disabled' : ''} data-act='{"t":"storyOk"}'>${mine != null ? 'Waiting for the others…' : s.kind === 'journal' ? 'Close the journal' : s.joe ? "I've read it" : 'Keep digging'}</button>` : `<button data-act='{"t":"storyOk"}'>${s.kind === 'journal' ? 'Close the journal' : 'Keep digging'}</button>`;
     return `<div class="story ${s.kind}"><h2>${esc(s.title)}</h2>${s.lines.map((l) => `<p>${esc(l)}</p>`).join('')}<div class="row">${btns}</div></div>`;
   }
 
@@ -593,7 +613,7 @@ export function createUI(root, api) {
     for (const [id, i] of Object.entries(votes)) { const c = g.crew.find((x) => x.id === id); if (c?.human) tally[i] = (tally[i] || 0) + (c.cls === 'pilot' ? 3 : 1); }
     const left = g.route?.voteT != null ? Math.max(0, Math.ceil(15 - (g.route.t - g.route.voteT))) : null;
     const line = voting
-      ? `🗳 Vote on where we stop (the pilot's vote counts 3x).${left != null ? ` Closes in ${left}s.` : ''} ${humans.filter((c) => votes[c.id] == null).length} still to vote.`
+      ? `🗳 Vote on where we stop (${g.skipper?.cls === 'pilot' ? "the pilot's" : "the captain's"} vote counts 3x).${left != null ? ` Closes in ${left}s.` : ''} ${humans.filter((c) => votes[c.id] == null).length} still to vote.`
       : pilot?.human ? 'You\'re the pilot. Pick where we stop next.' : `${esc(pilot?.name || 'The pilot')} is waiting for your call.`;
     const afk = Math.max(0, Math.ceil(ROUTE_AFK - (g.route?.t || 0)));
     return `<h2>The tunnel forks</h2>
@@ -608,7 +628,7 @@ export function createUI(root, api) {
     const l = g.lastLoot;
     const me = api.me();
     const crates = g.objs.filter((o) => o.kind === 'crate').length;
-    const pilot = g.crew.find((c) => c.cls === 'pilot');
+    const pilot = g.skipper || g.crew.find((c) => c.cls === 'pilot');
     const iAmPilot = !pilot || pilot === me || !pilot.human;
     const bridge = g.rooms.find((r) => r.owner === 'us' && r.type === 'bridge');
     const fires = g.objs.filter((o) => o.kind === 'fire').length;
@@ -618,8 +638,8 @@ export function createUI(root, api) {
       ${g.breaches ? `<p class="bad">${g.breaches} hull breach${g.breaches > 1 ? 'es' : ''} still open. They leak dirt, drain the hull, and things crawl in through them.</p>` : ''}
       ${fires ? `<p class="bad">🔥 ${fires} fire${fires > 1 ? 's' : ''} still burning. Hold E next to them.</p>` : ''}
       ${bridge && bridge.sys.hp <= 0 ? '<p class="bad">The bridge is wrecked: we can\'t undock until it\'s repaired.</p>' : ''}
-      <p class="muted">Take a moment: loot, repair (hold R), put out fires, clean up, cook, research. ${iAmPilot ? 'You give the signal to undock once everyone is back aboard.' : `Only ${esc(pilot.name)} (the pilot) can undock.`}${!pilot?.human && pilot ? ` ${esc(pilot.name)} undocks on their own in about a minute.` : ''}</p>
-      <div class="row"><button data-act='{"t":"continue"}'>${iAmPilot ? (g.resume ? 'Back to the descent' : 'Undock & keep digging') : `Ask ${esc(pilot.name)} to undock`}</button><button class="ghost" data-act='{"ui":"stay"}'>Stay & loot</button></div>`;
+      <p class="muted">Take a moment: loot, repair (hold R), put out fires, clean up, cook, research. ${iAmPilot ? `You give the signal to undock once everyone is back aboard${pilot?.cls !== 'pilot' && pilot === me ? ' (the pilot is a bot, so it\'s the captain\'s call: yours)' : ''}.` : `Only ${esc(pilot.player || pilot.name)} (${pilot.cls === 'pilot' ? 'the pilot' : 'the captain'}) can undock.`}${!pilot?.human && pilot ? ` ${esc(pilot.name)} undocks on their own in about a minute.` : ''}</p>
+      <div class="row"><button data-act='{"t":"continue"}'>${iAmPilot ? (g.resume ? 'Back to the descent' : 'Undock & keep digging') : `Ask ${esc(pilot.player || pilot.name)} to undock`}</button><button class="ghost" data-act='{"ui":"stay"}'>Stay & loot</button></div>`;
   }
 
   function portHtml(g, me) {
@@ -697,9 +717,9 @@ export function createUI(root, api) {
         <div class="row">${ui('Fill the cart for my 🔒 recipes', { cartFill: 1 }, locked.size > 0)}${ui('Empty it', { cartClear: 1 }, total > 0)}${btn(`Checkout (${total})`, { t: 'buyChefFood', items: chefCart }, total > 0 && me.wallet >= total)}</div></div>`;
   }
   function departBtn(g, me, P) {
-    const pilot = g.crew.find((c) => c.cls === 'pilot');
+    const pilot = g.skipper || g.crew.find((c) => c.cls === 'pilot');
     const mine = !pilot || pilot === me || !pilot.human;
-    if (!mine) return `<button class="big" disabled title="Only the pilot can undock">Only ${esc(pilot.player || pilot.name)} (the pilot) can undock</button>`;
+    if (!mine) return `<button class="big" disabled title="Only they can undock">Only ${esc(pilot.player || pilot.name)} (${pilot.cls === 'pilot' ? 'the pilot' : 'the captain'}) can undock</button>`;
     const others = g.crew.some((c) => c.human && c !== me);
     const label = P.departT > 0 ? 'Undock now →' : others ? 'Undock & dig → (15s warning)' : 'Undock & dig →';
     return `<button class="big" data-act='{"t":"depart"}'>${label}</button>`;
@@ -1029,6 +1049,7 @@ export function createUI(root, api) {
       case 'blessing': toast('✨ HALLELUJAH! The whole ship is spotless: +2 stars on everything for 8 stops!'); break;
       case 'goldraid': toast('🥷 Thieves and hackers are coming for the gold! Their plasma shields stop our guns: board them!'); break;
       case 'motherload': toast(`🎺 ${e.name}! Grab it before it sinks into the dirt!`); break;
+      case 'arrive': destination(e); break;
       case 'help': if (e.crew !== me?.id) toast(`🆘 Someone needs help! Press B to use their powers.`); break;
       case 'rammed': toast('💥 WE RAMMED THEM! Board and raid!'); break;
       case 'shipahead': toast('☠ A dig-ship ahead! Ram it to raid it!'); break;

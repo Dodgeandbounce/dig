@@ -143,6 +143,16 @@ export class Game {
   quip(c, kind, force) { quip(this, c, kind, force); }
   panel(c, type, room) { if (c.human) this.fx({ t: 'panel', crew: c.id, panel: type, room: room ? this.rooms.indexOf(room) : null }); }
   get tier() { return tierFor(this.level, this.path); }
+  /** Who makes the pilot's calls when the pilot is a bot: the host's crew member (online), else the first player. */
+  get captain() {
+    const humans = this.crew.filter((c) => c.human);
+    return humans.find((c) => c.id === this.captainId) || humans[0] || null;
+  }
+  /** Who decides when we undock and whose route vote counts double: the pilot if a player flies, else the captain. */
+  get skipper() {
+    const p = this.crew.find((c) => c.cls === 'pilot');
+    return p?.human ? p : this.captain || p || null;
+  }
   /** The enemy ship that matters most right now (docked and still fighting, else any). */
   get enemyShip() {
     const l = this.enemyShips; if (!l?.length) return null;
@@ -783,7 +793,7 @@ export class Game {
 
   arrive(node) {
     this.levelDone = true;
-    this.fx({ t: 'arrive', node: node.type });
+    this.fx({ t: 'arrive', node: node.boss ? 'boss' : node.rescue ? 'rescue' : node.derelict ? 'derelict' : node.type, name: node.name, diff: node.diff || 0, icon: node.icon });
     if (!node.boss && !node.rescue && !node.derelict) this.maybeNote(node);
     if (node.boss) return this.startEncounter('boss');
     if (node.rescue) return this.startEncounter('pod');
@@ -807,12 +817,12 @@ export class Game {
     this.lastNoteLevel = this.level;
     const where = { ship: "stuffed in a dead boarder's pocket", nest: 'scratched into the wall of the nest', port: 'pinned up at the dock', city: 'tucked under a bar stool in the city', fuel: 'taped to a fuel pump', repair: 'wedged in a toolbox at the repair dock' }[node.type] || 'in the dirt';
     if (brother) {
-      this.story({ title: "A page from Joe's journal", lines: [BROTHER_NOTES[this.brotherIdx++], `(found ${where})`], kind: 'note' });
+      this.story({ title: "A page from Joe's journal", lines: [BROTHER_NOTES[this.brotherIdx++], `(found ${where})`], kind: 'note', joe: true });
       return;
     }
     const n = JOE_NOTES[this.noteIdx++];
     this.applyReward(n.reward);
-    this.story({ title: 'A note from Joe', lines: [n.text, `(found ${where}) ${n.rewardText}`], kind: 'note' });
+    this.story({ title: 'A note from Joe', lines: [n.text, `(found ${where}) ${n.rewardText}`], kind: 'note', joe: true });
   }
 
   afterFightRecruit() {
@@ -1210,7 +1220,7 @@ export class Game {
     // only C4 can open. The loot inside is heavy: the chameleon can vent in and out, but can't carry it.
     const agentAboard = this.crew.some((c) => c.cls === 'agent');
     if (kind === 'ship' && !layout.solo && !layout.swarm && (layout.vault || agentAboard ? this.rng.chance(0.4 + 0.12 * tier) : tier >= 1 && this.rng.chance(0.2 + 0.08 * tier))) {
-      const cand = rooms.filter((r) => !r.thin && r !== airRoom && !['bridge', 'weapons', 'engine', 'shield'].includes(r.type));
+      const cand = rooms.filter((r) => !r.thin && r !== airRoom && !['bridge', 'weapons', 'engine', 'shield', 'display'].includes(r.type));
       const v = cand.length ? this.rng.pick(cand) : null;
       if (v) {
         const vi = this.rooms.indexOf(v);
@@ -2096,10 +2106,10 @@ const PHASES = {
       for (const es of g.enemyShips || []) if (!es.gone && es.detachT !== undefined) { es.detachT -= dt; if (es.detachT <= 0) g.detachShip(es); }
       const pilot = g.crew.find((c) => c.cls === 'pilot');
       if (!g.crew.some((c) => c.human) && g.phaseT > 3) { COMMANDS.continue(g, pilot || g.crew[0], { force: true }); return; }
-      // a bot pilot gives everyone a minute to loot, then calls everyone back
+      // a bot pilot leaves the call to the captain (the host); only if nobody calls it for ages does it go on its own
       if (pilot && !pilot.human) {
-        if (g.phaseT > 40 && !g.departSoon) { g.departSoon = true; say(g, pilot, 'Undocking in 12 seconds! Everybody back aboard!'); g.log('ship', `${pilot.name}: "Undocking in 12 seconds!"`); }
-        if (g.phaseT > 52) COMMANDS.continue(g, pilot, { force: true });
+        if (g.phaseT > 140 && !g.departSoon) { g.departSoon = true; say(g, pilot, 'Undocking in 12 seconds! Everybody back aboard!'); g.log('ship', `${pilot.name}: "Nobody's calling it, so: undocking in 12 seconds!"`); }
+        if (g.phaseT > 152) COMMANDS.continue(g, pilot, { force: true });
       }
       // staying to loot is a gamble: hang around and something bigger hears the noise
       if (g.phaseT > 38 && !g.lingerWarned) { g.lingerWarned = true; g.log('alert', '📡 Something big is circling out there. The longer we sit here, the more likely it finds us.'); g.fx({ t: 'alarm' }); }
@@ -2552,7 +2562,7 @@ export function voteWeights(g) {
   const tally = {};
   for (const [id, i] of Object.entries(g.route?.votes || {})) {
     const c = g.crew.find((x) => x.id === id); if (!c || !c.human) continue;
-    tally[i] = (tally[i] || 0) + (c.cls === 'pilot' ? PILOT_VOTE : 1);
+    tally[i] = (tally[i] || 0) + (c === g.skipper ? PILOT_VOTE : 1);
   }
   return tally;
 }
@@ -2577,13 +2587,13 @@ const COMMANDS = {
     const s = g.storyOpen; if (!s) return;
     if (!c.human && g.crew.some((x) => x.human)) return;   // (the bots don't get a say in the story while players are aboard)
     const humans = g.crew.filter((x) => x.human);
-    if (humans.length <= 1 || !IMPORTANT_STORY.has(s.kind)) { resolveStory(g, cmd.choice); return; }
+    if (humans.length <= 1 || !(IMPORTANT_STORY.has(s.kind) || s.joe)) { resolveStory(g, cmd.choice); return; }
     s.votes ||= {};
     if (s.votes[c.id] != null) return;
     s.votes[c.id] = cmd.choice || 'ok';
     if (s.voteT == null) s.voteT = g.time;
     const label = s.choices?.find((x) => x.id === cmd.choice)?.label;
-    g.log('ship', `🗳 ${c.name} votes${label ? `: ${label}` : ' to go on'}. ${humans.filter((x) => s.votes[x.id] == null).length} still to vote.`);
+    g.log('ship', s.joe && !label ? `📜 ${c.player || c.name} has read it. ${humans.filter((x) => s.votes[x.id] == null).length} still reading.` : `🗳 ${c.player || c.name} votes${label ? `: ${label}` : ' to go on'}. ${humans.filter((x) => s.votes[x.id] == null).length} still to vote.`);
     if (humans.every((x) => s.votes[x.id] != null)) resolveStory(g, storyWinner(g));
   },
 };
@@ -2593,7 +2603,7 @@ function storyWinner(g) {
   const s = g.storyOpen; if (!s?.votes) return undefined;
   const tally = {};
   for (const v of Object.values(s.votes)) tally[v] = (tally[v] || 0) + 1;
-  const pilot = g.crew.find((x) => x.cls === 'pilot' && x.human);
+  const pilot = g.skipper;
   const pv = pilot && s.votes[pilot.id];
   let best = null;
   for (const [k, n] of Object.entries(tally)) if (best == null || n > tally[best] || (n === tally[best] && k === pv)) best = k;
@@ -2694,11 +2704,12 @@ const COMMANDS2 = {
       return { error: 'The bridge is wrecked' };
     }
     const pilot = g.crew.find((x) => x.cls === 'pilot');
-    // a human pilot alone decides when we undock (other players can only ask)
-    if (pilot && pilot.human && c !== pilot && (c.human || !cmd.force)) {
-      g.fx({ t: 'text', x: c.x, y: c.y - 20, text: 'only the pilot can undock', color: '#ffb0a0' });
-      g.log('ship', `${c.name} asks ${pilot.name} to undock.`);
-      return { error: 'Only the pilot can undock' };
+    // the pilot (or, with a bot flying, the captain: the host) alone decides when we undock (others can only ask)
+    const boss = g.skipper;
+    if (boss && boss.human && c !== boss && (c.human || !cmd.force)) {
+      g.fx({ t: 'text', x: c.x, y: c.y - 20, text: boss === pilot ? 'only the pilot can undock' : `only ${boss.player || boss.name} (the captain) can undock`, color: '#ffb0a0' });
+      g.log('ship', `${c.player || c.name} asks ${boss.player || boss.name} to undock.`);
+      return { error: boss === pilot ? 'Only the pilot can undock' : 'Only the captain can undock' };
     }
     const away = g.crew.filter((x) => tileOwner(g, Math.floor(x.x / TILE), Math.floor(x.y / TILE)) === 'them');
     if (away.length && !cmd.force && !(g.departWarnT > 0)) {
@@ -2755,10 +2766,11 @@ const COMMANDS2 = {
   depart(g, c, cmd = {}) {
     if (g.phase !== 'port' || !g.port) return;
     const pilot = g.crew.find((x) => x.cls === 'pilot');
-    if (pilot?.human && c !== pilot && c.human) {
-      g.fx({ t: 'text', x: c.x, y: c.y - 20, text: 'only the pilot can undock', color: '#ffb0a0' });
-      g.log('ship', `${c.player || c.name} asks ${pilot.player || pilot.name} to undock.`);
-      return { error: 'Only the pilot can undock' };
+    const boss = g.skipper;
+    if (boss?.human && c !== boss && c.human) {
+      g.fx({ t: 'text', x: c.x, y: c.y - 20, text: boss === pilot ? 'only the pilot can undock' : 'only the captain (the host) can undock', color: '#ffb0a0' });
+      g.log('ship', `${c.player || c.name} asks ${boss.player || boss.name} to undock.`);
+      return { error: boss === pilot ? 'Only the pilot can undock' : 'Only the captain can undock' };
     }
     const by = pilot || c;
     const others = g.crew.filter((x) => x.human && x !== c);

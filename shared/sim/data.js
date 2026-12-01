@@ -225,7 +225,7 @@ export const WEAPONS = {
 // Ability cooldowns (seconds) and costs.
 export const ABILITIES = {
   evasive:   { name: 'Evasive Maneuvers', cd: 18, desc: 'At the helm during a docking: enemy D-fire misses for 4s.' },
-  rally:     { name: 'Rally the Crew',    cd: 30, desc: 'Everyone in your room moves and shoots twice as fast (+100%) for 6s.' },
+  rally:     { name: 'Rally the Crew',    cd: 30, desc: 'Everyone in your room moves and shoots twice as fast (+100%) for 6s. Rally Leader stars make it stronger, longer and wider.' },
   wrenchhit: { name: 'Wrench Repair',     cd: 0.42, desc: 'Hold right-click: whack whatever is broken in front of you back into shape (systems, walls, doors, breaches), and keep dodging with the keys while you do.' },
   turret:    { name: 'Gun Turret',        cd: 6,  cost: { scrap: 15 }, desc: 'Build an auto-turret (15 scrap).' },
   trap:      { name: 'Shock Trap',        cd: 4,  cost: { scrap: 5 },  desc: 'Place a shock trap that stuns (5 scrap).' },
@@ -272,7 +272,7 @@ export const ABILITIES = {
 // ---------------------------------------------------------------------------
 // Personal upgrades: 3 tracks per class, 5 levels each. cost = base * level.
 export const CLASS_UPGRADES = {
-  pilot:       [['Steady Hands', 'Steering is smoother, obstacle hits hurt less'], ['Afterburner', 'Boost burns less fuel'], ['Blaster', '+20% pistol damage']],
+  pilot:       [['Rally Leader', 'Rally the Crew hits harder: +speed, +fire rate, +damage and armor, lasts longer, and reaches crew in the rooms around you'], ['Trigger Finger', '+12% fire rate'], ['Blaster', '+20% pistol damage']],
   engineer:    [['Heavy Wrench', '+25% wrench repair and damage'], ['Turret Mk', 'Turrets: +1 max, +damage'], ['Tesla Traps', 'Traps stun longer, shock more']],
   urchid:      [['Lounge Chair', 'Unlocks the lounge chair in your lounge, then makes it ever more ridiculous (cushions, footrest, umbrella, massage). Nothing else.'], ['Sharper Tongue', 'Unlocks meaner insults'], ['Fancier Drink', 'The coconut juice gets bigger and fancier: a straw, an umbrella, a sparkler. Sipping it heals you, not that you can die.']],
   guard:       [['Vault Mastery', '+50% vault capacity per level'], ['Long Barrels', '+20% pistol damage, +25% range, tighter aim'], ['Sprint', '+8% move speed']],
