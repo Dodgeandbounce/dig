@@ -19,13 +19,17 @@ test('the tunnel never lets up: something happens every ~10 seconds or less, and
   assert.equal(g.phase, 'descent');
   const before = g.logs.length;
   let hit = false;
-  for (let i = 0; i < 30 * 12 && !hit; i++) { g.update(1 / 30); hit = !!g.lastHazard; }
-  assert.ok(hit, 'something happened within 12 seconds');
+  for (let i = 0; i < 30 * 20 && !hit; i++) { g.update(1 / 30); hit = !!g.lastHazard; }
+  assert.ok(hit, 'something happened within 20 seconds (a small crew gets a bit more breathing room)');
   assert.ok(g.logs.length > before);
   const shallow = start(4), deep = start(4); deep.level = 34;
   let a = 0, b = 0;
   for (let k = 0; k < 200; k++) { a += hazardGap(shallow); b += hazardGap(deep); }
-  assert.ok(a / 200 <= 11 && b < a * 0.6, `${(a / 200).toFixed(1)}s vs ${(b / 200).toFixed(1)}s`);
+  assert.ok(b < a * 0.6, `${(a / 200).toFixed(1)}s vs ${(b / 200).toFixed(1)}s`);
+  // a big crew gets it about every 10 seconds even up top; a small one has more time
+  for (const cls of ['guard', 'chef', 'mrclean', 'farmer', 'scientist', 'commando', 'dog', 'agent', 'jorbal', 'vaelift']) shallow.addCrew(cls);
+  let big = 0; for (let k = 0; k < 200; k++) big += hazardGap(shallow);
+  assert.ok(big / 200 <= 11 && big < a * 0.75, `big crew ${(big / 200).toFixed(1)}s`);
 });
 
 test('a diamond motherload showers the ship, with fanfare, and the gems sink back into the dirt if nobody grabs them', () => {
@@ -48,10 +52,18 @@ test('a burst pipe drains the vat until somebody patches it (the engineer is qui
   const w = g.ship.water;
   g.update(1);
   assert.ok(g.ship.water < w);
-  const eng = g.crew.find((c) => c.cls === 'engineer');
-  eng.x = leak.x; eng.y = leak.y;
-  for (let i = 0; i < 30 * 4 && g.objs.includes(leak); i++) { eng.repairing = 0.2; eng.x = leak.x; eng.y = leak.y; g.update(1 / 30); }
-  assert.ok(!g.objs.some((o) => o.kind === 'leak'), 'patched');
+  // holding R by it patches it, even with nothing else to repair around (that was the bug)
+  const pilot = g.player; pilot.human = true;
+  for (const r of g.rooms) if (r.sys) r.sys.hp = r.sys.max;
+  pilot.x = leak.x; pilot.y = leak.y;
+  for (let i = 0; i < 30 * 6 && g.objs.includes(leak); i++) { pilot.x = leak.x; pilot.y = leak.y; g.inputs.set(pilot.id, { r: true, ax: leak.x, ay: leak.y, pressed: {} }); g.update(1 / 30); }
+  assert.ok(!g.objs.includes(leak), 'patched by hand');
+  // and a bot engineer goes and patches one on its own
+  g.inputs.set(pilot.id, {});
+  hazard(g, 'leak');
+  const leak2 = g.objs.find((o) => o.kind === 'leak');
+  for (let i = 0; i < 30 * 40 && g.objs.includes(leak2); i++) g.update(1 / 30);
+  assert.ok(!g.objs.includes(leak2), 'the engineer patched it');
 });
 
 test('every class has trouble aimed at it (and hazards never fire in port)', () => {

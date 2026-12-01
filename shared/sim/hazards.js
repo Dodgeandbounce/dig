@@ -9,11 +9,20 @@ import { roomPoint, roomCenter } from './grid.js';
 import { addMess, igniteRoom, damageSystem, rainPickup, hitTile, roomAt } from './combat.js';
 import { clamp, uid, dist } from './util.js';
 
-/** Seconds until the next thing happens (shorter the deeper we are; a fight is busy enough already). */
-export function hazardGap(g) {
-  const base = clamp(10.5 - 0.17 * (g.level || 1), 3.6, 10.5);
-  return base * g.rng.range(0.65, 1.15) * (g.phase === 'encounter' ? 1.6 : 1);
+/**
+ * Seconds until the next thing happens: shorter the deeper we are, longer with a small crew (a big crew can
+ * take more), and a fight is busy enough already.
+ */
+export function crewFactor(g) {
+  const n = g.crew.filter((c) => c.alive && c.cls !== 'urchid').length;
+  return clamp(1.75 - 0.08 * n, 0.9, 1.5);
 }
+export function hazardGap(g) {
+  const base = clamp(11.5 - 0.17 * (g.level || 1), 4.2, 11.5);
+  return base * crewFactor(g) * g.rng.range(0.7, 1.15) * (g.phase === 'encounter' ? 1.6 : 1);
+}
+/** How many burst pipes can be going at once (one per three crew, at least one). */
+const leakCap = (g) => Math.max(1, Math.floor(g.crew.filter((c) => c.alive && c.cls !== 'urchid').length / 3));
 
 const has = (g, cls) => g.crew.some((c) => c.cls === cls && c.alive);
 const ourRooms = (g) => g.rooms.filter((r) => r.owner === 'us' && !r.gone && r.sys);
@@ -24,7 +33,7 @@ function pool(g) {
   return {
     dirtstorm: 3 * (has(g, 'mrclean') ? 1.6 : 1) * (has(g, 'farmer') ? 1.3 : 1),
     firedrop: 2.2 * deep,
-    leak: has(g, 'engineer') ? 2.4 : 1,
+    leak: g.objs.filter((o) => o.kind === 'leak').length >= leakCap(g) ? 0 : has(g, 'engineer') ? 2 : 0.8,
     sparks: (has(g, 'engineer') ? 2.4 : 1.2) * deep,
     critters: 2.6 * deep,
     rockfall: 1.6 * deep,
@@ -155,21 +164,35 @@ export function hazard(g, id) {
   }
 }
 
-/** Burst pipes: they drain the vat and wear down the room's system until somebody patches them (hold R by them). */
+/** Burst pipes: they drain the vat (gently: several at once don't add up fully) and wear down their room's system until patched. */
 export function leakTick(g, dt) {
   const leaks = g.objs.filter((o) => o.kind === 'leak');
   if (!leaks.length) return;
+  g.ship.water = Math.max(0, (g.ship.water || 0) - LEAK_DRAIN * Math.sqrt(leaks.length) * dt);
   for (const o of leaks) {
     o.t += dt;
-    g.ship.water = Math.max(0, (g.ship.water || 0) - 2.5 * dt);
     const r = g.rooms[roomAt(g, o)];
-    if (r?.sys && r.owner === 'us') damageSystem(g, r, 2.2 * dt);
-    if (g.rng.chance(dt * 1.5)) addMess(g, o.x + g.rng.range(-20, 20), o.y + g.rng.range(-20, 20), 'dirt', 1);
-    // patching it: whoever is holding R (repairing) right next to it; the engineer is much quicker
-    for (const c of g.crew) if (c.alive && c.repairing > 0 && dist(c, o) < 46) o.fix += dt * (c.cls === 'engineer' || helpingAs(g, c, 'engineer') ? 0.5 : 0.18);
-    if (o.fix >= 1) { o.dead = true; g.fx({ t: 'text', x: o.x, y: o.y - 20, text: 'patched!', color: '#a0e0ff' }); g.fx({ t: 'hiss', x: o.x, y: o.y }); }
+    if (r?.sys && r.owner === 'us') damageSystem(g, r, 1.4 * dt);
+    if (g.rng.chance(dt * 0.8)) addMess(g, o.x + g.rng.range(-20, 20), o.y + g.rng.range(-20, 20), 'dirt', 1);
   }
-  g.objs = g.objs.filter((o) => !(o.kind === 'leak' && o.dead));
+}
+export const LEAK_DRAIN = 1.1;   // water a second (it was 2.5 a leak)
+/**
+ * Holding the repair key (or E) next to a burst pipe patches it: the engineer (or anyone helping the engineer)
+ * in under 2 seconds, anyone else in about 4. Returns true when there was a leak to work on.
+ */
+export function patchLeak(g, c, dt) {
+  let o = null, bd = 50 * 50;
+  for (const x of g.objs) if (x.kind === 'leak') { const d = (x.x - c.x) ** 2 + (x.y - c.y) ** 2; if (d < bd) { bd = d; o = x; } }
+  if (!o) return false;
+  o.fix += dt * (c.cls === 'engineer' || helpingAs(g, c, 'engineer') ? 0.6 : 0.25);
+  c.repairing = 0.2;
+  if (o.fix >= 1) {
+    g.objs.splice(g.objs.indexOf(o), 1);
+    g.fx({ t: 'text', x: o.x, y: o.y - 20, text: 'patched!', color: '#a0e0ff' }); g.fx({ t: 'hiss', x: o.x, y: o.y });
+    g.stats.repairs = (g.stats.repairs || 0) + 1;
+  }
+  return true;
 }
 
 // ---------------------------------------------------------------------------

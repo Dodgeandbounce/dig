@@ -49,7 +49,15 @@ test('ship guns: lots of plain ones, now and then a rare one; turrets sit on the
   g.startEncounter('ship'); const es = g.enemyShips[0]; g.dockShip(es);
   const tm = theirMounts(g, es);
   assert.equal(tm.length, 1 + es.guns.length);
-  assert.ok(tm.every((x) => Math.abs(x.y - (es.side === 'top' ? (es.rect.y0 + es.rect.h) * TILE : es.rect.y0 * TILE)) < 10), 'along the hull facing us');
+  // every turret is bolted onto real hull (never floating in the dirt), whatever shape the ship is
+  for (let seed = 1; seed <= 25; seed++) {
+    const h = start(seed); h.level = 20; h.ship.guns.push({ id: 'pea', t: 0 }, { id: 'tesla', t: 0 }, { id: 'rail', t: 0 });
+    h.startEncounter('ship');
+    for (const e of h.enemyShips) h.dockShip(e);
+    const onHull = (m) => h.grid.get(Math.floor(m.x / TILE), Math.floor(m.y / TILE)) !== T.VOID;
+    const all = [...ourMounts(h), ourMounts(h).m, ...h.enemyShips.flatMap((e) => { const l = theirMounts(h, e); return [...l, l.m]; })].filter(Boolean);
+    assert.ok(all.length && all.every(onHull), `seed ${seed}: a turret off the hull`);
+  }
 });
 
 test('their gunners go for our weapons, bubbles and bridge first (in their own order), then anywhere', () => {

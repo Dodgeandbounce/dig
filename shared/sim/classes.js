@@ -9,7 +9,7 @@ import { clamp, norm, dist, dist2, angTo, uid } from './util.js';
 import { secretTick, secretShot, freeCoin, extraBullets, sec, botSecrets, jackpotRain } from './secrets.js';
 import { toggleHose, dropHose, hoseTick } from './water.js';
 import { CUBES, spawnMonster, monRec } from './monsters.js';
-import { helpingAs } from './hazards.js';
+import { helpingAs, patchLeak } from './hazards.js';
 
 const MELEE_CLASSES = new Set(['engineer', 'chef', 'mrclean', 'dog', 'chameleon', 'trainer', 'vaelift']);
 export const DASH_COST = 34;
@@ -847,6 +847,7 @@ export function fixKey(c) { return CLASSES[c.cls]?.abilities?.r ? 'v' : 'r'; }
 /** Hold the repair key: put out a fire, fix the nearest damaged system in sight (at any station nearby), else a wall, door or breach. */
 export function repairHold(g, c, dt) {
   if (extinguish(g, c, dt)) return true;
+  if (patchLeak(g, c, dt)) return true;
   let best = null, bd = 72 * 72;
   for (const r of g.rooms) {
     if (r.owner !== 'us' || !r.sys || r.gone || r.alive === false || r.sys.hp >= r.sys.max || !r.station) continue;
@@ -862,6 +863,7 @@ export function repairHold(g, c, dt) {
 function interactHold(g, c, dt) {
   // fires come first: everyone carries an extinguisher
   if (extinguish(g, c, dt)) return;
+  if (patchLeak(g, c, dt)) return;
   // sweeping
   // sweeping: anyone can (slowly). The janitor is fast at it, and gets paid.
   if (c.cls === 'mrclean' && sweep(g, c, dt)) return;

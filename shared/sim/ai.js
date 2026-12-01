@@ -179,6 +179,13 @@ export function botInput(g, c, dt) {
       else { point = p; field = fieldTo(g, idx(d.x, d.y), clear); }
       break;
     }
+    case 'leak': {
+      const o = goal.o;
+      if (!g.objs.includes(o)) { b.t = 0; break; }
+      if (dist(c, o) < 36) { point = null; inp.e = true; }
+      else { point = o; field = fieldTo(g, idx(Math.floor(o.x / TILE), Math.floor(o.y / TILE)), clear); }
+      break;
+    }
     case 'fire': {
       const o = goal.o;
       if (!g.objs.includes(o)) { b.t = 0; break; }
@@ -323,6 +330,9 @@ function chooseGoal(g, c, home, enc, clear) {
   // fires: MrClean drops everything; anyone else nearby grabs an extinguisher
   const fire = nearestObj(g, c, (o) => o.kind === 'fire', g.objs, cls === 'mrclean' ? 60 * TILE : 9 * TILE);
   if (fire && (!near || dist(c, near) > 140) && (cls === 'mrclean' || (!enemiesAboard.length && cls !== 'pilot') || dist(c, fire) < 4 * TILE)) return { kind: 'fire', o: fire };
+  // burst pipes: the engineer goes for any of them; anyone else nearby (when no fight's on top of them) patches it
+  const leak = cls !== 'urchid' && cls !== 'pilot' && nearestObj(g, c, (o) => o.kind === 'leak', g.objs, cls === 'engineer' ? 60 * TILE : 8 * TILE);
+  if (leak && (!near || dist(c, near) > 140)) return { kind: 'leak', o: leak };
   // after a win: strip their ship
   if (g.phase === 'aftermath' && cls !== 'pilot') {
     const crate = nearestObj(g, c, (o) => o.kind === 'crate', g.objs, 80 * TILE);
