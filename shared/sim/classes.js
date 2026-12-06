@@ -11,6 +11,7 @@ import { toggleHose, dropHose, hoseTick } from './water.js';
 import { CUBES, spawnMonster, monRec } from './monsters.js';
 import { helpingAs, patchLeak } from './hazards.js';
 import { URCHID_CLASS_LINES } from './urchid-lines.js';
+import { PARTY_FOODS, eatPartyFood } from './party.js';
 
 const HECKLES = ['Boo!', 'Pfft.', 'Nerd!', 'Lame!', 'BOOOO!', 'Get off the stage!', 'Yawn.', 'Seen better.', 'Try harder!', 'Is that it?', 'Weak!', '*raspberry*', 'Hah!', 'Ugh.', 'Embarrassing.', 'Next!', 'Zzz.', 'My grandma digs faster.', 'Cringe.', 'Oof.', 'Sit down!', 'Wow. No.', 'Clown.', 'Bless your heart.', 'Not even close.', 'Ha. Ha. Ha.', 'Pathetic!', 'Who taught you that?', 'Snooze.', 'Do better!'];
 const MELEE_CLASSES = new Set(['engineer', 'chef', 'mrclean', 'dog', 'chameleon', 'trainer', 'vaelift']);
@@ -792,6 +793,7 @@ export function interactTarget(g, c) {
     const ri = roomAt(g, c), room = g.rooms[ri];
     if (room && room.type === 'display' && room.owner === 'them' && room.flagDown && !room.flagTaken && dist(c, roomCenter(room)) < 80) return { kind: 'flag', obj: room, label: 'Steal their flag (a trophy for our crew quarters)' };
   }
+  for (const o of g.objs) if (o.kind === 'partyfood' && dist(o, c) < 36) return { kind: 'partyfood', obj: o, label: `Have some ${PARTY_FOODS[o.sub]?.name || 'food'} ${PARTY_FOODS[o.sub]?.icon || ''}` };
   // journal / Joe / crates
   for (const o of g.objs) {
     if ((o.kind === 'journal' || o.kind === 'crate') && dist(o, c) < 40) {
@@ -889,6 +891,7 @@ function interactPress(g, c) {
     case 'journal': g.readJournal(c, it.obj); break;
     case 'crate': g.lootCrate(c, it.obj); break;
     case 'flag': g.takeFlag(c, it.obj); break;
+    case 'partyfood': eatPartyFood(g, c, it.obj); break;
     case 'vent':
       // players get the vent map and choose; bots just pop out somewhere
       if (c.human) g.fx({ t: 'panel', crew: c.id, panel: 'vents', room: null, vent: it.obj.id });

@@ -693,6 +693,7 @@ export const EVENTS = {
   virus:      { good: false, name: 'Virus outbreak',      text: 'Something in the storage hold is screaming. And multiplying. Kill it before it fills the room!' },
   rocks:      { good: false, name: 'Rock monsters',       text: 'Rock monsters shoulder in through the hull. Slow, all health, all punch.' },
   tentacles:  { good: false, name: 'Tentacles',           text: 'Tentacles. Through the walls. Why is it always tentacles.' },
+  party:      { good: true,  name: 'Party ship!',         text: 'A ship full of friendly foxes pulls up alongside, music blasting. They want to share their cake.' },
   squid:      { good: false, name: 'THE GIANT SQUID',     text: 'Something enormous wraps round the ship. Its tentacles come smashing down through the roof!' },
   milkshakes: { good: false, name: 'Milkshake monsters',  text: 'GIANT MILKSHAKES waddle in through the hull. They tip over and slosh ice cream everywhere: it puts fires out, but standing in it HURTS. Smash them!' },
   worms:      { good: false, name: 'Burrowing worms',     text: 'Burrowing worms are tunnelling in and out of the ship, eating holes everywhere. Kill them before the dirt (and worse) pours in!' },
@@ -759,6 +760,7 @@ export const NODE_TYPES = {
   nest:      { name: 'Creature Nest',  icon: '♨', color: '#c070d0', desc: 'Wild things. Rich gems. Bad idea?' },
   city:      { name: 'Deep City',      icon: '⌂', color: '#a0a0ff', desc: 'A whole city in the dirt. Food, music, beds.' },
   repair:    { name: 'Repair Dock',    icon: '⚒', color: '#d0d0d0', desc: 'Fix bent frames and broken engines.' },
+  lead:      { name: "Joe's Lead",     icon: '✕', color: '#e8c070', desc: 'Somewhere Joe wrote about.' },
   raid:      { name: 'Raid a Big Ship', icon: '⚔', color: '#ff8a3a', desc: 'A ship out of our league. Bigger, better armed, richer. Pick your fight.' },
 };
 

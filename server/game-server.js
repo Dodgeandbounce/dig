@@ -2,6 +2,7 @@
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import * as V from '../shared/vanity.js';
 import { join, normalize, extname, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { attachWebSocket } from './ws.js';
@@ -45,8 +46,11 @@ export function createGameServer({ dataDir = join(ROOT, 'data'), speed = 1, rng,
     board.length = Math.min(board.length, BOARD_MAX);
     boardDirty = true;
   }
-  const worldOpts = { speed, rng, onRunEnd: (world, summary) => record({ ...summary, online: true, shipId: world.id, run: world.run.number,
-    host: world.members[world.hostId]?.name, players: Object.values(world.members).map((m) => m.name) }) };
+  const worldOpts = { speed, rng, onRunEnd: (world, summary) => {
+    record({ ...summary, online: true, shipId: world.id, run: world.run.number, host: world.members[world.hostId]?.name, players: Object.values(world.members).map((m) => m.name) });
+    // every player aboard gets Style for the run (the hot vanity shop's currency, if they've found it)
+    for (const pid of Object.keys(world.members)) if (players[pid]) { players[pid].vanity = V.addRun(players[pid].vanity, `${world.id}:${world.run.number}`, summary.score, summary.won); playersDirty = true; sendVanity(pid); }
+  }, getLook: (pid, cls) => V.lookFor(players[pid]?.vanity, cls) };
   const players = store.loadPlayers();           // id -> { name, tokenHash, createdAt }
   const worlds = new Map();                      // id -> World
   for (const data of store.loadWorlds()) {
@@ -119,6 +123,17 @@ export function createGameServer({ dataDir = join(ROOT, 'data'), speed = 1, rng,
     broadcastLobby(true);
   }
 
+  function sendVanity(pid) { for (const c of conns) if (c.playerId === pid) c.socket.send({ t: 'vanity', account: V.norm(players[pid]?.vanity) }); }
+  function vanityDo(conn, fn) {
+    const p = players[conn.playerId]; if (!p) return;
+    p.vanity = V.norm(fn(V.norm(p.vanity)));
+    playersDirty = true;
+    sendVanity(conn.playerId);
+    // whatever they're wearing on a ship right now follows the account
+    const world = worlds.get(conn.worldId), c = world?.crewOf(conn.playerId);
+    if (c) { c.look = V.lookFor(p.vanity, c.cls); world.gameDirty = true; }
+  }
+
   function requireHost(conn) {
     const world = worlds.get(conn.worldId);
     if (!world) return conn.socket.send({ t: 'error', message: 'Not on a ship' });
@@ -143,6 +158,7 @@ export function createGameServer({ dataDir = join(ROOT, 'data'), speed = 1, rng,
       conn.playerId = id;
       conn.name = name;
       conn.socket.send({ t: 'welcome', playerId: id, token, name });
+      conn.socket.send({ t: 'vanity', account: V.norm(players[id].vanity) });
       sendLobby(conn);
     },
 
@@ -200,6 +216,18 @@ export function createGameServer({ dataDir = join(ROOT, 'data'), speed = 1, rng,
       if (r.error && r.error !== 'Run is over') conn.socket.send({ t: 'error', message: r.error });
     },
 
+    // ---- the hot vanity shop (the account lives here; looks on a ship are checked against it)
+    vanitySync(conn, msg) { vanityDo(conn, (a) => V.merge(a, msg.account)); },
+    vanityUnlock(conn, msg) {
+      // online: only if the crew member they're playing really has everything maxed (solo runs are taken at their word)
+      const world = worlds.get(conn.worldId), c = world?.crewOf(conn.playerId);
+      if (world && (!c || c.cls !== msg.cls || !V.allMaxed(c))) return;
+      vanityDo(conn, (a) => V.unlockClass(a, msg.cls));
+    },
+    vanityBuy(conn, msg) { vanityDo(conn, (a) => { const r = V.buy(a, msg.id); if (r.error) conn.socket.send({ t: 'error', message: r.error }); return r.a; }); },
+    vanityEquip(conn, msg) { vanityDo(conn, (a) => V.equip(a, msg.cls, msg.slot, msg.id ?? null)); },
+    vanityGod(conn, msg) { vanityDo(conn, (a) => V.setGod(a, msg)); },
+    vanityRun(conn, msg) { if (!conn.worldId) vanityDo(conn, (a) => V.addRun(a, `solo:${String(msg.key).slice(0, 60)}`, Math.min(200000, +msg.score || 0), !!msg.won)); },
     chat(conn, msg) { worlds.get(conn.worldId)?.chat(conn.playerId, msg.text); },
 
     // The lobby before a run launches: pick a class, ready up, say which tutorials you've run; the host launches.

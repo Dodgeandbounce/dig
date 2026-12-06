@@ -67,6 +67,7 @@ test('a themed ship docks with its game\'s crew, its flag, and its flag pays out
   g.level = 20;   // (tier 2: well below the surface)
   const ch = g.rng.chance; g.rng.chance = () => true;
   try { g.startEncounter('ship'); } finally { g.rng.chance = ch; }
+  if (g.storyOpen?.kind === 'hail') g.command(g.player, { t: 'storyOk', choice: 'no' });   // (an ally hailing us: not this time)
   const es = g.enemyShips.find((s) => s.theme);
   assert.ok(es, 'a themed ship is on its way');
   assert.equal(es.flag.theme, es.theme);

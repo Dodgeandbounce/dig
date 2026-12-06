@@ -1,13 +1,14 @@
 // Draws the game: dirt, both ships, doors, breaches, gadgets, foxes, enemies, effects,
 // fog of war, and the pilot's tunnel view.
 import { T, TILE, MAP_W, MAP_H, ROOMS, SLOT_W, SLOT_H, CLASSES, GEMS, TILE_HP, SHIP_GUNS, GUN_RARITY } from '../shared/sim/data.js';
-import { idx, rw, rh } from '../shared/sim/grid.js';
+import { idx, rw, rh, roomCenter } from '../shared/sim/grid.js';
 import { isBehind } from '../shared/sim/combat.js';
 import { drawCrew, drawMob, drawStation, drawRoomDecor, drawFurniture, shade, roundRect } from './sprites.js';
 import { furniturePlaces } from '../shared/sim/classes.js';
 import { drawDisplayRoom, drawFlag } from './themes.js';
 import { ourMounts, theirMounts, mountFor } from '../shared/sim/turrets.js';
 import { createDebris } from './debris.js';
+import { emitLook, drawLookParticle, nameStyle } from './looks.js';
 // (T.SAND is the island's beach)
 
 // the minimap's symbol for each kind of room
@@ -297,6 +298,10 @@ export function createRenderer(canvas) {
     debris.drawBack(ctxs, g.tier || 0);
     drawApproaching(ctxs, g);
     if (g.squid) drawSquid(ctxs, g);
+    for (const es of g.enemyShips || []) if (es.kind === 'party' && es.docked && !es.gone) for (const ri of es.rooms) {
+      const r = g.rooms[ri]; if (!r) continue;
+      if (Math.random() < 0.12) { const cols = ['255,80,160', '80,200,255', '255,220,60', '140,255,120']; const q = roomCenter(r); light(q.x + (Math.random() - .5) * 200, q.y + (Math.random() - .5) * 120, 110, 0.7, cols[(Math.random() * 4) | 0], 0.25); }
+    }
     // drills: ours on the front of the ship (pointing the way we're digging), theirs pointing at us
     drillSpin += dt * (moving ? (g.descent?.boost ? 14 : 9) : 0.6);
     if (g.box) drawShipDrill(ctxs, g, moving);
@@ -437,7 +442,7 @@ export function createRenderer(canvas) {
         ctxs.strokeStyle = 'rgba(230,60,50,.85)'; ctxs.lineWidth = 2; ctxs.beginPath(); ctxs.arc(a.x, a.y, a.r + 4, 0, 7); ctxs.stroke();
         if (a.marked) { ctxs.strokeStyle = '#f4c542'; ctxs.setLineDash([4, 3]); ctxs.lineDashOffset = -t * 20; ctxs.beginPath(); ctxs.arc(a.x, a.y, a.r + 8, 0, 7); ctxs.stroke(); ctxs.setLineDash([]); }
         if (a.hp < a.maxHp && !a.trapped) bar(ctxs, a.x - a.r, a.y - a.r - 7, a.r * 2, 3, a.hp / a.maxHp, '#e0533a');
-        ctxs.fillStyle = 'rgba(255,170,150,.9)'; ctxs.font = 'bold 8px system-ui'; ctxs.textAlign = 'center'; ctxs.textBaseline = 'alphabetic'; ctxs.fillText(CLASSES[a.officer]?.name || '', a.x, a.y - a.r - 10); ctxs.textAlign = 'left';
+        ctxs.fillStyle = a.team === 'crew' ? 'rgba(150,255,170,.95)' : 'rgba(255,170,150,.9)'; ctxs.font = 'bold 8px system-ui'; ctxs.textAlign = 'center'; ctxs.textBaseline = 'alphabetic'; ctxs.fillText(a.guest ? `🎉 ${CLASSES[a.officer]?.name || ''}` : a.allyOf ? `🤝 ${CLASSES[a.officer]?.name || ''}` : CLASSES[a.officer]?.name || '', a.x, a.y - a.r - 10); ctxs.textAlign = 'left';
         continue;
       }
       if (a.team === 'crew' && a.cls) {
@@ -467,7 +472,8 @@ export function createRenderer(canvas) {
     // fire hoses: the stream
     for (const c of g.crew) if (c.alive && c.hosing > 0 && c.hoseA != null) drawStream(ctxs, c, t);
 
-    // particles
+    // particles (and whatever the hot vanity shop's looks give off)
+    for (const c of g.crew) if (c.look && c.x > vx0 - 80 && c.x < vx1 + 80 && c.y > vy0 - 80 && c.y < vy1 + 80) emitLook(parts, c, dt, t);
     updateParticles(ctxs, dt);
     debris.drawFront(ctxs, g.tier || 0);   // (a boulder the pilot hit, on its way into the hull)
 
@@ -518,7 +524,10 @@ export function createRenderer(canvas) {
       ctxs.textAlign = 'center'; ctxs.textBaseline = 'bottom';
       ctxs.font = `${c === me ? 'bold ' : ''}9px system-ui`;
       ctxs.fillStyle = c === me ? '#f4a340' : c.human ? '#9fd0ff' : 'rgba(255,240,220,.75)';
-      ctxs.fillText(c.alive ? c.name : `${c.name} (${Math.ceil(c.downT)})`, c.x, c.y - c.r - 6);
+      const label = c.alive ? c.name : `${c.name} (${Math.ceil(c.downT)})`;
+      // the god tier: a name in pure shiny gold, or a rainbow
+      if (c.look?.god) { ctxs.font = 'bold 10px system-ui'; ctxs.fillStyle = nameStyle(ctxs, c, t, c.x, ctxs.measureText(label).width); ctxs.shadowColor = c.look.name === 'rainbow' ? '#ffffff' : '#ffd84a'; ctxs.shadowBlur = 6; }
+      ctxs.fillText(label, c.x, c.y - c.r - 6); ctxs.shadowBlur = 0;
       if (c.alive && c.hp < c.maxHp && c.cls !== 'urchid') bar(ctxs, c.x - 12, c.y - c.r - 5, 24, 3, c.hp / c.maxHp, '#7cc46a');
       if (c.repairing > 0) { ctxs.fillStyle = '#7cc46a'; ctxs.fillText('🔧', c.x + c.r + 6, c.y - 4); }
       if (c.carrying) { ctxs.fillStyle = '#c8b040'; ctxs.fillText(`dirt×${c.carrying}`, c.x, c.y + c.r + 14); }
@@ -1258,6 +1267,28 @@ export function createRenderer(canvas) {
         if (Math.sin(t * 5) > 0) { c.fillStyle = '#a0e0ff'; c.font = 'bold 9px system-ui'; c.textAlign = 'center'; c.fillText('LEAK · hold R', o.x, o.y - 18); }
         break;
       }
+      case 'partyfood': { // a plate of party food
+        const F = { cake: '🎂', cocoa: '☕', soda: '🥤', rolls: '🥖', yams: '🍠' }[o.sub] || '🍰';
+        c.fillStyle = 'rgba(0,0,0,.3)'; c.beginPath(); c.ellipse(o.x, o.y + 7, 13, 5, 0, 0, 7); c.fill();
+        c.fillStyle = '#f4f0e8'; c.beginPath(); c.ellipse(o.x, o.y + 4, 13, 6, 0, 0, 7); c.fill();
+        c.font = '18px system-ui'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(F, o.x, o.y - 2 + Math.sin(t * 3 + o.id) * 1.5);
+        break;
+      }
+      case 'scrawl': { // words gouged into the tunnel wall outside the hull
+        c.save(); c.translate(o.x, o.y); c.rotate(o.a || 0);
+        c.font = 'bold 15px "Segoe Print", "Comic Sans MS", cursive'; c.textAlign = 'center'; c.textBaseline = 'middle';
+        const words = o.text.split(' '), lines = []; let ln = '';
+        for (const w of words) { if ((ln + ' ' + w).length > 34) { lines.push(ln); ln = w; } else ln = ln ? ln + ' ' + w : w; }
+        if (ln) lines.push(ln);
+        lines.forEach((l, k) => {
+          const y = (k - (lines.length - 1) / 2) * 19;
+          c.fillStyle = 'rgba(0,0,0,.55)'; c.fillText(l, 1.5, y + 1.5);                         // the gouge's shadow
+          c.fillStyle = 'rgba(232,214,180,.85)'; c.fillText(l, 0, y);                         // the scratched-out rock
+          c.strokeStyle = 'rgba(90,60,40,.5)'; c.lineWidth = 0.6; c.strokeText(l, 0, y);
+        });
+        c.restore();
+        break;
+      }
       case 'skeleton': c.save(); c.translate(o.x, o.y); c.rotate(o.a); c.fillStyle = '#ddd5c0'; c.beginPath(); c.arc(0, -8, 6, 0, 7); c.fill(); c.fillRect(-1.5, -2, 3, 14); for (let k = 0; k < 3; k++) c.fillRect(-6, 1 + k * 4, 12, 1.5); c.fillStyle = '#222'; c.fillRect(-3, -10, 2, 2); c.fillRect(1, -10, 2, 2); c.restore(); break;
       case 'journal': c.fillStyle = '#7a3a2a'; c.fillRect(o.x - 7, o.y - 9, 14, 18); c.fillStyle = '#f0e0c0'; c.fillRect(o.x - 5, o.y - 7, 10, 2); if (!o.read && Math.sin(t * 4) > 0) { c.strokeStyle = '#f4c542'; c.lineWidth = 2; c.beginPath(); c.arc(o.x, o.y, 16, 0, 7); c.stroke(); } break;
     }
@@ -1342,6 +1373,7 @@ export function createRenderer(canvas) {
         c.restore(); continue;
       }
       if (q.bolt) { c.strokeStyle = `rgba(200,230,255,${q.life / q.max})`; c.lineWidth = 3; c.beginPath(); c.moveTo(...q.pts[0]); for (const pt of q.pts) c.lineTo(...pt); c.stroke(); c.strokeStyle = '#ffffff'; c.lineWidth = 1; c.stroke(); continue; }
+      if ((q.glyph || q.bub) && drawLookParticle(c, q, dt)) continue;
       if (q.fling) { const k = 1 - q.life / q.max; c.fillStyle = q.color; c.beginPath(); c.arc(q.x + (q.x2 - q.x) * k, q.y + (q.y2 - q.y) * k - Math.sin(k * Math.PI) * 40, 7, 0, 7); c.fill(); continue; }
       if (q.confetti) { // flutters down, spinning
         q.vy += 260 * dt; q.vx *= 0.97; q.vy *= 0.96; q.x += q.vx * dt + Math.sin(q.rot * 2) * 0.6; q.y += q.vy * dt; q.rot += q.spin * dt;

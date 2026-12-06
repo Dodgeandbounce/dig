@@ -1,4 +1,5 @@
 import { drawThemedMob } from './themes.js';
+import { drawLookBack, drawLookOn, drawLookTop } from './looks.js';
 // Procedural art. It's a world of foxes: every crew member is a fox (or a dog, a dinosaur,
 // or a literal slot machine), dressed for the job. Top-down, facing where they aim.
 
@@ -6,6 +7,8 @@ const FUR = '#e8843a', FUR_DARK = '#b85e22', CREAM = '#fff1de';
 
 export function drawCrew(ctx, a, t, opts = {}) {
   const { x, y, r } = a;
+  const dressed = a.look && a.alive && !a.cloaked && !a.phased;   // (the hot vanity shop's looks)
+  if (dressed) drawLookBack(ctx, a, t);
   ctx.save();
   ctx.translate(x, y);
   let alpha = 1;
@@ -24,7 +27,9 @@ export function drawCrew(ctx, a, t, opts = {}) {
   else if (a.cls === 'jorbal') drawDino(ctx, a, t, bob);
   else if (a.cls === 'dog') drawDog(ctx, a, t, bob);
   else drawFox(ctx, a, t, bob);
+  if (dressed) drawLookOn(ctx, a, t);
   ctx.restore();
+  if (dressed) drawLookTop(ctx, a, t);
   // hurt flash
   if (a.hurtT > 0) { ctx.save(); ctx.globalAlpha = 0.5; ctx.fillStyle = '#ff4030'; ctx.beginPath(); ctx.arc(x, y, r + 2, 0, 7); ctx.fill(); ctx.restore(); }
   if (a.phased && opts.own) { ctx.save(); ctx.strokeStyle = '#a0a0ff'; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.arc(x, y, r + 5 + Math.sin(t * 6) * 2, 0, 7); ctx.stroke(); ctx.restore(); }

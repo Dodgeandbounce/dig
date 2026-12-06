@@ -29,8 +29,9 @@ export class World {
    * @param {object} data persisted shape (see toJSON)
    * @param {{speed?: number, rng?: () => number, gameData?: Buffer|null}} opts
    */
-  constructor(data, { speed = 1, rng = Math.random, gameData = null, onRunEnd = null } = {}) {
+  constructor(data, { speed = 1, rng = Math.random, gameData = null, onRunEnd = null, getLook = null } = {}) {
     Object.assign(this, data);
+    this.getLook = getLook;            // (playerId, cls) -> what that player's account lets them wear as that class
     this.onRunEnd = onRunEnd;            // (world, summary) when a run is won, lost or abandoned (for the leaderboard)
     this.seats ||= {};                   // playerId -> crew id in the Game
     this.starter ||= 'pilot';
@@ -152,7 +153,7 @@ export class World {
     if (m) m.lastSeenAt = Date.now();
     if (this.inLobby) { if (this.lobby[playerId]) this.lobby[playerId].ready = false; this.event('system', `${m?.name ?? 'Someone'} left the lobby.`); this.dirty = true; return; }
     const c = this.crewOf(playerId);
-    if (c) { c.human = false; c.bot = {}; c.atHelm = false; this.game.nameCrew(c, null); this.game.inputs.delete(c.id); }
+    if (c) { c.human = false; c.bot = {}; c.atHelm = false; c.look = {}; this.game.nameCrew(c, null); this.game.inputs.delete(c.id); }
     this.event('system', `${m?.name ?? 'Someone'} left the ship.`);
     if (c) this.game.log('crew', `${m?.name ?? 'Someone'} stepped away. A bot takes over ${c.name}.`);
     this.gameDirty = true;
@@ -245,6 +246,7 @@ export class World {
     c ||= g.crew.find((x) => free(x) && !reserved.has(x.id)) || g.crew.find(free);
     if (!c) c = g.addCrew('engineer');
     c.human = true; c.bot = {}; g.nameCrew(c, name);
+    c.look = this.getLook?.(playerId, c.cls) || {};
     for (const [p, id] of Object.entries(this.seats)) if (id === c.id && p !== playerId) delete this.seats[p];
     this.seats[playerId] = c.id;
     this.gameDirty = true;
@@ -280,7 +282,8 @@ export class World {
         const t = this.game.crew.find((c) => c.id === e.to);
         const old = this.game.crew.find((c) => c.id === e.from);
         if (old && old.player === this.members[p]?.name) this.game.nameCrew(old, null);
-        if (t) this.game.nameCrew(t, this.members[p]?.name);
+        if (t) { this.game.nameCrew(t, this.members[p]?.name); t.look = this.getLook?.(p, t.cls) || {}; }
+        if (old) old.look = {};
       }
     }
     this.fx.push(e);
@@ -328,6 +331,8 @@ export class World {
     if (!this.online.has(playerId) || !cmd || typeof cmd !== 'object' || typeof cmd.t !== 'string') return { error: 'Bad command' };
     if (this.inLobby) return { error: 'The run hasn\'t launched yet' };
     if (!Object.hasOwn(COMMANDS, cmd.t) || BLOCKED.has(cmd.t)) return { error: 'Unknown command' };
+    // a look is whatever the player's account says it is, never what the browser claims
+    if (cmd.t === 'setLook') { const c = this.crewOf(playerId); if (c) c.look = this.getLook?.(playerId, c.cls) || {}; return { ok: true }; }
     if (this.run.status !== RUN_STATUS.ACTIVE) return { error: 'Run is over' };
     const c = this.crewOf(playerId);
     if (!c) return { error: 'Not aboard' };

@@ -185,7 +185,7 @@
 .g-card .tp { margin-top: 1rem; padding: .7rem; border: 1px dashed #5ec8e8; border-radius: 10px; }
 .g-card .tp input { font: 700 1.3rem ui-monospace, monospace; letter-spacing: .3em; width: 10rem; flex: none; }
 .g-card .story p { font-size: 1.02rem; }
-.g-card .story.note p:first-of-type, .g-card .story.journal p { font-family: "Segoe Print", "Comic Sans MS", cursive; color: #f4e2c4; }
+.g-card .story.note > p:first-of-type, .g-card .story.journal > p { font-family: "Segoe Print", "Comic Sans MS", cursive; color: #f4e2c4; }
 .g-card .shipmap { display: grid; grid-template-columns: repeat(11, 1fr); gap: 3px; margin-top: .8rem; }
 .g-card .shipmap .cell { aspect-ratio: 8 / 6; border-radius: 4px; background: #140d09; font-size: .55rem; display: grid; place-items: center; color: #f1e6da; overflow: hidden; padding: 0; }
 .g-card .shipmap .room { background: var(--c); border: 1px solid #ffffff30; }
@@ -430,3 +430,48 @@
 .slotreels { display: block; margin: .4rem auto; border: 3px solid #c8962a; border-radius: 10px; background: #1a0c10; }
 .slotstops, .slotbet { justify-content: center; align-items: center; gap: .4rem; }
 .slotstops button { min-width: 78px; font-weight: 800; }
+/* Joe's finds: a torn journal page, or words gouged into rock */
+.story.journal .sheet, .story.wall .sheet { position: relative; padding: 1.4rem 1.6rem 1.2rem; margin: .2rem 0 .8rem; transform: rotate(-.6deg); }
+.story.journal .sheet { color: #2a1c10; font-family: "Segoe Print", "Bradley Hand", "Comic Sans MS", cursive;
+  background: radial-gradient(circle at 82% 18%, rgba(120,70,20,.28) 0 7%, rgba(120,70,20,.12) 7.5% 9%, transparent 9.5%),
+              radial-gradient(circle at 12% 88%, rgba(90,50,20,.18), transparent 22%),
+              repeating-linear-gradient(transparent 0 27px, rgba(80,110,160,.28) 27px 28px), linear-gradient(#f1e4c4, #e2cf9e);
+  background-position: 0 0, 0 0, 0 12px, 0 0;
+  clip-path: polygon(0 3%, 4% 0, 9% 2%, 15% 0, 22% 1.5%, 30% 0, 38% 2%, 47% .5%, 55% 2%, 63% 0, 71% 1.5%, 79% 0, 88% 2%, 95% .5%, 100% 2%, 99% 20%, 100% 41%, 98.5% 63%, 100% 82%, 98% 100%, 90% 97.5%, 82% 100%, 73% 97%, 64% 99.5%, 55% 96.5%, 45% 99%, 36% 96%, 26% 99.5%, 17% 97%, 8% 99.5%, 0 97%, 1.5% 75%, 0 52%, 1% 28%);
+  box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+.story.journal .sheet::before { content: ''; position: absolute; left: 2.2rem; top: 0; bottom: 0; width: 2px; background: rgba(200,60,60,.35); }
+.g-card .story.journal .sheet h2 { font-size: 1.15rem; color: #5a2a14; margin: 0 0 .5rem; letter-spacing: .02em; }
+.g-card .story.journal .sheet .main { color: #2a1c10; font-size: 1.08rem; line-height: 1.55; margin: 0 0 .6rem; }
+.g-card .story.journal .sheet .hook { font-size: .98rem; color: #4a2a18; font-style: italic; transform: rotate(.5deg); }
+.g-card .story.journal .sheet .aside { font-family: system-ui, sans-serif; font-size: .78rem; color: #6a4a30; }
+.story.wall .sheet { color: #ede0c8; font-family: "Segoe Print", "Comic Sans MS", cursive; text-transform: uppercase; letter-spacing: .06em;
+  background: radial-gradient(circle at 30% 30%, #6a5a4c, transparent 60%), radial-gradient(circle at 75% 70%, #4a3e34, transparent 55%), repeating-linear-gradient(115deg, rgba(0,0,0,.08) 0 3px, transparent 3px 9px), #554638;
+  border-radius: 14px 30px 18px 26px; box-shadow: inset 0 0 40px rgba(0,0,0,.6), 0 8px 24px rgba(0,0,0,.5); }
+.g-card .story.wall .sheet h2 { font-size: .85rem; color: #c8b89a; text-transform: none; letter-spacing: .02em; font-family: system-ui, sans-serif; }
+.g-card .story.wall .sheet .main { color: #ede0c8; font-size: 1.35rem; line-height: 1.35; text-shadow: 1px 1px 0 rgba(0,0,0,.7), -1px -1px 0 rgba(255,240,210,.15); transform: rotate(-1deg); }
+.g-card .story.wall .sheet .hook { font-size: .9rem; text-transform: none; font-style: italic; color: #d8c8a8; }
+.g-card .story.wall .sheet .aside { font-family: system-ui, sans-serif; text-transform: none; font-size: .78rem; color: #c0ae90; letter-spacing: 0; }
+
+/* ---- THE HOT VANITY SHOP */
+.g-card .vanity { position: relative; overflow: hidden; }
+.g-card .vanity h2 { text-align: center; font-size: 1.7rem; letter-spacing: .06em; background: linear-gradient(90deg, #ff6a20, #ffd040, #ff40a0, #ff6a20); background-size: 300% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: hotshop 4s linear infinite; text-shadow: none; filter: drop-shadow(0 0 8px rgba(255, 120, 40, .55)); }
+@keyframes hotshop { to { background-position: 300% 0; } }
+.g-card .vanity .steam { position: absolute; left: 0; right: 0; top: 0; height: 120px; pointer-events: none; }
+.g-card .vanity .steam i { position: absolute; bottom: 0; left: calc(var(--k) * 11% + 3%); width: 34px; height: 34px; border-radius: 50%; background: radial-gradient(rgba(255, 255, 255, .28), rgba(255, 255, 255, 0) 70%); animation: steam 3.2s ease-out infinite; animation-delay: calc(var(--k) * -.37s); }
+@keyframes steam { 0% { transform: translateY(40px) scale(.6); opacity: 0; } 30% { opacity: 1; } 100% { transform: translateY(-80px) scale(2.2); opacity: 0; } }
+.g-card .vanity.reveal p.big { font-size: 1.1rem; text-align: center; }
+.g-card .vanity .style { color: #ffb040; font-weight: 700; }
+.g-card .vanity .sealed { margin-left: .6rem; font-size: .8rem; }
+.g-card .vanity .vtop { display: flex; gap: 1rem; align-items: center; }
+.g-card .vanity .vprev { width: 150px; height: 150px; border-radius: 14px; background: radial-gradient(#3a2a40, #140c18); box-shadow: 0 0 22px rgba(255, 120, 60, .35) inset; flex: none; }
+.g-card .vanity .item.vit.owned { border-color: rgba(255, 180, 60, .7); }
+.g-card .vanity .item.vit.legend { background: linear-gradient(135deg, rgba(255, 212, 90, .16), rgba(255, 60, 160, .12)); box-shadow: 0 0 14px rgba(255, 200, 80, .2) inset; }
+.g-card .vanity .item .sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: middle; border: 1px solid rgba(255, 255, 255, .5); }
+.g-card .vanity button.on { background: #ff8a30; color: #1a0c04; }
+.g-card button.hotshop { background: linear-gradient(90deg, #ff5a20, #ff40a0); color: #fff; font-weight: 700; box-shadow: 0 0 12px rgba(255, 90, 40, .6); }
+.g-card .godtier { margin-top: 1rem; padding: .7rem; border-radius: 12px; border: 1px solid #ffd84a; background: linear-gradient(135deg, rgba(255, 216, 74, .15), rgba(120, 60, 255, .12)); }
+.g-card .godtier h3 { color: #ffd84a; text-align: center; }
+.g-card .vanity .godtier button.on { background: #1a1020; color: #ffd84a; border: 2px solid #ffd84a; box-shadow: 0 0 10px rgba(255, 216, 74, .5); }
+.gname.gold, .godline.gold { background: linear-gradient(90deg, #b8860b, #ffd84a, #fffbe0, #ffd84a, #b8860b); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: hotshop 2.5s linear infinite; font-weight: 800; }
+.gname.rainbow, .godline.rainbow { background: linear-gradient(90deg, #ff4040, #ffb040, #ffff40, #40ff60, #40c0ff, #a060ff, #ff40c0, #ff4040); background-size: 300% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: hotshop 3s linear infinite; font-weight: 800; }
+.g-credits .roll .godline { font-size: 1.3rem; text-shadow: none; filter: drop-shadow(0 0 6px rgba(255, 216, 74, .7)); }

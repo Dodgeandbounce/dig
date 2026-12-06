@@ -27,6 +27,9 @@ import { buySecret, secretWorldTick, sec, missileSecrets } from './secrets.js';
 import { waterMax, placeHose, updateMilk, dropHose } from './water.js';
 import { hazardTick, leakTick, HELP, HELP_TASKS } from './hazards.js';
 import { startSquid, squidTick, hurtSquid, squidLetsGo } from './squid.js';
+import { JOE_PAGES, BROTHER_PAGES, LEADS } from './story.js';
+import { cleanLook, allMaxed } from '../vanity.js';
+import { partyLayout, allyLayout, setupParty, partyTick, endParty, maybeHail, allyShipTick, allyBoard } from './party.js';
 import { CUBES, MON_STATS, MON_STAT_MAX, monRec, monTrainCost } from './monsters.js';
 
 const START_LAYOUT = [
@@ -157,10 +160,10 @@ export class Game {
   /** The enemy ship that matters most right now (docked and still fighting, else any). */
   get enemyShip() {
     const l = this.enemyShips; if (!l?.length) return null;
-    return l.find((s) => s.docked && !s.done) || l.find((s) => !s.done && !s.gone) || l.find((s) => !s.gone) || null;
+    return l.find((s) => s.docked && !s.done && !s.friendly) || l.find((s) => !s.done && !s.gone && !s.friendly) || l.find((s) => !s.gone && !s.friendly) || l.find((s) => !s.gone) || null;
   }
   /** Enemy ships that are docked and still in the fight. */
-  get fightingShips() { return (this.enemyShips || []).filter((s) => s.docked && !s.done); }
+  get fightingShips() { return (this.enemyShips || []).filter((s) => s.docked && !s.done && !s.friendly); }
   get depthKm() { return Math.round(((this.level - 1) + (this.phase === 'descent' ? Math.min(1, this.descent.progress) : (this.levelDone || this.phase === 'route') ? 1 : 0)) * (this.kmPerLevel || KM_PER_LEVEL)); }
 
   // -------------------------------------------------------------------------
@@ -577,6 +580,8 @@ export class Game {
       if (d.owner === 'us' && !d.blast && this.mobs.some((m) => m.alive && m.hacker && Math.abs(m.x - cx) < 46 && Math.abs(m.y - cy) < 46)) {
         if (d.sealed || d.hold === 'closed') { d.sealed = false; d.hold = null; this.grid.version++; this.fx({ t: 'text', x: cx, y: cy - 16, text: 'HACKED', color: '#60ff90' }); }
         want = 1;
+      } else if (d.owner === 'them' && d.friendly) {
+        for (const c of this.crew) if (c.alive && Math.abs(c.x - cx) < 78 && Math.abs(c.y - cy) < 78) { want = 1; break; }
       } else if (d.owner === 'them') {
         // their doors open for them; we have to smash through. Armoured vault doors never open: C4 only.
         if (!d.armored) for (const m of this.mobs) if (m.alive && m.team === 'enemy' && Math.abs(m.x - cx) < 46 && Math.abs(m.y - cy) < 46) { want = 1; break; }
@@ -749,7 +754,7 @@ export class Game {
     }
     // early warnings: it was easy at first...
     for (const w of EARLY_WARNINGS) if (w.level === this.level) {
-      if (w.lines) this.story({ title: w.title, lines: w.lines, kind: 'note' });
+      if (w.lines) { this.story({ title: w.title, lines: w.lines, kind: 'note', style: 'wall' }); this.scrawl(w.lines[0].replace(/"/g, '')); }
       else this.log('story', w.log);
     }
     if (this.mix.solo) this.log('alert', '⚠ Enemy mix: 100%. Just one. Something very big is digging toward us.');
@@ -787,6 +792,7 @@ export class Game {
       used.add(t); add(t);
     }
     if (!nodes.some((x) => x.type === 'ship' || x.type === 'nest')) nodes[nodes.length - 1] = { type: 'ship', ...NODE_TYPES.ship };
+    if (this.lead && LEADS[this.lead]) nodes.unshift({ type: 'lead', ...NODE_TYPES.lead, ...LEADS[this.lead], leadId: this.lead });
     // and (from layer 3) a raid or two: a ship out of our league, rated by how much trouble it is and what's aboard
     if (L >= 3) {
       const diffs = this.rng.shuffle([1, 2, 3, 4, 5]).slice(0, this.rng.chance(0.5) ? 2 : 1).sort((a, b) => a - b);
@@ -799,13 +805,14 @@ export class Game {
   arrive(node) {
     this.levelDone = true;
     this.fx({ t: 'arrive', node: node.boss ? 'boss' : node.rescue ? 'rescue' : node.derelict ? 'derelict' : node.type, name: node.name, diff: node.diff || 0, icon: node.icon });
-    if (!node.boss && !node.rescue && !node.derelict) this.maybeNote(node);
+    if (!node.boss && !node.rescue && !node.derelict && node.type !== 'lead') this.maybeNote(node);
     if (node.boss) return this.startEncounter('boss');
     if (node.rescue) return this.startEncounter('pod');
     if (node.derelict) return this.startEncounter('derelict');
     switch (node.type) {
       case 'ship': return this.startEncounter('ship');
       case 'raid': return this.startEncounter('ship', { raid: node.diff || 1 });
+      case 'lead': return this.startLead(node.leadId);
       case 'nest': return this.startEncounter('nest');
       case 'discovery': return this.startDiscovery();
       default: return this.startPort(node.type);
@@ -815,19 +822,32 @@ export class Game {
   /** Joe's notes (or, on the brother path, his journal pages) turn up at whatever stop you picked. */
   maybeNote(node) {
     const brother = this.path === 'brother';
-    const left = brother ? this.brotherIdx < BROTHER_NOTES.length : this.noteIdx < JOE_NOTES.length;
+    this.pageIdx ??= 0; this.bPageIdx ??= 0;
+    const left = brother ? this.brotherIdx < BROTHER_NOTES.length || this.bPageIdx < BROTHER_PAGES.length
+      : this.noteIdx < JOE_NOTES.length || this.pageIdx < JOE_PAGES.length;
     if (!left) return;
+    // (Joe turns up a lot more now: most stops, and never more than a couple without him)
     const gap = this.level - this.lastNoteLevel;
-    if (gap < 2 || !(gap >= 5 || this.rng.chance(0.3))) return;
+    if (gap < 1 || !(gap >= 3 || this.rng.chance(0.55))) return;
     this.lastNoteLevel = this.level;
-    const where = { ship: "stuffed in a dead boarder's pocket", nest: 'scratched into the wall of the nest', port: 'pinned up at the dock', city: 'tucked under a bar stool in the city', fuel: 'taped to a fuel pump', repair: 'wedged in a toolbox at the repair dock' }[node.type] || 'in the dirt';
+    const where = { ship: "stuffed in a dead boarder's pocket", nest: 'scratched into the wall of the nest', port: 'pinned up at the dock', city: 'tucked under a bar stool in the city', fuel: 'taped to a fuel pump', repair: 'wedged in a toolbox at the repair dock', raid: "nailed up on their bridge" }[node.type] || 'in the dirt';
     if (brother) {
-      this.story({ title: "A page from Joe's journal", lines: [BROTHER_NOTES[this.brotherIdx++], `(found ${where})`], kind: 'note', joe: true });
+      const text = this.brotherIdx < BROTHER_NOTES.length ? BROTHER_NOTES[this.brotherIdx++] : BROTHER_PAGES[this.bPageIdx++];
+      this.story({ title: "A page from Joe's journal", lines: [text, `(found ${where})`, this.rng.pick(MORE_HOOKS)], kind: 'note', joe: true, style: 'journal' });
       return;
     }
-    const n = JOE_NOTES[this.noteIdx++];
+    // the old notes first, then the new pages (some scratched into the rock, some pointing somewhere)
+    const n = this.noteIdx < JOE_NOTES.length ? JOE_NOTES[this.noteIdx++] : JOE_PAGES[this.pageIdx++];
     this.applyReward(n.reward);
-    this.story({ title: 'A note from Joe', lines: [n.text, `(found ${where}) ${n.rewardText}`], kind: 'note', joe: true });
+    const style = n.style || (node.type === 'nest' ? 'wall' : 'journal');
+    if (style === 'wall') this.scrawl(n.text);
+    const lines = [n.text, n.hook || this.rng.pick(MORE_HOOKS), `(${style === 'wall' ? 'scratched into the rock' : `found ${where}`}) ${n.rewardText}`];
+    if (n.lead && LEADS[n.lead]) {
+      this.story({ title: style === 'wall' ? 'Scratched into the wall' : "A page from Joe's journal", lines: [...lines, `It points somewhere: ${LEADS[n.lead].name}. Follow it? (It'll be a stop at the next fork.)`], kind: 'lead', joe: true, style, lead: n.lead,
+        choices: [{ id: 'follow', label: `Follow it: ${LEADS[n.lead].name}` }, { id: 'skip', label: 'Not now' }] });
+      return;
+    }
+    this.story({ title: style === 'wall' ? 'Scratched into the wall' : "A page from Joe's journal", lines, kind: 'note', joe: true, style });
   }
 
   afterFightRecruit() {
@@ -864,6 +884,40 @@ export class Game {
       after: this.rng.chance(0.35 + this.tier * 0.1) ? 'ambush' : 'aftermath' });
   }
 
+  /** Following one of Joe's leads: what's there (and, often, more of Joe). */
+  startLead(id) {
+    this.lead = null;
+    this.setPhase('discovery');
+    const L = LEADS[id]; const t = this.tier;
+    let lines = [], after = 'aftermath', style = 'journal';
+    if (id === 'cache') {
+      this.gotGold(null, 2 + (t >= 2 ? 1 : 0)); this.ship.scrap += 40 + 15 * t;
+      lines = ['Under a drill bit (not the crooked one: Joe warned you about that one), a crate wrapped in his old jacket.', 'Gold bars, scrap, and a note pinned to the jacket:', '"If you found this, you can read a gravy map. I\'m proud of you. Keep the jacket. It\'s too small for me now, which is a joke, because I\'m starving."'];
+    } else if (id === 'humming') {
+      style = 'wall'; after = 'ambush';
+      this.findGun(null, rollGun(this.rng, t + 3));
+      lines = ['The cave hums. The walls are covered in the same three words, over and over: GO DEEPER, ZAP.', 'There\'s a gun in the middle of the floor, polished, waiting. You take it. The humming stops.', 'Then the walls start moving.'];
+      this.scrawl('GO DEEPER, ZAP. GO DEEPER, ZAP. GO DEEPER');
+    } else if (id === 'camp') {
+      for (const c of this.crew) { c.hp = c.maxHp; c.wallet += 50 + 20 * t; addBuff(c, { regen: 1.5, speed: 0.1 }, 90, 'camp'); }
+      for (const k of ['grub', 'shroom', 'fish', 'spice']) this.ship.food[k] = (this.ship.food[k] || 0) + 2;
+      lines = ["Joe's old camp. The kettle is still warm. Somebody left stew on the stove, a pile of supplies, and a sign: 'FOR WHOEVER'.", 'Everyone eats, sleeps an hour, and feels human again. (Fox again.)', 'Under the bunk: the start of another page...'];
+    } else {
+      this.ship.up.bubble = Math.min(SHIP_UP_MAX, this.ship.up.bubble + 1); this.recalcShip();
+      lines = ['The radio is counting backwards. 12. 11. 10. Then, in Joe\'s voice, tired and crackly:', '"Zap. If you can hear this, don\'t come to the bright tunnel. Or come. I don\'t know. I\'m bad at advice. Just bring the good wrench."', 'You turn it off. Someone tuned the ship\'s bubble generator to it while you listened. (Bubble defense upgraded.)'];
+    }
+    this.story({ title: L?.name || "Joe's lead", lines: [...lines, this.rng.pick(MORE_HOOKS)], kind: 'note', joe: true, style, after });
+    // and more often than not, a page of his is here too
+    if (this.rng.chance(0.6)) { this.lastNoteLevel = -99; this.maybeNote({ type: 'lead' }); }
+  }
+  /** A message scratched into the tunnel wall, just outside the hull: it's there in the dirt to see. */
+  scrawl(text) {
+    const B = this.box; if (!B) return;
+    const top = this.rng.chance(0.5);
+    const x = (B.x0 + 4 + this.rng() * (B.x1 - B.x0 - 8)) * TILE, y = top ? (B.y0 - 2.2) * TILE : (B.y1 + 3.2) * TILE;
+    this.objs = this.objs.filter((o) => o.kind !== 'scrawl' || this.objs.filter((q) => q.kind === 'scrawl').indexOf(o) > 1);   // (keep the last few)
+    this.objs.push({ id: uid(), kind: 'scrawl', text: String(text).slice(0, 90), x, y, a: this.rng.range(-0.06, 0.06), at: this.time });
+  }
   applyReward(r) {
     const s = this.ship;
     if (r.scrap) s.scrap += r.scrap;
@@ -1080,7 +1134,9 @@ export class Game {
       if (noHumans) this.sealDoors(true);
       return;
     }
-    if (noHumans && kind !== 'derelict' && kind !== 'pod') this.sealDoors(true);
+    if (noHumans && kind !== 'derelict' && kind !== 'pod' && kind !== 'party') this.sealDoors(true);
+    if (kind === 'party') this.log('loot', `🎉 ${this.enemyShips[0]?.name || 'A ship'} pulls up alongside, music blasting. Friendlies! They're docking for a party.`);
+    if (kind === 'ship' && !opts.swarm) maybeHail(this, opts);
     if (kind === 'ship') {
       const first = this.enemyShips[0];
       const m = this.enemyShips.length;
@@ -1146,7 +1202,7 @@ export class Game {
       gunT: this.rng.range(0, 2), gunPeriod: layout.gunPeriod, gunDmg: layout.gunDmg, missileT: 0, missilePeriod: layout.missilePeriod, missileDmg: layout.missileDmg,
       crewLeft: layout.boarders, spawnT: 2, wave: layout.wave, done: false, stolen: 0, surrendered: false, inbound: [],
       guns: (layout.guns || []).map((id) => ({ id, t: this.rng.range(0, 3), on: true })), rerouteT: 0,
-      theme: layout.theme || null, flag: layout.flag || makeFlag(this.rng), spec: layout.spec || null,
+      theme: layout.theme || null, flag: layout.flag || makeFlag(this.rng), spec: layout.spec || null, friendly: !!(layout.party || layout.ally),
       plasma: layout.plasma || 0, plasmaMax: layout.plasma || 0,
     };
     this.enemyShips.push(es);
@@ -1225,7 +1281,7 @@ export class Game {
     // once there's an agent with C4 aboard, their ships start keeping a vault behind armoured doors that
     // only C4 can open. The loot inside is heavy: the chameleon can vent in and out, but can't carry it.
     const agentAboard = this.crew.some((c) => c.cls === 'agent');
-    if (kind === 'ship' && !layout.solo && !layout.swarm && (layout.vault || agentAboard ? this.rng.chance(0.4 + 0.12 * tier) : tier >= 1 && this.rng.chance(0.2 + 0.08 * tier))) {
+    if (kind === 'ship' && !layout.solo && !layout.swarm && !layout.ally && (layout.vault || agentAboard ? this.rng.chance(0.4 + 0.12 * tier) : tier >= 1 && this.rng.chance(0.2 + 0.08 * tier))) {
       const cand = rooms.filter((r) => !r.thin && r !== airRoom && !['bridge', 'weapons', 'engine', 'shield', 'display'].includes(r.type));
       const v = cand.length ? this.rng.pick(cand) : null;
       if (v) {
@@ -1276,12 +1332,14 @@ export class Game {
         if (walker) this.log('alert', '☠ THE LEVIATHAN is climbing out of its hive. It is walking straight at us. Through the walls.');
       }
     }
-    if (kind === 'ship' && !layout.solo && !layout.swarm) this.crewEnemyShip(es, rooms);
+    if (kind === 'ship' && !layout.solo && !layout.swarm && !es.friendly) this.crewEnemyShip(es, rooms);
+    if (kind === 'party') setupParty(this, es, rooms);
+    if (layout.ally) allyBoard(this, es);
     if (this.crew.some((c) => c.cls === 'chameleon')) this.addVents(rooms, 'them');
     this.air = buildAir(this, this.rng, false);   // the docking stirs up the air (and it reaches into their ship now)
     if (kind === 'ship') {
       if (es.theme) { this.log('alert', `🏴 A ship out of ${THEME_BY_ID[es.theme].game}: ${es.name}! Their flag hangs in their display room (tear it down for scrap).`); this.fx({ t: 'themedock', theme: es.theme, x: (dockX + .5) * TILE, y: (dockY + .5) * TILE }); }
-      this.log('alert', `☠ ${es.name} has docked and blown a hole in our hull!`);
+      if (!es.friendly) this.log('alert', `☠ ${es.name} has docked and blown a hole in our hull!`);
       const talkers = this.rng.shuffle(this.crew.filter((c) => c.alive)).slice(0, 2);
       for (const c of talkers) quip(this, c, 'dock', true);
     }
@@ -1550,6 +1608,12 @@ export class Game {
     this.fx({ t: 'flag', x: c.x, y: c.y, crew: c.id });
     this.fx({ t: 'text', x: c.x, y: c.y - 30, text: "🏴 ENEMY FLAG'S STOLEN!", color: '#ffd84a' });
   }
+  /** Every class star and every secret star maxed: a door nobody knew was there swings open. */
+  checkVanity(c) {
+    if (!c?.human || c.vanityShown || !allMaxed(c)) return;
+    c.vanityShown = true;
+    this.fx({ t: 'vanityUnlock', crew: c.id, cls: c.cls, x: c.x, y: c.y });
+  }
   /** Gold bars come aboard: worth a fortune, and every thief in the dirt hears about it. */
   gotGold(c, bars, obj) {
     const s = this.ship;
@@ -1656,6 +1720,7 @@ function enemyLayout(kind, tier, rng, ourName, k = 0, level = 1) {
   const prefix = ['The', 'Old', 'Big', 'Mean', 'Rusty', 'Black', 'Grim', 'Mad'][rng.int(0, 7)];
   const noun = ['Gnasher', 'Burrower', 'Mole King', 'Grinder', 'Tunnel Rat', 'Dirt Shark', 'Rockjaw', 'Gravedigger', 'Wormhole', 'Excavator', 'Skullbore', 'Mudlark'][rng.int(0, 11)];
   if (kind === 'pod') return { name: "Joe's Pod", rooms: [{ type: 'pod', name: "Joe's Pod", c: 0, r: 0, hp: 200 }], hull: 9999, bubble: 0, gunPeriod: 999, gunDmg: 0, missilePeriod: 999, missileDmg: 0, boarders: 0, wave: 0 };
+  if (kind === 'party') return partyLayout(rng);
   if (kind === 'derelict') return { name: "Joe's Ship (derelict)", rooms: [{ type: 'quarters', c: 0, r: 0 }, { type: 'bridge', c: 1, r: 0 }, { type: 'engine', c: 2, r: 0 }], airlock: 1, hull: 9999, bubble: 0, gunPeriod: 999, gunDmg: 0, missilePeriod: 999, missileDmg: 0, boarders: 0, wave: 0 };
   if (kind === 'boss') {
     return { name: 'The Leviathan\'s Hive', airlock: 1,
@@ -1815,7 +1880,7 @@ function extrasTick(g, dt) {
   // temporary allies (the friendly moles) go home after a while
   for (const m of g.mobs) if (m.alive && m.lifeT != null) { m.lifeT -= dt; if (m.lifeT <= 0) { m.alive = false; g.fx({ t: 'poof', x: m.x, y: m.y }); } }
   // the trader hangs around for a minute
-  if (g.trader) { g.trader.t -= dt; if (g.trader.t <= 0 || (g.phase !== 'descent' && !(g.trader.gold && g.phase === 'encounter'))) { g.log('ship', 'The trader unhooks and digs off. "Pleasure doing business, foxes!"'); g.trader = null; } }
+  if (g.trader) { g.trader.t -= dt; if (g.trader.t <= 0 || (g.phase !== 'descent' && !((g.trader.gold || g.trader.party) && g.phase === 'encounter'))) { g.log('ship', 'The trader unhooks and digs off. "Pleasure doing business, foxes!"'); g.trader = null; } }
   // the virus: every few seconds each one screams and splits in two. If they fill a room, the room is gone.
   const viruses = g.mobs.filter((m) => m.alive && m.event === 'virus');
   if (viruses.length) {
@@ -2021,6 +2086,7 @@ function randomEvent(g) {
     case 'rocks': eventSpawn(g, 'rockmon', n(2, 0.7)); break;
     case 'tentacles': eventSpawn(g, 'tentacle', n(3, 1)); break;
     case 'squid': startSquid(g); break;
+    case 'party': g.resume = g.descent; g.startEncounter('party'); break;
     case 'worms': eventSpawn(g, 'burrower', n(1, 0.5)); break;
   }
 }
@@ -2248,6 +2314,8 @@ function encounterTick(g, dt) {
     if (es.gone) continue;
     if (!es.docked) { es.approachT -= dt; if (es.approachT <= 0) g.dockShip(es); continue; }
     if (es.detachT !== undefined) { es.detachT -= dt; if (es.detachT <= 0) { g.detachShip(es); continue; } }
+    if (es.kind === 'party') { partyTick(g, es, dt); continue; }
+    if (es.friendly) { allyShipTick(g, es, dt); continue; }
     if (es.kind === 'derelict') {
       const journal = g.objs.find((o) => o.kind === 'journal');
       if (journal && !journal.read) {
@@ -2265,8 +2333,8 @@ function encounterTick(g, dt) {
   else s.missileTarget = null;
 
   // all of them beaten (or gone) and nobody left aboard: victory
-  if (ships.every((x) => x.kind === 'derelict' || x.kind === 'pod') || g.boss?.alive) return;
-  const pending = ships.some((x) => !x.done && !x.gone);
+  if (ships.every((x) => x.kind === 'derelict' || x.kind === 'pod' || x.kind === 'party') || g.boss?.alive) return;
+  const pending = ships.some((x) => !x.done && !x.gone && !x.friendly);
   if (pending) return;
   if (g.mobs.some((m) => m.alive && m.hoarder && m.team === 'enemy')) return;   // nobody goes home while the Ship-Eater is alive
   const aboard = g.mobs.filter((m) => m.alive && m.team === 'enemy' && onOurs(g, m));
@@ -2534,8 +2602,8 @@ Game.prototype.endEncounter = function (win) {
   if (!this.weFled) for (const es of ships) if (es.kind === 'ship' && (es.surrendered || es.destroyed) && this.rng.chance(0.3 + 0.05 * tier)) this.findGun(null);
   for (const c of this.crew) if (c.alive && !this.weFled) gainXp(this, c, 10 + tier * 3);
   // every ship beaten pays; surrendered ones pay more, ones that got away less
-  let mul = ships.length ? 0 : 1;
-  for (const es of ships) mul += es.kind === 'derelict' || es.kind === 'pod' ? 0.6 : es.surrendered ? 1.5 : es.fled ? 0.5 : 1;
+  let mul = ships.some((x) => !x.friendly) ? 0 : 1;
+  for (const es of ships) if (!es.friendly) mul += es.kind === 'derelict' || es.kind === 'pod' ? 0.6 : es.surrendered ? 1.5 : es.fled ? 0.5 : 1;
   // a raid pays far more (and the bigger ones carry something really good)
   if (!this.weFled) for (const es of ships) if (es.raid && (es.surrendered || es.destroyed)) {
     mul += 0.6 * es.raid;
@@ -2637,6 +2705,7 @@ const COMMANDS = {
   storyOk(g, c, cmd) {
     const s = g.storyOpen; if (!s) return;
     if (!c.human && g.crew.some((x) => x.human)) return;   // (the bots don't get a say in the story while players are aboard)
+    if (s.kind === 'hail') { const boss = g.skipper; if (boss?.human && c !== boss) return; resolveStory(g, cmd.choice); return; }
     const humans = g.crew.filter((x) => x.human);
     if (humans.length <= 1 || !(IMPORTANT_STORY.has(s.kind) || s.joe)) { resolveStory(g, cmd.choice); return; }
     s.votes ||= {};
@@ -2648,7 +2717,9 @@ const COMMANDS = {
     if (humans.every((x) => s.votes[x.id] != null)) resolveStory(g, storyWinner(g));
   },
 };
-const IMPORTANT_STORY = new Set(['distress', 'choice', 'journal']);
+const IMPORTANT_STORY = new Set(['distress', 'choice', 'journal', 'lead']);
+/** Always a call for more: how a find of Joe's ends. */
+const MORE_HOOKS = ['The page is torn off mid-word. The rest must be further down.', 'There\'s more, scratched on the back, but the dirt has eaten it. Keep digging.', 'An arrow, pointing down. Of course it\'s pointing down.', 'The last line just says: "next page: the one with the coffee stain".', 'P.S. on the edge, tiny: "don\'t stop now".', 'Something is stuck to the back: half of another page. The other half is somewhere deeper.'];
 /** The choice that won a story vote: most votes, ties to the pilot's pick, then the first vote. */
 function storyWinner(g) {
   const s = g.storyOpen; if (!s?.votes) return undefined;
@@ -2666,6 +2737,21 @@ function resolveStory(g, choice) {
   const cmd = { choice };
   const s = g.storyOpen; if (!s) return;
   {
+    if (s.kind === 'hail') {
+      g.nextStory();
+      if (cmd.choice !== 'yes') { g.log('ship', `📡 We wave ${s.hailName} off. We'll handle this ourselves.`); return; }
+      const base = enemyLayout('ship', g.tier, g.rng, g.ship.name, 0, g.level);
+      const layout = allyLayout(base, g.rng); layout.name = s.hailName;
+      const es = g.planEnemyShip(layout, 'ship', 5);
+      if (es) { es.friendly = true; g.log('ship', `📡 ${s.hailName}: "Coming alongside! Keep them busy!"`); }
+      return;
+    }
+    if (s.kind === 'lead') {
+      g.nextStory();
+      if (cmd.choice === 'follow') { g.lead = s.lead; g.log('story', `✕ We'll follow Joe's lead: ${LEADS[s.lead]?.name}. It'll be a stop at the next fork.`); }
+      else g.log('story', "We fold Joe's page into the logbook. Maybe later.");
+      return;
+    }
     if (s.kind === 'distress') {
       g.nextStory();
       if (cmd.choice !== 'help') { g.log('ship', 'We leave the beacon behind. "Do I go?" fades into the dirt.'); return; }
@@ -2980,7 +3066,9 @@ const COMMANDS2 = {
     g.fx({ t: 'text', x: c.x, y: c.y - 20, text: `+${n} water`, color: '#80c8ff' });
   },
   /** A star in one of the class's secret upgrades (the menu opens once every class star is maxed). */
-  secretUpgrade(g, c, cmd) { const err = buySecret(g, c, cmd.id); if (err) return { error: err }; },
+  secretUpgrade(g, c, cmd) { const err = buySecret(g, c, cmd.id); if (err) return { error: err }; g.checkVanity(c); },
+  /** What you're wearing (from your account's vanity shop: the server checks it's really yours). */
+  setLook(g, c, cmd) { c.look = cleanLook(cmd.look, c.cls); },
   buyMissile(g, c, cmd, s) { if (g.phase === 'port' && c.wallet >= 25 && s.missiles < s.missilesMax) { c.wallet -= 25; s.missiles++; } },
   buyScrap(g, c, cmd, s) { if (g.phase === 'port' && c.wallet >= 20) { c.wallet -= 20; s.scrap += 25; } },
   /** The chef's market: a whole cart of ingredients in one go ({ items: { egg: 2, ... } }). */
@@ -3048,6 +3136,7 @@ const COMMANDS2 = {
     if ((c.xp || 0) < cost) return;
     c.xp -= cost; c.upgrades[k]++; c.starHint = false;
     recalcCrewHp(c);
+    g.checkVanity(c);
     g.recalcShip();
     g.fx({ t: 'text', x: c.x, y: c.y - 24, text: `★ ${CLASS_UPGRADES[c.cls][k][0]} ${c.upgrades[k]}`, color: '#7cc8ff' });
   },
@@ -3182,6 +3271,8 @@ const COMMANDS2 = {
   /** The Slot Machine plays itself for real: bet, pull, and stop each reel. */
   slotsPull(g, c, cmd) { slotsStart(g, c, cmd.bet | 0); },
   slotsStop(g, c, cmd) { slotsStop(g, c, Number.isInteger(cmd.i) ? cmd.i : undefined, +cmd.at); },
+  /** The pilot (or captain) calls it a night at a party ship. */
+  leaveParty(g, c) { const es = g.enemyShips.find((s) => s.kind === 'party' && !s.done); if (!es) return; const boss = g.skipper; if (boss?.human && c !== boss) return { error: 'Only the pilot calls it a night' }; endParty(g, es); },
   /** Trainer: the HUD's recall button (same as R). */
   recallAll(g, c) { if (c.cls === 'trainer') ABILITY_RECALL(g, c); },
   /** HELP! Swamped: for a while everyone else gets your powers (B uses your Q; engineers' and janitors' speed rubs off). */

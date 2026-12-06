@@ -15,6 +15,8 @@ import { themeSound, themeMusic } from './themes.js';
 import { tutorialSteps } from '../shared/sim/tutorial.js';
 import { roomCenter } from '../shared/sim/grid.js';
 import { drawCrew } from './sprites.js';
+import { vanity } from './vanity-store.js';
+import { lookFor } from '../shared/vanity.js';
 
 const STEP = 1 / 30;
 const INPUT_MS = 50;
@@ -351,11 +353,12 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
     cmd: (c) => session.cmd(c),
     chat: (text) => session.chat?.(text),
     sfx, getVolumes, setVolume,
-    online, isHost,
+    online, isHost, vanity,
     ui: (what, act) => {
       if (what === 'upgrades') ui.openModal('upgrades');
       if (what === 'crew') ui.openModal('crew');
       if (what === 'help') ui.openModal('help');
+      if (what === 'vanity') ui.openModal('vanity', {});
       if (what === 'mute') ui.toast(toggleMute() ? 'Sound off' : 'Sound on');
       if (what === 'target') ui.panelTarget(act.target);
       if (what === 'release') { session.cmd({ t: 'release', type: act.type }); setTimeout(() => ui.render(true), 150); }
@@ -368,10 +371,12 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
       // solo runs go on the shared leaderboard too (online runs are recorded by the server)
       const key = `${game.seed}|${game.ship.name}`;
       if (!online && submit && submitted !== key) { submitted = key; try { submit(runSummary(game, { solo: true, playerName: game.player?.name })); } catch {} }
+      // a finished solo run pays Style into the account (online runs are paid by the server)
+      if (!online && !game.tutorial && styled !== key) { styled = key; vanity.run(key, score, game.phase === 'ending'); }
       return saveScore(game, score);
     },
   });
-  let submitted = null;
+  let submitted = null, styled = null, lookKey = null;
   const renderer = createRenderer(ui.canvas);
 
   // ---- input
@@ -381,7 +386,7 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
   // a menu that pauses the game (solo: Esc, help, upgrades, crew) blocks the controls: there's nothing to defend
   // against. Any other menu (a station, the port, a vote, the trader...) stays open while you move, shoot and
   // use abilities: click past it onto the game to fight.
-  const PAUSING = ['help', 'pause', 'upgrades', 'crew'];
+  const PAUSING = ['help', 'pause', 'upgrades', 'crew', 'vanity'];
   const blocking = () => ui.isOpen() && !online && PAUSING.includes(ui.kind());
   let clankT = 0;
   /** Trying to fight while a menu is in the way: a clank, and a reminder. */
@@ -398,7 +403,7 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
     if (down && !e.repeat) {
       if (k === 'Escape') {
         if (view.pilot) { session.cmd({ t: 'helm', on: false }); return; }
-        if (ui.isOpen()) { if (['panel', 'upgrades', 'help', 'pause', 'crew', 'port'].includes(ui.kind())) { ui.closeModal(); session.setPaused(false); } }
+        if (ui.isOpen()) { if (['panel', 'upgrades', 'help', 'pause', 'crew', 'port', 'vanity'].includes(ui.kind())) { ui.closeModal(); session.setPaused(false); } }
         else if (me.cls === 'urchid' && me.ghost != null) session.cmd({ t: 'ghostOff' });   // ghost mode: Esc brings the camera home first
         else { ui.openModal('pause'); session.setPaused(true); }
         e.preventDefault(); return;
@@ -464,7 +469,10 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
     if (!g || !me) { if (online) wait.classList.remove('hidden'); return; }
     wait.classList.add('hidden');
     if (me.id !== lastMeId) { lastMeId = me.id; lastHp = me.hp; }
-    if (!online) g.paused = ['help', 'pause', 'upgrades', 'crew'].includes(ui.kind());
+    if (!online) g.paused = ['help', 'pause', 'upgrades', 'crew', 'vanity'].includes(ui.kind());
+    // wear what the account says (it changes when you switch class, buy, or put something on)
+    const lk = `${me.id}|${me.cls}|${vanity.version()}`;
+    if (lk !== lookKey) { lookKey = lk; session.cmd({ t: 'setLook', look: lookFor(vanity.get(), me.cls) }); }
     view.pilot = me.cls === 'pilot' && me.atHelm && g.phase === 'descent' && me.alive;
     session.step(dt, buildInput());
     const cur = session.game();
@@ -483,7 +491,8 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
     uiT -= dt;
     if (uiT <= 0) { uiT = 0.1; ui.update(cur, me, view); }
     setIntensity(cur.phase === 'encounter' || cur.mobs.some((m) => m.alive && m.team === 'enemy') ? 1 : 0, cur.tier);
-    setJukebox(cur.ship?.jukebox || 0);
+    // a party ship alongside: its disco music plays through our ship too
+    setJukebox((cur.enemyShips || []).some((s) => s.kind === 'party' && s.docked && !s.done) ? 2 : cur.ship?.jukebox || 0);
     themedShipAudio(cur, dt);
     // somebody nearby on the fire hose: the rush of it
     if (cur.crew.some((c) => c.hosing > 0 && Math.hypot(c.x - me.x, c.y - me.y) < 520)) ambient(() => sfx.hose());
@@ -624,6 +633,8 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
       }
       case 'switch': me = session.me() || me; break;
       case 'ending': sfx.victory(); break;
+      // every star and every secret star maxed: the hot vanity shop, which nobody ever mentioned, opens
+      case 'vanityUnlock': if (e.crew === me.id) { const had = vanity.get().classes.includes(e.cls); vanity.unlock(e.cls); sfx.secret?.(); setTimeout(() => sfx.fanfare?.(), 400); if (!had) ui.openModal('vanity', { reveal: e.cls }); } break;
     }
   }
 

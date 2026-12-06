@@ -14,6 +14,8 @@ import { hoseFlow, hoseRange } from '../shared/sim/water.js';
 import { speedFactor } from '../shared/sim/pilot.js';
 import { gunPeriod, ROUTE_AFK } from '../shared/sim/game.js';
 import { drawMob, drawCrew } from './sprites.js';
+import { VANITY, canBuy, isGod, lookFor } from '../shared/vanity.js';
+import { CLASS_ORDER } from '../shared/sim/data.js';
 
 /** "-1548km below Sea Level" */
 export const depthText = (g) => `-${g.depthKm}km below Sea Level`;
@@ -58,7 +60,7 @@ export function createUI(root, api) {
     <div class="g-toast hidden"></div>
     <div class="g-hold hidden"></div>
     <div class="g-credits hidden"></div>
-    <div class="g-actions"><button class="g-ghostoff hidden">👁 Back to my own eyes</button><button class="g-store hidden">⚓ Back to the market</button><button class="g-vote hidden"></button><button class="g-trader hidden"></button><button class="g-mission hidden"></button><button class="g-undock hidden"></button><button class="g-seal hidden"></button><button class="g-flee hidden"></button><button class="g-burn hidden" title="Redline an engine until it bursts: we tear free right now, guaranteed. Costs the engine (and sets it on fire).">🔥 Burn an engine: escape NOW</button></div>
+    <div class="g-actions"><button class="g-ghostoff hidden">👁 Back to my own eyes</button><button class="g-store hidden">⚓ Back to the market</button><button class="g-vote hidden"></button><button class="g-trader hidden"></button><button class="g-party hidden">🎉 Call it a night</button><button class="g-mission hidden"></button><button class="g-undock hidden"></button><button class="g-seal hidden"></button><button class="g-flee hidden"></button><button class="g-burn hidden" title="Redline an engine until it bursts: we tear free right now, guaranteed. Costs the engine (and sets it on fire).">🔥 Burn an engine: escape NOW</button></div>
     <div class="g-spawn hidden"></div>
     <form class="g-chat hidden"><input maxlength="200" placeholder="Say something to the crew… (Enter)"></form>
   `;
@@ -82,6 +84,8 @@ export function createUI(root, api) {
   let starterSeen = false;     // the trainer's starter-pet pick
   let creditsSkipped = false;
   let furnPick = null;         // a Deep City bed/jukebox waiting for its room
+  let vanityTab = null;        // which class's rack the vanity shop is showing
+  let previewOn = false;
   let portLeft = false;       // walked out of the store to roam the ship (the market button brings it back)
 
   // ---- click handling (delegated)
@@ -102,6 +106,8 @@ export function createUI(root, api) {
     if (act.t === 'slotsStop') act.at = gameNow();
     if (act.t === 'slotsPull') act.bet = slotBet;
     if (act.cart) { chefCart[act.cart] = Math.max(0, (chefCart[act.cart] || 0) + act.d); if (!chefCart[act.cart]) delete chefCart[act.cart]; render(true); return; }
+    if (act.v) { vanityAct(act); return; }
+    if (act.vtab) { vanityTab = act.vtab; render(true); return; }
     if (act.cartClear) { chefCart = {}; render(true); return; }
     if (act.cartFill) {
       const g = api.game(), me = api.me(); if (!g || !me) return;
@@ -127,6 +133,7 @@ export function createUI(root, api) {
   $('.g-burn').addEventListener('click', (e) => { e.currentTarget.blur(); api.sfx?.ui(); api.cmd({ t: 'burnEngine' }); });
   $('.g-vote').addEventListener('click', (e) => { e.currentTarget.blur(); api.sfx?.ui(); const g = lastG; if (g?.storyOpen) openModal('story', g.storyOpen); else if (g?.phase === 'route') openModal('route'); });
   $('.g-trader').addEventListener('click', (e) => { e.currentTarget.blur(); api.sfx?.ui(); openModal('trader'); });
+  $('.g-party').addEventListener('click', (e) => { e.currentTarget.blur(); api.sfx?.ui(); api.cmd({ t: 'leaveParty' }); });
   $('.g-mission').addEventListener('click', (e) => { e.currentTarget.blur(); api.sfx?.ui(); openModal('mission'); });
   $('.g-credits').addEventListener('click', (e) => { if (e.target.closest('[data-scores]')) { creditsSkipped = true; openModal('end'); } });
   $('.g-spawn').addEventListener('click', (e) => { const b = e.target.closest('[data-sp]'); if (!b) return; b.blur(); api.sfx?.ui(); api.cmd({ t: 'spawnPick', d: +b.dataset.sp }); });
@@ -242,7 +249,7 @@ export function createUI(root, api) {
     // the fight: our ship's guns on the left under the minimap, every enemy ship on the right
     const ours = $('.g-ours'), duel = $('.g-theirs');
     ours.classList.toggle('nomap', !!view.minimapOff);   // (M hid the minimap: slide up into its spot)
-    const ships = (g.enemyShips || []).filter((x) => !x.gone && x.kind !== 'derelict' && x.kind !== 'pod');
+    const ships = (g.enemyShips || []).filter((x) => !x.gone && x.kind !== 'derelict' && x.kind !== 'pod' && x.kind !== 'party');
     if (g.phase === 'encounter' && ships.length) {
       ours.classList.remove('hidden');
       duel.classList.remove('hidden');
@@ -335,7 +342,9 @@ export function createUI(root, api) {
     // a trader alongside (random event)
     const tr = $('.g-trader');
     tr.classList.toggle('hidden', !g.trader || modalKind === 'trader');
-    if (g.trader) tr.textContent = `🛒 Trader alongside (${Math.ceil(g.trader.t)}s)`;
+    if (g.trader) tr.textContent = g.trader.party ? '🎉 Trade with the party' : `🛒 Trader alongside (${Math.ceil(g.trader.t)}s)`;
+    const party = (g.enemyShips || []).find((s) => s.kind === 'party' && !s.done && s.docked);
+    $('.g-party').classList.toggle('hidden', !party || (g.skipper?.human && g.skipper !== me));
     if (modalKind === 'trader' && !g.trader) closeModal();
     if (!g.storyOpen && !over) {
       if (g.phase === 'route' && modalKind !== 'route' && !voted && modalKind !== 'story') openModal('route');
@@ -369,7 +378,7 @@ export function createUI(root, api) {
     const ghostOn = me?.cls === 'urchid' && me.ghost != null;
     gh.classList.toggle('hidden', !ghostOn);
     if (ghostOn) gh.textContent = `👁 Back to my own eyes (watching ${g.crew.find((c) => c.id === me.ghost)?.name || '?'})`;
-    const docked = g.phase === 'encounter' && (g.enemyShips || []).some((es) => !es.gone);
+    const docked = g.phase === 'encounter' && (g.enemyShips || []).some((es) => !es.gone && es.kind !== 'party');
     seal.classList.toggle('hidden', !docked);
     if (docked) seal.textContent = g.doorsSealed ? '🔓 Unseal doors (L)' : '🔒 Seal all doors (L)';
     const canFlee = docked && me === pilot && g.fightingShips?.some((es) => es.kind === 'ship');
@@ -393,6 +402,8 @@ export function createUI(root, api) {
   function escapeTime(g) { const n = g.rooms.filter((r) => r.owner === 'us' && r.type === 'engine' && r.sys.hp > 0).length; return Math.round(14 / (1 + 0.4 * Math.max(0, n - 1)) * (n ? 1 : 1.6)); }
 
   function encounterLine(g) {
+    const party = (g.enemyShips || []).find((x) => x.kind === 'party' && !x.gone && !x.done);
+    if (party) return `🎉 PARTY ABOARD ${party.name.toUpperCase()}`;
     const ships = (g.enemyShips || []).filter((x) => !x.gone);
     if (g.nest && !ships.length) return 'Creatures burrowing in!';
     if (!ships.length) return 'Encounter';
@@ -615,6 +626,7 @@ export function createUI(root, api) {
       case 'panel': html = panelHtml(g, me, modalData); break;
       case 'upgrades': html = upgradesHtml(g, me); break;
       case 'catalog': html = catalogHtml(g, me); break;
+      case 'vanity': html = vanityHtml(me, modalData || {}); break;
       case 'crew': html = crewHtml(g, me); break;
       case 'pause': html = pauseHtml(g); break;
       case 'help': html = helpHtml(); break;
@@ -656,6 +668,9 @@ export function createUI(root, api) {
       : `<p class="votehint">🗳 Everyone aboard votes on this one. ${left} of ${humans.length} still to vote.${mine != null ? ' You voted: go defend the ship while you wait.' : ''}</p>`;
     const btns = s.choices ? head + s.choices.map((c) => `<button class="${mine === c.id ? 'voted' : ''}" ${mine != null ? 'disabled' : ''} data-act='${JSON.stringify({ t: 'storyOk', choice: c.id })}'>${esc(c.label)}${voting && count(c.id) ? ` · ${count(c.id)}` : ''}</button>`).join('')
       : voting ? head + `<button ${mine != null ? 'disabled' : ''} data-act='{"t":"storyOk"}'>${mine != null ? 'Waiting for the others…' : s.kind === 'journal' ? 'Close the journal' : s.joe ? "I've read it" : 'Keep digging'}</button>` : `<button data-act='{"t":"storyOk"}'>${s.kind === 'journal' ? 'Close the journal' : 'Keep digging'}</button>`;
+    const look = s.style || (s.joe ? 'journal' : '');
+    // Joe's finds look like what they are: a torn, stained journal page in his scrawl, or words gouged into rock
+    if (look === 'journal' || look === 'wall') return `<div class="story ${s.kind} ${look}"><div class="sheet"><h2>${esc(s.title)}</h2>${s.lines.map((l, i) => `<p class="${i === 0 ? 'main' : i === 1 ? 'hook' : 'aside'}">${esc(l)}</p>`).join('')}</div><div class="row">${btns}</div></div>`;
     return `<div class="story ${s.kind}"><h2>${esc(s.title)}</h2>${s.lines.map((l) => `<p>${esc(l)}</p>`).join('')}<div class="row">${btns}</div></div>`;
   }
 
@@ -812,7 +827,68 @@ export function createUI(root, api) {
         return `<div class="item"><b>${name} <small>${'★'.repeat(lvl)}${'✨'.repeat(B)}${'☆'.repeat(Math.max(0, CLASS_UP_MAX - lvl))}</small></b><span>${desc}</span>${lvl >= CLASS_UP_MAX ? '<em>MAX</em>' : `<button ${xp >= cost ? '' : 'disabled'} data-act='${JSON.stringify({ t: 'classUpgrade', track: k })}'>★ for ${cost} XP</button>`}</div>`; }).join('')}</div>
       ${healthTreeHtml(me, xp)}
       ${secretHtml(me, xp)}
-      <div class="row end"><button data-act='{"close":1}'>Done</button></div>`;
+      <div class="row end">${api.vanity?.get().classes.length ? `<button class="hotshop" data-act='{"ui":"vanity"}'>🔥 The Hot Vanity Shop</button>` : ''}<button data-act='{"close":1}'>Done</button></div>`;
+  }
+  // ---- THE HOT VANITY SHOP (account-wide; nothing in the game mentions it until a class's rack opens)
+  const SLOT_ICON = { hat: '🎩', outfit: '👕', particle: '✨', trail: '💨', aura: '🌟' };
+  const TIER_NAME = ['', 'Tier I · Threads', 'Tier II · Effects', 'Tier III · Legendary'];
+  function vanityHtml(me, d) {
+    const V = api.vanity; if (!V) return '';
+    const a = V.get();
+    const steam = '<div class="steam">' + Array.from({ length: 9 }, (_, k) => `<i style="--k:${k}"></i>`).join('') + '</div>';
+    if (d.reveal && !d.seen) {
+      const C = CLASSES[d.reveal]?.name || d.reveal;
+      return `<div class="vanity reveal">${steam}<h2>🔥 THE HOT VANITY SHOP 🔥</h2>
+        <p class="big">A door you never noticed hisses open behind you. Steam rolls out. Somebody inside is playing smooth jazz.</p>
+        <p>You maxed every star the <b>${esc(C)}</b> has, and every secret star too. Nobody does that. The <b>${esc(C)}</b>'s vanity rack is yours now, <b>on your account, for good</b>: every run you ever play as the ${esc(C)} can wear it.</p>
+        <p class="muted">+200 Style to get you started. Finished runs pay more (bigger scores pay more; reaching the core pays extra).</p>
+        <div class="row end"><button class="big" data-act='{"v":"enter"}'>Step inside 🔥</button></div></div>`;
+    }
+    const open = CLASS_ORDER.filter((c) => a.classes.includes(c));
+    if (!open.length) return '<h2>…</h2><p class="muted">Nothing here.</p><div class="row end"><button data-act=\'{"close":1}\'>Close</button></div>';
+    if (!open.includes(vanityTab)) vanityTab = open.includes(me?.cls) ? me.cls : open[0];
+    const cls = vanityTab, items = VANITY[cls], eq = a.equip[cls] || {};
+    const sealed = CLASS_ORDER.length - open.length;
+    const tiers = [1, 2, 3].map((tier) => `<h3>${TIER_NAME[tier]}</h3><div class="grid2">${items.filter((it) => it.tier === tier).map((it) => {
+      const own = a.owned.includes(it.id), on = eq[it.slot] === it.id, why = own ? null : canBuy(a, it.id);
+      const btn = own ? `<button class="${on ? 'on' : 'ghost'}" data-act='${JSON.stringify({ v: 'equip', cls, slot: it.slot, id: on ? null : it.id })}'>${on ? '✔ Wearing (take off)' : 'Wear it'}</button>`
+        : `<button ${why ? 'disabled' : ''} data-act='${JSON.stringify({ v: 'buy', id: it.id })}'>${why && why !== `Needs ${it.cost} Style` ? esc(why) : `Buy · ${it.cost} Style`}</button>`;
+      return `<div class="item vit t${tier} ${own ? 'owned' : ''} ${it.legendary ? 'legend' : ''}"><b>${SLOT_ICON[it.slot]} ${esc(it.name)}</b><span>${it.slot}${it.color ? ` <i class="sw" style="background:${it.color}"></i>` : ''}</span>${btn}</div>`;
+    }).join('')}</div>`).join('');
+    const god = isGod(a) ? godHtml(a) : '';
+    if (!previewOn) { previewOn = true; requestAnimationFrame(vanityPreview); }
+    return `<div class="vanity">${steam}<h2>🔥 The Hot Vanity Shop 🔥</h2>
+      <div class="wallet-line"><span class="style">✦ ${a.style} Style</span> <span class="muted">· your account's, on every run · finished runs pay more</span></div>
+      <div class="tabs">${open.map((c) => `<button class="tab ${c === cls ? 'on' : ''}" data-act='${JSON.stringify({ vtab: c })}'>${esc(CLASSES[c].name)}</button>`).join('')}${sealed ? `<span class="muted sealed">🔒 ${sealed} more rack${sealed > 1 ? 's' : ''} sealed. Max out another class (every star, every secret star) to open its rack.</span>` : ''}</div>
+      <div class="vtop"><canvas class="vprev" data-cls="${cls}" width="150" height="150"></canvas><p class="muted">Everything here is only for the <b>${esc(CLASSES[cls].name)}</b>, and pure looks: buy a tier to open the next. Toggle pieces on and off any time.${me?.cls === cls ? '' : ` <b>You're not the ${esc(CLASSES[cls].name)} right now</b>: you'll wear this when you are.`}</p></div>
+      ${tiers}${god}
+      <div class="row end"><button data-act='{"close":1}'>Done</button></div></div>`;
+  }
+  /** Own every piece of every rack: the grand super secret ultimate galaxy secret secret of all secrets. */
+  function godHtml(a) {
+    const G = a.god || { name: 'gold', halo: true, rainbow: false };
+    const b = (label, opts, on) => `<button class="${on ? 'on' : 'ghost'}" data-act='${JSON.stringify({ v: 'god', opts: { ...G, ...opts } })}'>${label}</button>`;
+    return `<div class="godtier"><h3>✦ THE GRAND SUPER SECRET ULTIMATE GALAXY SECRET SECRET OF ALL SECRETS ✦</h3>
+      <p>You own every look in every rack. You are a legend. Your name goes in the credits: <i>"I did go!"</i></p>
+      <div class="row wrap">Your name: ${b('<span class="gname gold">Pure shiny gold</span>', { name: 'gold' }, G.name === 'gold')}${b('<span class="gname rainbow">Rainbow</span>', { name: 'rainbow' }, G.name === 'rainbow')}</div>
+      <div class="row wrap">${b(`😇 Golden particle halo: ${G.halo ? 'ON' : 'off'}`, { halo: !G.halo }, G.halo)}${b(`🌈 Rainbow fade: ${G.rainbow ? 'ON' : 'off'}`, { rainbow: !G.rainbow }, G.rainbow)}</div></div>`;
+  }
+  function vanityAct(act) {
+    const V = api.vanity; if (!V) return;
+    if (act.v === 'enter') { modalData = { ...(modalData || {}), seen: true }; vanityTab = modalData.reveal || vanityTab; }
+    if (act.v === 'buy') { const err = V.buy(act.id); if (err) toast(err); else { api.sfx?.secret?.(); toast('🔥 Looking good.'); } }
+    if (act.v === 'equip') V.equip(act.cls, act.slot, act.id);
+    if (act.v === 'god') V.god(act.opts);
+    render(true);
+  }
+  /** The fox in the shop's mirror, wearing the rack's current look (animated while the shop is open). */
+  function vanityPreview(now) {
+    const cv = modalKind === 'vanity' && card.querySelector('canvas.vprev');
+    if (!cv) { previewOn = false; return; }
+    const c = cv.getContext('2d'), t = now / 1000, cls = cv.dataset.cls;
+    c.clearRect(0, 0, cv.width, cv.height);
+    drawCrew(c, { cls, x: 75, y: 82, r: 30, facing: -Math.PI / 2 + Math.sin(t * 0.8) * 0.5, alive: true, moving: false, id: 3, upgrades: [0, 0, 0], cd: {}, look: lookFor(api.vanity.get(), cls) }, t);
+    requestAnimationFrame(vanityPreview);
   }
   /** The secret menu: it only shows up once every class star is maxed. */
   function secretHtml(me, xp) {
@@ -965,6 +1041,7 @@ export function createUI(root, api) {
         <h2>DO I GO?</h2><p class="muted">${esc(g.ship.name)} made it to the center of the world.</p>
         ${(g.endLines || []).map((l) => `<p>${esc(l)}</p>`).join('')}
         <h3>The crew</h3>${crew}${g.joe.state === 'saved' ? '<p><b>Joe</b> · Brother · fixed every door on the island</p>' : ''}
+        ${legendsHtml(g)}
         <h3>Featuring</h3><p>${g.stats.kills} enemies who should have stayed home</p><p>${g.stats.repairs} repairs · ${g.stats.meals} meals · ${g.stats.insults} insults</p>
         <h3>Game design</h3><p>commanderstitch (right, yeah, that guy again)</p>
         <h3>Special thanks</h3><p>The Urchid, for contributing nothing</p><p>Every door that held</p>
@@ -972,6 +1049,14 @@ export function createUI(root, api) {
         <button class="scores" data-scores="1">Show the scores</button>`;
       el.classList.remove('hidden');
     }
+  }
+
+  /** Whoever owns every look in the hot vanity shop gets their own line in the credits. */
+  function legendsHtml(g) {
+    const gods = g.crew.filter((c) => c.look?.god);
+    if (!gods.length) return '';
+    const score = g.finalScore();
+    return `<h3>✦ Legends ✦</h3>${gods.map((c) => `<p class="godline ${c.look.name === 'rainbow' ? 'rainbow' : 'gold'}">${esc(c.player || c.name)}, ${esc(CLASSES[c.cls].name)}, ${score.toLocaleString()}, "I did go!"</p>`).join('')}`;
   }
 
   function endHtml(g) {

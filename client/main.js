@@ -1,7 +1,8 @@
 import { Net, loadIdentity, saveIdentity } from './net.js';
 import { launchSolo, launchOnline } from './game/app.js';
 import { sfx, initAudio } from './game/audio.js';
-import { CLASSES, CLASS_ORDER } from './shared/sim/data.js';   // (main.js sits at the site root, next to /shared)
+import { CLASSES, CLASS_ORDER } from './shared/sim/data.js';
+import { vanity } from './game/vanity-store.js';   // (main.js sits at the site root, next to /shared)
 
 // menus sound like digging: hover a button for a scoop of dirt, click it for a shovel clank
 let hovered = null;
@@ -310,6 +311,7 @@ net.on('close', () => {
 });
 net.on('welcome', (m) => {
   identity = { playerId: m.playerId, token: m.token, name: m.name };
+  vanity.setSender((msg) => net.send(msg));   // (the account's keeper, now we're connected)
   saveIdentity(identity);
   me = m.playerId;
   $('who').textContent = m.name;
@@ -329,6 +331,7 @@ net.on('error', (m) => {
   toast(m.message);
   if (m.message.includes('no longer exists') || m.message.includes('full') || m.message.includes('password')) { setWorld(null); stopOnline(); show('lobby'); }
 });
+net.on('vanity', (m) => vanity.fromServer(m.account));
 net.on('left', (m) => { setWorld(null); endTutorial(); lobbyWorld = null; stopOnline(); show('lobby'); if (m.reason) toast(m.reason); });
 
 // ---------- name ----------

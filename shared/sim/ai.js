@@ -13,6 +13,7 @@ import { spillMilk, hosePressure, hoseRange } from './water.js';
 import { WATER, GOLD } from './data.js';
 import { say } from './classes.js';
 import { squidArmTick } from './squid.js';
+import { guestTick } from './party.js';
 const URCHID_UP_LINES = ['Ugh. Fine. Time to supervise {name}.', 'Hey {name}! Wait up. I have notes.', 'Let me just get up... and follow {name} around. For science.', '{name}, I have been watching you. Closely. Disappointedly.', 'Okay {name}, show me what you call "working".'];
 const URCHID_DOWN_LINES = ['Okay, that\'s enough cardio. Back to the chair.', 'My work here is done. My work is insults.', '*sips coconut juice* That was exhausting for everyone.', 'Right, chair time. Call me if anybody does something dumb. Which they will.'];
 
@@ -582,6 +583,7 @@ export function mobTick(g, m, dt) {
 
   // (Joe first: he's on our team, but he isn't one of the trainer's monsters)
   if (m.isJoe) return joeTick(g, m, dt, spd);
+  if (m.guest) return guestTick(g, m, dt);
   if (m.team === 'crew') return allyTick(g, m, dt, spd);
 
   if (m.fearT > 0) { // run!
