@@ -15,7 +15,7 @@ export const PARTY_FOODS = {
   yams:  { name: 'Candied Yams',     icon: '🍠', heal: 45, buff: { armor: 0.12 },       text: 'take 12% less damage' },
 };
 const PARTY_NAMES = ['The Party Barge', 'The Disco Mole', 'The Happy Hole', 'The Fizzy Drill', 'The Cake Tunnel', 'The Good Time Gopher', 'The Boogie Borer'];
-const PARTY_LINES = ['WOOO! Have some cake!', 'Try the yams! My nan made them!', 'Hot chocolate? Hot chocolate.', 'Dance-off! Now!', 'We heard you were having a rough dig!', 'Soda for everyone!', 'This tunnel is SO much more fun with friends!', 'Who brought the rolls? I LOVE whoever brought the rolls.', "Don't mind the confetti, it's biodegradable. Probably."];
+export const PARTY_LINES = ['WOOO! Have some cake!', 'Try the yams! My nan made them!', 'Hot chocolate? Hot chocolate.', 'Dance-off! Now!', 'We heard you were having a rough dig!', 'Soda for everyone!', 'This tunnel is SO much more fun with friends!', 'Who brought the rolls? I LOVE whoever brought the rolls.', "Don't mind the confetti, it's biodegradable. Probably."];
 const ALLY_NAMES = ['The Good Neighbour', 'The Steady Hand', 'The Second Wind', 'The Loyal Mole', 'The Backup', 'The Brave Little Digger'];
 
 /** A party ship: laid out like ours (bridge, galley, quarters, a party hall and a dance floor, engines). */

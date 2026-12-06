@@ -13,7 +13,7 @@ import { helpingAs, patchLeak } from './hazards.js';
 import { URCHID_CLASS_LINES } from './urchid-lines.js';
 import { PARTY_FOODS, eatPartyFood } from './party.js';
 
-const HECKLES = ['Boo!', 'Pfft.', 'Nerd!', 'Lame!', 'BOOOO!', 'Get off the stage!', 'Yawn.', 'Seen better.', 'Try harder!', 'Is that it?', 'Weak!', '*raspberry*', 'Hah!', 'Ugh.', 'Embarrassing.', 'Next!', 'Zzz.', 'My grandma digs faster.', 'Cringe.', 'Oof.', 'Sit down!', 'Wow. No.', 'Clown.', 'Bless your heart.', 'Not even close.', 'Ha. Ha. Ha.', 'Pathetic!', 'Who taught you that?', 'Snooze.', 'Do better!'];
+export const HECKLES = ['Boo!', 'Pfft.', 'Nerd!', 'Lame!', 'BOOOO!', 'Get off the stage!', 'Yawn.', 'Seen better.', 'Try harder!', 'Is that it?', 'Weak!', '*raspberry*', 'Hah!', 'Ugh.', 'Embarrassing.', 'Next!', 'Zzz.', 'My grandma digs faster.', 'Cringe.', 'Oof.', 'Sit down!', 'Wow. No.', 'Clown.', 'Bless your heart.', 'Not even close.', 'Ha. Ha. Ha.', 'Pathetic!', 'Who taught you that?', 'Snooze.', 'Do better!'];
 const MELEE_CLASSES = new Set(['engineer', 'chef', 'mrclean', 'dog', 'chameleon', 'trainer', 'vaelift']);
 export const DASH_COST = 34;
 

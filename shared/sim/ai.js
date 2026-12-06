@@ -14,8 +14,8 @@ import { WATER, GOLD } from './data.js';
 import { say } from './classes.js';
 import { squidArmTick } from './squid.js';
 import { guestTick } from './party.js';
-const URCHID_UP_LINES = ['Ugh. Fine. Time to supervise {name}.', 'Hey {name}! Wait up. I have notes.', 'Let me just get up... and follow {name} around. For science.', '{name}, I have been watching you. Closely. Disappointedly.', 'Okay {name}, show me what you call "working".'];
-const URCHID_DOWN_LINES = ['Okay, that\'s enough cardio. Back to the chair.', 'My work here is done. My work is insults.', '*sips coconut juice* That was exhausting for everyone.', 'Right, chair time. Call me if anybody does something dumb. Which they will.'];
+export const URCHID_UP_LINES = ['Ugh. Fine. Time to supervise {name}.', 'Hey {name}! Wait up. I have notes.', 'Let me just get up... and follow {name} around. For science.', '{name}, I have been watching you. Closely. Disappointedly.', 'Okay {name}, show me what you call "working".'];
+export const URCHID_DOWN_LINES = ['Okay, that\'s enough cardio. Back to the chair.', 'My work here is done. My work is insults.', '*sips coconut juice* That was exhausting for everyone.', 'Right, chair time. Call me if anybody does something dumb. Which they will.'];
 
 const EW = Object.fromEntries(ENEMY_WEAPONS.map((w) => [w.id, w]));
 
