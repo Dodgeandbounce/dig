@@ -29,7 +29,10 @@ import { hazardTick, leakTick, HELP, HELP_TASKS } from './hazards.js';
 import { startSquid, squidTick, hurtSquid, squidLetsGo } from './squid.js';
 import { JOE_PAGES, BROTHER_PAGES, LEADS } from './story.js';
 import { cleanLook, allMaxed } from '../vanity.js';
-import { partyLayout, allyLayout, setupParty, partyTick, endParty, maybeHail, allyShipTick, allyBoard } from './party.js';
+import { ventsFor } from './officers.js';
+import { addReactor, crippleShip, hitReactor, reactorTick, flingTick, burnTick, throwChunks } from './reactor.js';
+import { askRoomMaster, ROOM_COMMANDS } from './roommaster.js';
+import { partyLayout, allyLayout, setupParty, birthday, partyTick, endParty, maybeHail, allyShipTick, allyBoard } from './party.js';
 import { CUBES, MON_STATS, MON_STAT_MAX, monRec, monTrainCost } from './monsters.js';
 
 const START_LAYOUT = [
@@ -530,6 +533,8 @@ export class Game {
     // crew
     for (const c of this.crew) {
       tickBuffs(c, dt);
+      if (c.fling) { flingTick(this, c, dt); continue; }   // (flung by a reactor blast: no controls till they land)
+      if (c.burnT > 0 && c.alive) burnTick(this, c, dt);
       if (!c.alive) {
         c.downT -= dt;
         if (c.downT <= 0) this.respawn(c);
@@ -566,7 +571,7 @@ export class Game {
     const pick = opts.includes(c.spawnPick) ? c.spawnPick : opts[0];
     const r = this.rooms[pick] || this.rooms[0];
     const p = roomCenter(r);
-    c.alive = true; c.hp = c.maxHp; c.x = p.x + this.rng.range(-20, 20); c.y = p.y + 16; c.stam = c.stamMax || 100; c.deadT = 0; c.dieLine = null;
+    c.alive = true; c.hp = c.maxHp; c.x = p.x + this.rng.range(-20, 20); c.y = p.y + 16; c.stam = c.stamMax || 100; c.deadT = 0; c.dieLine = null; c.bones = false; c.burnT = 0;
     this.fx({ t: 'respawn', x: c.x, y: c.y });
   }
 
@@ -971,7 +976,7 @@ export class Game {
     const n = Math.min(max, next.length, 17 - this.crew.length);
     for (let k = 0; k < n; k++) {
       const cls = next[k];
-      if (!this.ensureRoomFor(cls)) break;
+      if (!this.ensureRoomFor(cls)) { askRoomMaster(this, cls); break; }   // (full up: Keen, the room master, decides)
       const c = this.addCrew(cls);
       this.port?.recruits.push(cls);
       this.log('loot', `🦊 ${c.name} the ${CLASSES[cls].name} ${how}! (${ROOMS[CLASSES[cls].room].name} installed)`);
@@ -1198,7 +1203,7 @@ export class Game {
       shape: layout.rooms.map((r) => ({ c: r.c, r: r.r, cw: r.cw || 1, rh: r.rh || 1, thin: r.thin || null })),   // (for drawing it on the way in)
       approachT: approach, approachMax: approach, docked: false,
       rooms: [], tunnel: [], dock: null, airlock: null,
-      hull: layout.hull, hullMax: layout.hull, bubble: layout.bubble, bubbleMax: layout.bubble, bubbleT: 0,
+      hull: layout.hull, hullMax: layout.hull, bubble: layout.bubble, bubbleMax: layout.bubble, bubbleT: 0, armor: layout.armor || 1,
       gunT: this.rng.range(0, 2), gunPeriod: layout.gunPeriod, gunDmg: layout.gunDmg, missileT: 0, missilePeriod: layout.missilePeriod, missileDmg: layout.missileDmg,
       crewLeft: layout.boarders, spawnT: 2, wave: layout.wave, done: false, stolen: 0, surrendered: false, inbound: [],
       guns: (layout.guns || []).map((id) => ({ id, t: this.rng.range(0, 3), on: true })), rerouteT: 0,
@@ -1333,6 +1338,10 @@ export class Game {
       }
     }
     if (kind === 'ship' && !layout.solo && !layout.swarm && !es.friendly) this.crewEnemyShip(es, rooms);
+    if (es.crewCls?.includes('chameleon')) ventsFor(this, es);
+    if (kind === 'ship' && !es.friendly && !layout.solo && !es.plasmaMax) addReactor(this, es, rooms);   // (every fighting ship runs on a reactor core)
+    // thick-walled deep ships: their walls take two or three times the smashing
+    if (es.armor > 1 && es.rect) { const R = es.rect; for (let y = R.y0; y < R.y0 + R.h; y++) for (let x = R.x0; x < R.x0 + R.w; x++) { const i = idx(x, y), t = this.grid.tiles[i]; if (t === T.WALL || t === T.HULL) this.grid.hp[i] *= es.armor; } }   // (their chameleon needs vents to crawl through)
     if (kind === 'party') setupParty(this, es, rooms);
     if (layout.ally) allyBoard(this, es);
     if (this.crew.some((c) => c.cls === 'chameleon')) this.addVents(rooms, 'them');
@@ -1522,9 +1531,11 @@ export class Game {
     this.tip('loot', 'They gave up! Their ship is yours to loot: walk over and press E on the crates. When everyone is back aboard, the pilot undocks.');
   }
 
-  destroyEnemyShip(es) {
+  destroyEnemyShip(es, opts = {}) {
     if (!es || es.done) return;
     es.done = true; es.destroyed = true;
+    throwChunks(this, es);   // (bits of it fly off; some land in our ship as scrap)
+    if (opts.reactor) { const R = es.rect; if (R) this.fx({ t: 'boom', x: (R.x0 + R.w / 2) * TILE, y: (R.y0 + R.h / 2) * TILE, r: 260 }); }
     this.log('loot', `💥 ${es.name} is breaking apart! Everybody off it!`);
     const R = es.rect;
     this.fx({ t: 'shipdie', x: R ? (R.x0 + R.w / 2) * TILE : 0, y: R ? (R.y0 + R.h / 2) * TILE : 0, w: R ? R.w * TILE : 0, h: R ? R.h * TILE : 0, pts: es.rooms.map((id) => roomCenter(this.rooms[id])) });
@@ -1617,6 +1628,8 @@ export class Game {
   /** Gold bars come aboard: worth a fortune, and every thief in the dirt hears about it. */
   gotGold(c, bars, obj) {
     const s = this.ship;
+    // (found by nobody in particular, like Joe's stash: it turns up in the vault)
+    if (!obj && !c) { const v = this.rooms.find((r) => r.owner === 'us' && r.type === 'vault' && !r.gone) || this.rooms.find((r) => r.owner === 'us' && !r.gone); if (v) obj = v.station || roomCenter(v); }
     s.goldBars = (s.goldBars || 0) + bars;
     this.goldRaid = true;
     this.log('loot', `🥇 ${c ? c.name : 'We'} hauled out ${bars} GOLD BARS (worth ${bars * goldBarValue(this.tier)} to a trader)! Word will get around: expect company.`);
@@ -1798,7 +1811,10 @@ function enemyLayout(kind, tier, rng, ourName, k = 0, level = 1) {
   // a thin crawlway's only job is to connect; make sure it still does (its neighbours are real rooms)
   const total = list.length;
   const v = () => rng.range(0.85, 1.2);
-  return {
+  // The deep end: bubbles stacked layer on layer (up to 30 at the bottom), hulls that keep getting thicker,
+  // and double- then triple-thick walls (missiles do a half, then a third)
+  const deep = Math.max(0, level - 15);
+  const L = {
     name: `${prefix} ${noun}`, rooms, guns, spec,
     hull: Math.round((130 + total * 36) * TS * v()),
     // (the deeper, the more bubbles they carry; a fortress carries a LOT)
@@ -1808,6 +1824,10 @@ function enemyLayout(kind, tier, rng, ourName, k = 0, level = 1) {
     // lots of them, from the very start, and more every level down
     boarders: Math.round((26 + level * 2.2 + tier * 10 + total * 4) * rng.range(0.85, 1.25)), wave: 4 + Math.round(tier * 1.4) + (total >= 6 ? 1 : 0),
   };
+  L.bubble = Math.min(30, L.bubble + Math.round(deep ** 1.35 / 2));
+  L.hull = Math.round(L.hull * (1 + 0.04 * deep));
+  L.armor = level >= 30 ? 3 : level >= 20 ? 2 : 1;
+  return L;
 }
 
 // ---------------------------------------------------------------------------
@@ -1867,6 +1887,8 @@ function extrasTick(g, dt) {
       if (g.pickups.filter((p) => p.kind === 'candy').length < 5) dropCandy(g);
     }
   }
+  // -4444km: the Birthday (once a run)
+  if (g.phase === 'descent' && !g.bday && g.depthKm >= 4444 && !g.storyOpen && !g.enemyShips?.length && !g.squid && !g.boss?.alive) birthday(g);
   // gold aboard: everybody knows. A trader turns up to buy it, and thieves and hackers come to take it
   if (g.phase === 'descent' && g.goldRaid && (g.ship.goldBars || 0) > 0 && !g.descent.stranded && g.descent.progress >= 0.18 && !g.storyOpen && !g.enemyShips?.length && !g.squid) { g.goldRaid = false; goldRaid(g); }
   // the random event for this layer
@@ -1919,7 +1941,7 @@ function matchUs(g, layout, rng, tier) {
   const ourBest = Math.max(0, ...s.guns.map((x) => ['common', 'uncommon', 'rare', 'epic', 'legendary'].indexOf(SHIP_GUNS[x.id]?.rarity)));
   while (layout.guns.length < s.guns.length) layout.guns.push(rollGun(rng, tier + 1 + ourBest, [], true));
   layout.guns.length = Math.min(layout.guns.length, 10);
-  layout.bubble = Math.max(layout.bubble, s.bubbleMax);
+  layout.bubble = Math.min(30, Math.max(layout.bubble, s.bubbleMax));
   layout.hull = Math.max(layout.hull, Math.round(s.hullMax * (0.75 + 0.1 * tier)));
   // (a weapons bay for every three guns, and power cores to run them)
   const have = (t) => layout.rooms.filter((r) => r.type === t).length;
@@ -1994,7 +2016,8 @@ function randomEvent(g) {
   // the Giant Squid: only deep down, and likelier the deeper we go
   pool.squid = g.tier < 2 || g.squid ? 0 : (pool.squid || 0) * (0.5 + 0.4 * g.tier);
   if (L < 5) { pool.worms = 0; pool.tentacles = 0; pool.virus *= 0.5; pool.storks *= 0.4; }
-  if (L < 3) { pool.pirates = 0; pool.milkshakes = 0; }
+  if (L < 3) { pool.pirates = 0; pool.milkshakes = 0; pool.lizards = 0; }
+  if (L < 2) pool.koalas = 0;
   if (g.workingEngines() < 1) pool.engine = 0;
   const id = g.rng.weighted(pool);
   const E = EVENTS[id];
@@ -2012,6 +2035,9 @@ function randomEvent(g) {
     case 'candyrain': for (let k = 0; k < 7; k++) dropCandy(g, k === 0 && g.rng.chance(0.4) ? 'rainbow' : undefined); break;
     case 'strawberry': eventSpawn(g, 'strawberry', n(3, 1)); break;
     case 'milkshakes': eventSpawn(g, 'milkshake', Math.max(2, n(1, 0.7))); break;
+    case 'rabbits': eventSpawn(g, 'rabbit', n(5, 2)); break;
+    case 'koalas': eventSpawn(g, 'koala', Math.max(2, n(1, 0.8))); break;
+    case 'lizards': eventSpawn(g, 'lizard', Math.max(2, n(1, 1))); break;
     case 'distress':
       g.story({ title: 'A signal in the dirt: "DO I GO?"', kind: 'distress', lines: ['A weak distress beacon, close by. It just repeats three words: "Do I go? Do I go? Do I go?"', 'Could be someone like Joe. Could be bait.'],
         choices: [{ id: 'help', label: DISTRESS_LINES[0] }, { id: 'leave', label: DISTRESS_LINES[1] }] });
@@ -2217,7 +2243,7 @@ const PHASES = {
     update(g, dt) {
       if (g.storyOpen) return;
       // ships still breaking up or running off when the fight ended finish going (they used to hang about, docked)
-      for (const es of g.enemyShips || []) if (!es.gone && es.detachT !== undefined) { es.detachT -= dt; if (es.detachT <= 0) g.detachShip(es); }
+      for (const es of g.enemyShips || []) { if (!es.gone) reactorTick(g, es, dt); if (!es.gone && es.detachT !== undefined) { es.detachT -= dt; if (es.detachT <= 0) g.detachShip(es); } }
       const pilot = g.crew.find((c) => c.cls === 'pilot');
       if (!g.crew.some((c) => c.human) && g.phaseT > 3) { COMMANDS.continue(g, pilot || g.crew[0], { force: true }); return; }
       // a bot pilot leaves the call to the captain (the host); only if nobody calls it for ages does it go on its own
@@ -2314,6 +2340,7 @@ function encounterTick(g, dt) {
     if (es.gone) continue;
     if (!es.docked) { es.approachT -= dt; if (es.approachT <= 0) g.dockShip(es); continue; }
     if (es.detachT !== undefined) { es.detachT -= dt; if (es.detachT <= 0) { g.detachShip(es); continue; } }
+    reactorTick(g, es, dt);
     if (es.kind === 'party') { partyTick(g, es, dt); continue; }
     if (es.friendly) { allyShipTick(g, es, dt); continue; }
     if (es.kind === 'derelict') {
@@ -2373,7 +2400,8 @@ function ourWeapons(g, fighting, dt) {
         es.bubble = Math.max(0, es.bubble - (G.bubbleDmg || 1)); es.bubbleT = 0;
         g.fx({ t: 'dfire', who: 'us', w: 'gun', gun: gun.id, blocked: true, room: s.missileTarget, delay, mi });
       } else {
-        es.hull -= dmg; g.fx({ t: 'dfire', who: 'us', w: 'gun', gun: gun.id, dmg, room: s.missileTarget, delay, mi });
+        es.hull -= dmg / (1 + 0.5 * ((es.armor || 1) - 1)); g.fx({ t: 'dfire', who: 'us', w: 'gun', gun: gun.id, dmg, room: s.missileTarget, delay, mi });
+        if (es.crippled) hitReactor(g, es, dmg * 0.25);
         if (target) damageSystem(g, target, dmg * 0.6 * (G.sysMul || 1));
         if (G.bubbleDmg && es.bubble > 0) es.bubble = Math.max(0, es.bubble - G.bubbleDmg);
         // the trader's fire gun: their room goes up in flames and they have to put it out
@@ -2406,6 +2434,7 @@ function shipFight(g, es, dt) {
   for (const m of es.inbound) m.t -= dt;
   for (const m of es.inbound.filter((x) => x.t <= 0)) missileImpact(g, es, m);
   es.inbound = es.inbound.filter((x) => x.t > 0);
+  if (es.crippled) { es.hull = 0; return; }   // (hull gone: guns dead, no more boarders; the core is the only thing left)
   // their crew: each job keeps something on their ship running
   const ok = (cls) => g.officerOk(es, cls);
   // their bubble (their scientist keeps it charging)
@@ -2454,7 +2483,7 @@ function shipFight(g, es, dt) {
       if (q.length === 0) es.crewLeft = Math.max(0, es.crewLeft - 2); // no quarters = fewer reinforcements
     }
   }
-  if (es.hull <= 0) { if (es.kind === 'boss') es.hull = 0; else { g.destroyEnemyShip(es); return; } }
+  if (es.hull <= 0) { if (es.kind === 'boss') es.hull = 0; else if (crippleShip(g, es)) return; else { g.destroyEnemyShip(es); return; } }
   if (es.kind !== 'ship') return;
   // their whole crew is finished? they give up
   const theirCrew = g.mobs.filter((m) => m.alive && m.team === 'enemy' && m.esId === es.id);
@@ -2564,12 +2593,14 @@ function missileImpact(g, es, m) {
   const r = g.rooms[m.room]; if (!r || r.gone) return;
   const tech = g.crew.find((c) => c.cls === 'missiletech');
   const X = m.split ? { mul: 0.5, nuke: false, extra: 0 } : missileSecrets(g, tech);
-  let dmg = (30 + 9 * s.up.dmissile) * (s.research.has('schematic') ? 1.5 : 1) * (s.research.has('guidance') ? 1.25 : 1) * (1 + 0.25 * (tech?.upgrades[0] || 0)) * (tech?.special ? 1.4 : 1) * X.mul;
+  // (deep ships have double- and triple-thick walls: missiles do a half or a third as much)
+  let dmg = (30 + 9 * s.up.dmissile) * (s.research.has('schematic') ? 1.5 : 1) * (s.research.has('guidance') ? 1.25 : 1) * (1 + 0.25 * (tech?.upgrades[0] || 0)) * (tech?.special ? 1.4 : 1) * X.mul / (es.armor || 1);
   damageSystem(g, r, dmg);
   if (X.nuke) { igniteRoom(g, r, 5); es.hull -= 40; const c = roomCenter(r); g.fx({ t: 'nuke', x: c.x, y: c.y }); g.log('ship', `☢ TACTICAL NUKE on ${es.name}'s ${r.name}!`); }
   // the cluster: bits of it come down on other rooms of theirs
   if (X.extra) for (const o of g.rng.shuffle(g.rooms.filter((x) => x.owner === 'them' && x.esId === es.id && x !== r && !x.gone)).slice(0, X.extra)) missileImpact(g, es, { room: g.rooms.indexOf(o), split: true });
-  es.hull -= 22 + 7 * s.up.dmissile;
+  es.hull -= (22 + 7 * s.up.dmissile) / (es.armor || 1);
+  if (es.crippled) hitReactor(g, es, dmg * 0.5);
   if (tech) gainXp(g, tech, 16);
   const p = roomCenter(r);
   g.fx({ t: 'boom', x: p.x, y: p.y, r: 70 });
@@ -2698,6 +2729,7 @@ function tallyRoute(g) {
 }
 
 const COMMANDS = {
+  ...ROOM_COMMANDS,
   // the tutorial's buttons (they do nothing outside one)
   tutorialNext(g) { if (g.tutorial) g.tutorial.next = true; },
   tutorialSkip(g) { if (g.tutorial) tutorialAdvance(g); },
@@ -2902,6 +2934,7 @@ const COMMANDS2 = {
    */
   depart(g, c, cmd = {}) {
     if (g.phase !== 'port' || !g.port) return;
+    if (g.roomAsk) { g.log('crew', `🔑 No room was made: the ${CLASSES[g.roomAsk.cls]?.name} stays behind at the port.`); g.roomAsk = null; }
     const pilot = g.crew.find((x) => x.cls === 'pilot');
     const boss = g.skipper;
     if (boss?.human && c !== boss && c.human) {

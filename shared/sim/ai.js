@@ -14,6 +14,9 @@ import { WATER, GOLD } from './data.js';
 import { say } from './classes.js';
 import { squidArmTick } from './squid.js';
 import { guestTick } from './party.js';
+import { officerTick } from './officers.js';
+import { rabbitTick, koalaTick, lizardTick } from './critters.js';
+import { chunkTick } from './reactor.js';
 export const URCHID_UP_LINES = ['Ugh. Fine. Time to supervise {name}.', 'Hey {name}! Wait up. I have notes.', 'Let me just get up... and follow {name} around. For science.', '{name}, I have been watching you. Closely. Disappointedly.', 'Okay {name}, show me what you call "working".'];
 export const URCHID_DOWN_LINES = ['Okay, that\'s enough cardio. Back to the chair.', 'My work here is done. My work is insults.', '*sips coconut juice* That was exhausting for everyone.', 'Right, chair time. Call me if anybody does something dumb. Which they will.'];
 
@@ -103,13 +106,22 @@ export function fieldTo(g, tileI, clear) {
 
 // steer an actor toward a world point using a field; returns movement vector
 function steer(g, a, field, goal) {
-  if (goal && g.grid.los(a.x, a.y, goal.x, goal.y, g.doors) && dist2(a, goal) < 220 * 220) {
+  // straight there only if the whole body fits the way (a thin line of sight through a doorway would
+  // walk a shoulder into the door frame and grind there)
+  if (goal && dist2(a, goal) < 220 * 220 && bodyClear(g, a, goal)) {
     return norm(goal.x - a.x, goal.y - a.y);
   }
+  if (a.recenter) { const c = a.recenter; if (dist2(a, c) > 9) return norm(c.x - a.x, c.y - a.y); }
   if (!field) return goal ? norm(goal.x - a.x, goal.y - a.y) : { x: 0, y: 0, l: 0 };
   const s = g.grid.stepToward(field, a.x, a.y);
   if (!s) return goal ? norm(goal.x - a.x, goal.y - a.y) : { x: 0, y: 0, l: 0 };
   return norm(s.x - a.x, s.y - a.y);
+}
+
+/** Is there room for this actor's whole body all the way to the point (three parallel sight lines)? */
+function bodyClear(g, a, p) {
+  const n = norm(p.x - a.x, p.y - a.y), w = (a.r || 10) + 1, ox = -n.y * w, oy = n.x * w;
+  return g.grid.los(a.x, a.y, p.x, p.y, g.doors) && g.grid.los(a.x + ox, a.y + oy, p.x + ox, p.y + oy, g.doors) && g.grid.los(a.x - ox, a.y - oy, p.x - ox, p.y - oy, g.doors);
 }
 
 // ---------------------------------------------------------------------------
@@ -272,11 +284,23 @@ export function botInput(g, c, dt) {
     if (b.opened > 0) b.opened -= dt;
   }
   // unstick
+  // Unstick. Sliding along a wall still "moves" a little every frame, so judge by real progress: under
+  // 14px in 0.8s while trying to go somewhere is stuck. First get back to the middle of this tile (that
+  // lines the body up with the doorway), then a wiggle, then a shove to the nearest open spot.
+  if (c.recenter) { c.recenterT -= dt; if (c.recenterT <= 0 || dist2(c, c.recenter) < 9) c.recenter = null; }
   if (inp.mx || inp.my) {
-    if (b.lastX !== undefined && Math.abs(b.lastX - c.x) + Math.abs(b.lastY - c.y) < 0.3) { b.stuck = (b.stuck || 0) + dt; if (b.stuck > 0.6) { inp.mx = Math.cos(g.time * 7 + c.id); inp.my = Math.sin(g.time * 7 + c.id); if (b.stuck > 1.2) b.stuck = 0; } }
-    else b.stuck = 0;
-    b.lastX = c.x; b.lastY = c.y;
-  }
+    b.winT = (b.winT || 0) + dt;
+    if (b.winX === undefined) { b.winX = c.x; b.winY = c.y; }
+    if (b.winT >= 0.8) {
+      const moved = Math.hypot(c.x - b.winX, c.y - b.winY);
+      b.stuckN = moved < 14 ? (b.stuckN || 0) + 1 : 0;
+      b.winT = 0; b.winX = c.x; b.winY = c.y;
+      if (b.stuckN === 1) { c.recenter = { x: (Math.floor(c.x / TILE) + 0.5) * TILE, y: (Math.floor(c.y / TILE) + 0.5) * TILE }; c.recenterT = 0.7; }
+      else if (b.stuckN === 3) { c.ghostDoors = true; unstick(g, c); c.ghostDoors = false; }
+      else if (b.stuckN >= 4) { b.stuckN = 0; b.wiggleT = 0.5; b.wiggleA = g.rng() * 7; }
+    }
+    if (b.stuckN === 2 || b.wiggleT > 0) { b.wiggleT = (b.wiggleT || 0.5) - dt; const a = b.wiggleA ?? (g.time * 7 + c.id); inp.mx = Math.cos(a); inp.my = Math.sin(a); }
+  } else { b.winT = 0; b.winX = undefined; }
   return inp;
 }
 
@@ -594,6 +618,9 @@ export function mobTick(g, m, dt) {
   }
   if (m.blindT > 0) { m.blindT -= dt; moveActor(g, m, Math.cos(g.time * 3 + m.id) * spd * 0.4 * dt, Math.sin(g.time * 2 + m.id) * spd * 0.4 * dt); return; }
 
+  // their chameleon in the vents, their agent in one of our uniforms
+  if (m.officer && officerTick(g, m, dt, spd)) return;
+  if (m.reactorFor != null) return;   // (a reactor core just sits there humming)
   const w = EW[m.weapon] || EW.claws;
   const team = m.wild ? 'wild' : 'enemy';
   // target: something we can see
@@ -625,6 +652,9 @@ export function mobTick(g, m, dt) {
   if (m.event === 'burrower') burrowerTick(g, m, dt);
   if (m.event === 'strawberry') return strawberryTick(g, m, dt, spd);
   if (m.event === 'milkshake') return milkshakeTick(g, m, dt, spd);
+  if (m.event === 'rabbit') return rabbitTick(g, m, dt, spd);
+  if (m.event === 'koala') return koalaTick(g, m, dt, spd);
+  if (m.event === 'lizard') return lizardTick(g, m, dt, spd);
   if (m.event === 'plasmagen') return plasmaGenTick(g, m, dt);
   if (m.squidArm) return squidArmTick(g, m, dt);
 
@@ -803,7 +833,7 @@ function eatRoom(g, m, r) {
     const take = Math.min(Math.floor(g.ship.scrap), 30 + 20 * g.tier);
     g.ship.scrap -= take; m.loot = (m.loot || 0) + take;
     // (a big bite out of the hull, but eating alone never sinks us: it's the fight that does)
-    if (!g.storyMode) g.ship.hull = Math.max(Math.min(g.ship.hull, g.ship.hullMax * 0.2), g.ship.hull - (15 + 4 * g.tier));
+    if (!g.storyMode) g.ship.hull = Math.max(Math.min(g.ship.hull, g.ship.hullMax * 0.2), g.ship.hull - 2 * (15 + 4 * g.tier));
     // it leaves the room a ruin: wreckage everywhere and a hole in the hull
     for (let k = 0; k < 5; k++) { const q = roomPoint(r, g.rng); const tx = Math.floor(q.x / TILE), ty = Math.floor(q.y / TILE); const i = idx(tx, ty); if (g.grid.tiles[i] === T.FLOOR && !g.crew.some((c) => Math.floor(c.x / TILE) === tx && Math.floor(c.y / TILE) === ty)) { g.orig.set(i, T.FLOOR); g.grid.tiles[i] = T.DEBRIS; g.grid.hp[i] = 50; } }
     const walls = g.hullNear(r, 2); if (walls.length) { const wl = g.rng.pick(walls); hitTile(g, wl.x, wl.y, 9999, { hull: true }); }
@@ -1058,6 +1088,7 @@ export function updateObjects(g, dt) {
   const remove = new Set();
   for (const o of g.objs) {
     switch (o.kind) {
+      case 'chunk': if (chunkTick(g, o, dt)) remove.add(o); break;   // (a bit of a ship that blew up, flying)
       case 'turret': {
         o.atkT -= dt;
         if (o.atkT > 0) break;

@@ -75,7 +75,7 @@ test('a themed ship docks with its game\'s crew, its flag, and its flag pays out
   for (let k = 0; k < 30 * 20 && !es.docked; k++) g.update(1 / 30);
   assert.ok(es.docked, 'it docked');
   for (let k = 0; k < 30 * 12; k++) g.update(1 / 30);
-  const boarders = g.mobs.filter((m) => m.esId === es.id && m.team === 'enemy' && !m.officer);
+  const boarders = g.mobs.filter((m) => m.esId === es.id && m.team === 'enemy' && !m.officer && m.reactorFor == null);   // (the reactor core isn't crew)
   assert.ok(boarders.length > 0, 'it sent boarders');
   assert.ok(boarders.every((m) => m.theme === es.theme), 'every boarder is one of that game\'s crew');
   // they scale with the depth like everyone else

@@ -7,7 +7,7 @@ import { decodeState, decodeGrid, applyGridDiff, unpackState } from '../shared/s
 import { speedFactor } from '../shared/sim/pilot.js';
 import { crewSpeed, walksFreely } from '../shared/sim/classes.js';
 import { moveActor } from '../shared/sim/combat.js';
-import { norm } from '../shared/sim/util.js';
+import { norm, readTime } from '../shared/sim/util.js';
 import { createRenderer } from './render.js';
 import { createUI } from './ui.js';
 import { initAudio, sfx, setIntensity, setJukebox, toggleMute, setListener, at, setThemeMusic, ambient, setVolume, getVolumes } from './audio.js';
@@ -15,6 +15,7 @@ import { themeSound, themeMusic } from './themes.js';
 import { tutorialSteps } from '../shared/sim/tutorial.js';
 import { roomCenter } from '../shared/sim/grid.js';
 import { drawCrew } from './sprites.js';
+import { speak, warmVoice, hasVoice } from './voice.js';
 import { vanity } from './vanity-store.js';
 import { lookFor } from '../shared/vanity.js';
 
@@ -483,6 +484,7 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
     if (me.hp < lastHp - 0.5 && me.alive) sfx.hurt();
     lastHp = me.hp;
     ambience(cur, dt);
+    for (const c of cur.crew) warmVoice(c.cls);   // (the voices of whoever is aboard, loaded ahead of time)
     if (!online) for (const m of cur.mobs) if (m.sayT > 0) m.sayT -= dt;
     // camera focus: urchid ghost mode, or (while you're down) the room you'll get back up in
     view.focus = me.cls === 'urchid' && me.ghost ? cur.crew.find((c) => c.id === me.ghost) : null;
@@ -597,7 +599,7 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
       case 'gameover': sfx.defeat(); break;
       case 'dfire': sfx.dfire(e.who, e.w); if (e.blocked) setTimeout(() => sfx.bubbleHit(), 560 + (e.delay || 0) * 1000); break;
       case 'impact': sfx.impact(); break;
-      case 'down': sfx.deathYell(e.cls); break;
+      case 'down': if (!hasVoice(e.cls)) sfx.deathYell(e.cls); break;   // (a recorded voice yells its own death line)
       case 'die': if (!(e.th && themeSound(e.th, 'die', e.x, e.y, { gap: 90 }))) sfx.creatureDie(e.voice, e.big); break;
       case 'themedock': themeSound(e.theme, 'taunt', e.x, e.y, { gap: 0, vol: 1 }); break;
       case 'chomp': sfx.chomp(); break;
@@ -622,12 +624,21 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
       case 'mainevent': sfx.mainevent(); break;
       case 'mission': if (e.crew === me.id) sfx.mission(); break;
       case 'fuse': sfx.fuse(); break;
+      case 'reactorbreach': sfx.alarm?.(); sfx.nuke?.(); break;
+      case 'fling': sfx.boom?.(140); sfx.deathYell?.(g.crew.find((c) => c.id === e.id)?.cls); break;
+      case 'crashland': sfx.crunch?.(); sfx.fire?.(); break;
+      case 'birthday': sfx.fanfare?.(); setTimeout(() => sfx.birthday?.(), 900); break;
+      case 'confetti': if (Math.random() < 0.3) sfx.pop?.(); break;
+      case 'boing': if (Math.random() < 0.35) sfx.pop?.(); break;
       case 'chain': sfx.zap(); break;
       case 'elem': sfx.elem(e.elem); break;
       case 'ability': if (e.id === 'pounce' || e.id === 'howl') sfx.bark(); if (e.id === 'insult') sfx.insult(); break;
       case 'say': {
         const a = g.crew.find((c) => c.id === e.id) || g.mobs.find((m) => m.id === e.id);
-        if (a && !a.cls) { a.say = e.text; a.sayT = 3.2; }
+        if (a && !a.cls) { a.say = e.text; a.sayT = readTime(e.text); }
+        // a recorded voice if there is one (crew by class; everyone else by who they are), else the synth chirp
+        const vk = a?.cls || (a?.isJoe ? 'joe' : a?.guest ? 'partyguest' : a?.hoarder ? 'shipeater' : a?.thief ? `thief.${a.thief}` : a?.event ? a.event : 'boarder');
+        if (a && Math.hypot(a.x - me.x, a.y - me.y) < 700 && speak(vk, a.id, e.text, a.x, a.y)) break;
         if (a && Math.hypot(a.x - me.x, a.y - me.y) < 500 && (a.alive !== false)) { at(a.x, a.y); if (a.cls) sfx.chirp(a.cls); else if (!a.isJoe) sfx.grunt(); at(null); }
         break;
       }

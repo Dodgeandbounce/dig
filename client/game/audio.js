@@ -2,13 +2,13 @@
 // thump, explosions roll, wrenches ring, fires crackle) rather than arcade bleeps, and every one is a
 // little different each time. Sounds in the world come from where they happen: panned left/right and
 // quieter the further away they are (call at(x, y) before playing one).
-let ac = null, master = null, musicGain = null, sfxGain = null, ambGain = null;
+let ac = null, master = null, musicGain = null, sfxGain = null, ambGain = null, voiceGain = null;
 let muted = false;
 try { muted = localStorage.getItem('doigo.muted') === '1'; } catch {}
 // volume sliders (the Esc menu): master, sound effects, music, ambience (fires, gears, the hose). 1 = normal, up to 2.
 const VOL_KEY = 'doigo.volume';
 const MASTER = 0.8, MUSIC = 0.17;
-const vol = { master: 1, sfx: 1, music: 1, amb: 1 };
+const vol = { master: 1, sfx: 1, music: 1, amb: 1, voice: 1 };
 try { Object.assign(vol, JSON.parse(localStorage.getItem(VOL_KEY) || '{}')); } catch {}
 let curOut = null;
 // How many sound voices are playing right now. A big fight could start hundreds at once, and the browser's
@@ -40,6 +40,7 @@ function applyVolumes() {
   master.gain.setTargetAtTime(muted ? 0 : MASTER * vol.master, now, 0.03);
   sfxGain.gain.setTargetAtTime(vol.sfx, now, 0.03);
   ambGain.gain.setTargetAtTime(vol.amb, now, 0.03);
+  voiceGain?.gain.setTargetAtTime(vol.voice, now, 0.03);
   musicGain.gain.setTargetAtTime(themeUrl ? 0.0001 : MUSIC * vol.music, now, 0.03);
   if (themeEl) themeEl.volume = Math.min(1, THEME_VOL * vol.music * vol.master);
 }
@@ -59,6 +60,7 @@ export function initAudio() {
     const comp = ac.createDynamicsCompressor(); comp.threshold.value = -16; comp.ratio.value = 4; comp.attack.value = 0.003; comp.release.value = 0.2;
     sfxGain = ac.createGain(); sfxGain.gain.value = vol.sfx; sfxGain.connect(comp); comp.connect(master);
     ambGain = ac.createGain(); ambGain.gain.value = vol.amb; ambGain.connect(comp);
+    voiceGain = ac.createGain(); voiceGain.gain.value = vol.voice; voiceGain.connect(master);   // (the crew's recorded voices: their own slider, past the compressor)
     musicGain = ac.createGain(); musicGain.gain.value = MUSIC * vol.music; musicGain.connect(master);
     startMusic();
   } catch { ac = null; }
@@ -68,24 +70,33 @@ export function toggleMute() { muted = !muted; try { localStorage.setItem('doigo
 // ---- recorded sounds (the old games' sfx): fetched and decoded once, then played like the synth's,
 // from wherever at() says
 const bufs = new Map();   // url -> AudioBuffer | 'loading' | 'bad'
-export function playSample(url, vol = 0.8) {
-  if (!ac || muted || !roomFor()) return;
+export function playSample(url, vol = 0.8, { voice = false, onEnd = null } = {}) {
+  if (!ac || muted || !roomFor()) return false;
   const p = place;
   const go = (buf) => {
     const src = ac.createBufferSource(); src.buffer = buf;
-    src.playbackRate.value = 1 + (R() - 0.5) * 0.08;   // (never quite the same twice)
+    if (!voice) src.playbackRate.value = 1 + (R() - 0.5) * 0.08;   // (never quite the same twice; voices stay as recorded)
     const g = ac.createGain(); g.gain.value = vol * 0.6 * (level.get(url) ?? 1) * (p ? p.vol : 1);
     src.connect(g);
-    const bus = curOut || sfxGain;
+    const bus = voice ? voiceGain : curOut || sfxGain;
     if (p?.pan && ac.createStereoPanner) { const sp = ac.createStereoPanner(); sp.pan.value = p.pan; g.connect(sp); sp.connect(bus); } else g.connect(bus);
-    voices++; src.onended = voiceDone;
+    voices++; src.onended = () => { voiceDone(); onEnd?.(); };
     src.start();
   };
   const b = bufs.get(url);
-  if (b instanceof AudioBuffer) return go(b);
-  if (b) return;   // (still loading, or it wouldn't decode)
+  if (b instanceof AudioBuffer) { go(b); return true; }
+  if (b) return b === 'loading';   // (still loading, or it wouldn't decode)
   bufs.set(url, 'loading');
-  fetch(url).then((r) => r.arrayBuffer()).then((a) => ac.decodeAudioData(a)).then((buf) => { bufs.set(url, buf); level.set(url, levelOf(buf)); go(buf); }).catch(() => bufs.set(url, 'bad'));
+  fetch(url).then((r) => r.arrayBuffer()).then((a) => ac.decodeAudioData(a)).then((buf) => { bufs.set(url, buf); level.set(url, voice ? Math.min(1.6, levelOf(buf) * 1.3) : levelOf(buf)); go(buf); }).catch(() => { bufs.set(url, 'bad'); onEnd?.(); });
+  return true;
+}
+/** Fetch and decode ahead of time (so a voice line plays the moment it's said). */
+export function preloadSample(url) {
+  if (!ac) return false;
+  if (bufs.has(url)) return true;
+  bufs.set(url, 'loading');
+  fetch(url).then((r) => r.arrayBuffer()).then((a) => ac.decodeAudioData(a)).then((buf) => { bufs.set(url, buf); level.set(url, Math.min(1.6, levelOf(buf) * 1.3)); }).catch(() => bufs.set(url, 'bad'));
+  return true;
 }
 
 // ---- a themed ship's music: while you're aboard one, its game's song plays and the synth fades out
@@ -291,6 +302,21 @@ export const sfx = {
   coconut() { if (throttle('coco', 80)) { tone({ f: 420, f2: 300, type: 'triangle', dur: 0.06, vol: 0.12 }); nz({ f: 1200, dur: 0.05, vol: 0.08, filter: 'bandpass', q: 3 }); } },
   /** A vein of riches: a brass fanfare. */
   fanfare() { const was = place; place = null; [[523, 0], [659, 0.12], [784, 0.24], [1047, 0.36], [784, 0.52], [1047, 0.64]].forEach(([f, d]) => { tone({ f, type: 'sawtooth', dur: 0.22, vol: 0.06, delay: d, filter: 'lowpass', j: 0 }); tone({ f: f * 2, type: 'triangle', dur: 0.2, vol: 0.03, delay: d, j: 0 }); }); for (let k = 0; k < 10; k++) tone({ f: 2400 + R() * 2400, type: 'sine', dur: 0.12, vol: 0.03, delay: 0.7 + k * 0.04, j: 0 }); place = was; },
+  /** Happy Birthday (the traditional tune, public domain), on a bright square lead with a little harmony. */
+  birthday() {
+    const was = place; place = null;
+    const N = { G4: 392, A4: 440, B4: 494, C5: 523, D5: 587, E5: 659, F5: 698, G5: 784 }, b = 0.36;
+    const tune = [['G4', .75], ['G4', .25], ['A4', 1], ['G4', 1], ['C5', 1], ['B4', 2], ['G4', .75], ['G4', .25], ['A4', 1], ['G4', 1], ['D5', 1], ['C5', 2],
+      ['G4', .75], ['G4', .25], ['G5', 1], ['E5', 1], ['C5', 1], ['B4', 1], ['A4', 2], ['F5', .75], ['F5', .25], ['E5', 1], ['C5', 1], ['D5', 1], ['C5', 3]];
+    let at = 0.2;
+    for (const [n, beats] of tune) {
+      tone({ f: N[n], type: 'square', dur: beats * b * 0.9, vol: 0.05, delay: at, filter: 'lowpass', j: 0 });
+      tone({ f: N[n] / 2, type: 'triangle', dur: beats * b * 0.9, vol: 0.05, delay: at, j: 0 });
+      at += beats * b;
+    }
+    for (let k = 0; k < 14; k++) tone({ f: 2400 + R() * 2400, type: 'sine', dur: 0.12, vol: 0.03, delay: at + k * 0.05, j: 0 });   // (and a sparkle at the end)
+    place = was;
+  },
   /** HELP! a whistle and a siren blip. */
   helpcall() { const was = place; place = null; tone({ f: 1400, f2: 2200, type: 'sine', dur: 0.2, vol: 0.07, j: 0 }); tone({ f: 2200, f2: 1400, type: 'sine', dur: 0.2, vol: 0.07, delay: 0.22, j: 0 }); tone({ f: 1400, f2: 2200, type: 'sine', dur: 0.2, vol: 0.07, delay: 0.44, j: 0 }); place = was; },
   /** Trying to fight with a menu open (it's in the way): a dull clank. */

@@ -1,6 +1,6 @@
 # Do I Go? — every spoken line
 
-973 spoken lines across 28 voices, plus 39 optional narration lines from Joe's notes.
+1053 spoken lines across 29 voices, plus 39 optional narration lines from Joe's notes.
 
 **How to record:** name each recording after its id, e.g. `pilot.fight.03.ogg` (ogg, mp3 or wav). One line per file. Leave a little silence at each end.
 Placeholders in `{braces}` are filled in by the game: `{name}` is a crew member's name, `{monster}` a monster's name, `{count}` a number. Record those lines with a short pause where the word goes (or skip them; the game can show text without a voice).
@@ -8,23 +8,23 @@ Placeholders in `{braces}` are filled in by the game: `{name}` is a crew member'
 
 ## Voices
 
-- [Zap the Pilot](#pilot) · 41 lines
-- [Angie the Engineer](#engineer) · 31 lines
-- [Reeser the Urchid](#urchid) · 424 lines
-- [Keen the Guard](#guard) · 28 lines
-- [Preeda the Chef](#chef) · 41 lines
-- [Buffy the MrClean](#mrclean) · 31 lines
-- [Bree the Missile Technician](#missiletech) · 27 lines
-- [Sargent Stin the Commando](#commando) · 31 lines
-- [Dood the Farmer](#farmer) · 32 lines
-- [York the Scientist](#scientist) · 30 lines
-- [Ruff the Dog](#dog) · 25 lines
-- [Needle the Chameleon](#chameleon) · 26 lines
-- [Dyke the Monster Trainer](#trainer) · 25 lines
-- [Miney the Jorbal](#jorbal) · 24 lines
-- [Bendin the Vaelift](#vaelift) · 26 lines
-- [013 the Agent](#agent) · 30 lines
-- [Slots the Slot Machine](#slots) · 28 lines
+- [Zap the Pilot](#pilot) · 45 lines
+- [Angie the Engineer](#engineer) · 35 lines
+- [Reeser the Urchid](#urchid) · 428 lines
+- [Keen the Guard](#guard) · 32 lines
+- [Preeda the Chef](#chef) · 45 lines
+- [Buffy the MrClean](#mrclean) · 35 lines
+- [Bree the Missile Technician](#missiletech) · 31 lines
+- [Sargent Stin the Commando](#commando) · 35 lines
+- [Dood the Farmer](#farmer) · 36 lines
+- [York the Scientist](#scientist) · 34 lines
+- [Ruff the Dog](#dog) · 29 lines
+- [Needle the Chameleon](#chameleon) · 30 lines
+- [Dyke the Monster Trainer](#trainer) · 29 lines
+- [Miney the Jorbal](#jorbal) · 28 lines
+- [Bendin the Vaelift](#vaelift) · 30 lines
+- [013 the Agent](#agent) · 34 lines
+- [Slots the Slot Machine](#slots) · 32 lines
 - [Enemy boarders](#boarder) · 27 lines
 - [Pirates](#thiefpirate) · 4 lines
 - [Thieves](#thiefthief) · 3 lines
@@ -33,8 +33,9 @@ Placeholders in `{braces}` are filled in by the game: `{name}` is a crew member'
 - [Hackers](#thiefhacker) · 3 lines
 - [The Ship-Eater](#shipeater) · 9 lines
 - [The virus swarm](#virus) · 4 lines
+- [Suicide lizards](#lizard) · 6 lines
 - [Joe (Zap's big brother)](#joe) · 5 lines
-- [Party guests](#partyguest) · 9 lines
+- [Party guests](#partyguest) · 15 lines
 - [Ally captain](#ally) · 3 lines
 - [Joe's notes and journal (optional narration)](#joenotes) · 39 lines
 
@@ -97,6 +98,13 @@ Placeholders in `{braces}` are filled in by the game: `{name}` is a crew member'
 - `pilot.death.01` No! I had the wheel! I HAD THE WHEEL!
 - `pilot.death.02` This is NOT how the story goes!
 - `pilot.death.03` Tell Joe... I drove better.
+
+### Flung home by a reactor blast, landing as a pile of burning bones
+
+- `pilot.bones.01` ...ow.
+- `pilot.bones.02` *rattle*
+- `pilot.bones.03` I can see my own ribs!
+- `pilot.bones.04` Not again.
 
 ### Undock countdown (nobody else called it)
 
@@ -181,6 +189,13 @@ Placeholders in `{braces}` are filled in by the game: `{name}` is a crew member'
 - `engineer.death.02` I can patch this... I can... nope.
 - `engineer.death.03` Not... the wrench...
 
+### Flung home by a reactor blast, landing as a pile of burning bones
+
+- `engineer.bones.01` ...ow.
+- `engineer.bones.02` *rattle*
+- `engineer.bones.03` I can see my own ribs!
+- `engineer.bones.04` Not again.
+
 
 ## Reeser the Urchid
 <a id="urchid"></a>
@@ -225,6 +240,13 @@ Placeholders in `{braces}` are filled in by the game: `{name}` is a crew member'
 
 - `urchid.fire.01` It's getting warm in here. Finally, decent ambience.
 - `urchid.fire.02` If my chair burns, I am suing everybody.
+
+### Flung home by a reactor blast, landing as a pile of burning bones
+
+- `urchid.bones.01` ...ow.
+- `urchid.bones.02` *rattle*
+- `urchid.bones.03` I can see my own ribs!
+- `urchid.bones.04` Not again.
 
 ### Left mouse: quick jabs at whoever is nearest
 
@@ -722,7 +744,7 @@ _{name} is the target's name._
 ## Keen the Guard
 <a id="guard"></a>
 
-*Fastest patrol on the ship. Seeker sense shows every enemy through walls. Guards, repairs and grows the vault.*
+*Fastest patrol on the ship. Seeker sense shows every enemy through walls. Guards, repairs and grows the vault. Also the ROOM MASTER: when the ship is full, decides which room makes way for a new arrival.*
 
 ### Now and then, walking around the ship
 
@@ -771,6 +793,13 @@ _{name} is the target's name._
 - `guard.death.01` Impossible! I am the FASTEST!
 - `guard.death.02` The vault... guard... the...
 - `guard.death.03` I was on PATROL!
+
+### Flung home by a reactor blast, landing as a pile of burning bones
+
+- `guard.bones.01` ...ow.
+- `guard.bones.02` *rattle*
+- `guard.bones.03` I can see my own ribs!
+- `guard.bones.04` Not again.
 
 ### Locks down the vault
 
@@ -847,6 +876,13 @@ _{name} is the target's name._
 - `chef.death.02` Who's gonna feed you idiots now?!
 - `chef.death.03` Tell them... more salt...
 
+### Flung home by a reactor blast, landing as a pile of burning bones
+
+- `chef.bones.01` ...ow.
+- `chef.bones.02` *rattle*
+- `chef.bones.03` I can see my own ribs!
+- `chef.bones.04` Not again.
+
 
 ## Buffy the MrClean
 <a id="mrclean"></a>
@@ -902,6 +938,13 @@ _{name} is the target's name._
 - `mrclean.death.01` I... am... spotless... *thud*
 - `mrclean.death.02` Now look at this MESS I made.
 - `mrclean.death.03` NOT THE BICEPS!
+
+### Flung home by a reactor blast, landing as a pile of burning bones
+
+- `mrclean.bones.01` ...ow.
+- `mrclean.bones.02` *rattle*
+- `mrclean.bones.03` I can see my own ribs!
+- `mrclean.bones.04` Not again.
 
 ### Deep clean ({count} = how many messes were cleaned)
 
@@ -962,6 +1005,13 @@ _{name} is the target's name._
 - `missiletech.death.02` Boom is... my... love language...
 - `missiletech.death.03` Mis... fire...
 
+### Flung home by a reactor blast, landing as a pile of burning bones
+
+- `missiletech.bones.01` ...ow.
+- `missiletech.bones.02` *rattle*
+- `missiletech.bones.03` I can see my own ribs!
+- `missiletech.bones.04` Not again.
+
 
 ## Sargent Stin the Commando
 <a id="commando"></a>
@@ -1018,6 +1068,13 @@ _{name} is the target's name._
 - `commando.death.01` MEDIC! Wait, we don't have a medic!
 - `commando.death.02` I've had worse! ...No I haven't!
 - `commando.death.03` Tell Sarge... I am Sarge.
+
+### Flung home by a reactor blast, landing as a pile of burning bones
+
+- `commando.bones.01` ...ow.
+- `commando.bones.02` *rattle*
+- `commando.bones.03` I can see my own ribs!
+- `commando.bones.04` Not again.
 
 ### Throws TNT
 
@@ -1077,6 +1134,13 @@ _{name} is the target's name._
 - `farmer.death.01` My crops! Who'll water my crops?!
 - `farmer.death.02` Shoulda stayed on the farm...
 - `farmer.death.03` Plant me... somewhere nice...
+
+### Flung home by a reactor blast, landing as a pile of burning bones
+
+- `farmer.bones.01` ...ow.
+- `farmer.bones.02` *rattle*
+- `farmer.bones.03` I can see my own ribs!
+- `farmer.bones.04` Not again.
 
 ### Plants a scarecrow
 
@@ -1145,6 +1209,13 @@ _{name} is the target's name._
 - `scientist.death.02` My hypothesis... was wrong...
 - `scientist.death.03` Peer review... was... brutal...
 
+### Flung home by a reactor blast, landing as a pile of burning bones
+
+- `scientist.bones.01` ...ow.
+- `scientist.bones.02` *rattle*
+- `scientist.bones.03` I can see my own ribs!
+- `scientist.bones.04` Not again.
+
 
 ## Ruff the Dog
 <a id="dog"></a>
@@ -1198,6 +1269,13 @@ _{name} is the target's name._
 - `dog.death.01` AWOOOooo...
 - `dog.death.02` *sad whimper*
 - `dog.death.03` Bark? ...bark.
+
+### Flung home by a reactor blast, landing as a pile of burning bones
+
+- `dog.bones.01` ...ow.
+- `dog.bones.02` *rattle*
+- `dog.bones.03` I can see my own ribs!
+- `dog.bones.04` Not again.
 
 ### Howls
 
@@ -1256,6 +1334,13 @@ _{name} is the target's name._
 - `chameleon.death.02` Nobody sees me! NOBODY!
 - `chameleon.death.03` Shhh... I'm... hiding... forever...
 
+### Flung home by a reactor blast, landing as a pile of burning bones
+
+- `chameleon.bones.01` ...ow.
+- `chameleon.bones.02` *rattle*
+- `chameleon.bones.03` I can see my own ribs!
+- `chameleon.bones.04` Not again.
+
 
 ## Dyke the Monster Trainer
 <a id="trainer"></a>
@@ -1304,6 +1389,13 @@ _{name} is the target's name._
 - `trainer.death.01` I choose... the floor...
 - `trainer.death.02` My monsters will avenge me! Probably!
 - `trainer.death.03` Return... to... cube...
+
+### Flung home by a reactor blast, landing as a pile of burning bones
+
+- `trainer.bones.01` ...ow.
+- `trainer.bones.02` *rattle*
+- `trainer.bones.03` I can see my own ribs!
+- `trainer.bones.04` Not again.
 
 ### Recalls monsters (one / several)
 
@@ -1365,6 +1457,13 @@ _{name} is the target's name._
 - `jorbal.death.02` *pop*
 - `jorbal.death.03` Bubble... burst...
 
+### Flung home by a reactor blast, landing as a pile of burning bones
+
+- `jorbal.bones.01` ...ow.
+- `jorbal.bones.02` *rattle*
+- `jorbal.bones.03` I can see my own ribs!
+- `jorbal.bones.04` Not again.
+
 
 ## Bendin the Vaelift
 <a id="vaelift"></a>
@@ -1414,6 +1513,13 @@ _{name} is the target's name._
 - `vaelift.death.01` The other dimension... was right there!
 - `vaelift.death.02` The Vurfenstaff... disappointed...
 - `vaelift.death.03` Premium service... cancelled...
+
+### Flung home by a reactor blast, landing as a pile of burning bones
+
+- `vaelift.bones.01` ...ow.
+- `vaelift.bones.02` *rattle*
+- `vaelift.bones.03` I can see my own ribs!
+- `vaelift.bones.04` Not again.
 
 ### Comes out of phase stuck inside a wall
 
@@ -1472,6 +1578,13 @@ _{name} is the target's name._
 - `agent.death.01` The name's... 013... was...
 - `agent.death.02` This wasn't in the briefing!
 - `agent.death.03` Shaken... AND stirred...
+
+### Flung home by a reactor blast, landing as a pile of burning bones
+
+- `agent.bones.01` ...ow.
+- `agent.bones.02` *rattle*
+- `agent.bones.03` I can see my own ribs!
+- `agent.bones.04` Not again.
 
 ### Plants C4 (anywhere / on a door)
 
@@ -1544,6 +1657,13 @@ _{name} is the target's name._
 - `slots.death.01` TILT! TILT! GAME OVER!
 - `slots.death.02` *sad descending slot noises*
 - `slots.death.03` House... lost...
+
+### Flung home by a reactor blast, landing as a pile of burning bones
+
+- `slots.bones.01` ...ow.
+- `slots.bones.02` *rattle*
+- `slots.bones.03` I can see my own ribs!
+- `slots.bones.04` Not again.
 
 
 ## Enemy boarders
@@ -1683,6 +1803,21 @@ _{name} is the target's name._
 - `virus.spawn.04` AAAH AAAH AAAH!
 
 
+## Suicide lizards
+<a id="lizard"></a>
+
+*Lizards with dynamite strapped to them. Unhinged, joyful, LOUD.*
+
+### Lights the fuse and charges
+
+- `lizard.charge.01` AAAAAAAAAH!
+- `lizard.charge.02` FOR THE SWAMP!
+- `lizard.charge.03` TELL MY EGGS I LOVED THEM!
+- `lizard.charge.04` NO REGRETS!
+- `lizard.charge.05` LIGHT ME UP!
+- `lizard.charge.06` HERE I GOOOO!
+
+
 ## Joe (Zap's big brother)
 <a id="joe"></a>
 
@@ -1719,6 +1854,15 @@ _{name} is the target's name._
 - `partyguest.say.07` This tunnel is SO much more fun with friends!
 - `partyguest.say.08` Who brought the rolls? I LOVE whoever brought the rolls.
 - `partyguest.say.09` Don't mind the confetti, it's biodegradable. Probably.
+
+### At the -4444km birthday party
+
+- `partyguest.birthday.01` HAPPY BIRTHDAY, COMMANDERSTITCH!
+- `partyguest.birthday.02` Make a wish! Then make another one!
+- `partyguest.birthday.03` Who wants the piece with the most frosting?
+- `partyguest.birthday.04` Speech! Speech! SPEECH!
+- `partyguest.birthday.05` We dug four thousand kilometres for this party!
+- `partyguest.birthday.06` Gold for the birthday crew!
 
 
 ## Ally captain

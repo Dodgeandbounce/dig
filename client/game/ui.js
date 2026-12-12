@@ -14,6 +14,8 @@ import { hoseFlow, hoseRange } from '../shared/sim/water.js';
 import { speedFactor } from '../shared/sim/pilot.js';
 import { gunPeriod, ROUTE_AFK } from '../shared/sim/game.js';
 import { drawMob, drawCrew } from './sprites.js';
+import { readTime } from '../shared/sim/util.js';
+import { removableRooms, fitsAfter } from '../shared/sim/roommaster.js';
 import { VANITY, canBuy, isGod, lookFor } from '../shared/vanity.js';
 import { CLASS_ORDER } from '../shared/sim/data.js';
 
@@ -60,7 +62,8 @@ export function createUI(root, api) {
     <div class="g-toast hidden"></div>
     <div class="g-hold hidden"></div>
     <div class="g-credits hidden"></div>
-    <div class="g-actions"><button class="g-ghostoff hidden">👁 Back to my own eyes</button><button class="g-store hidden">⚓ Back to the market</button><button class="g-vote hidden"></button><button class="g-trader hidden"></button><button class="g-party hidden">🎉 Call it a night</button><button class="g-mission hidden"></button><button class="g-undock hidden"></button><button class="g-seal hidden"></button><button class="g-flee hidden"></button><button class="g-burn hidden" title="Redline an engine until it bursts: we tear free right now, guaranteed. Costs the engine (and sets it on fire).">🔥 Burn an engine: escape NOW</button></div>
+    <div class="g-bday hidden"></div>
+    <div class="g-actions"><button class="g-ghostoff hidden">👁 Back to my own eyes</button><button class="g-store hidden">⚓ Back to the market</button><button class="g-vote hidden"></button><button class="g-trader hidden"></button><button class="g-party hidden">🎉 Call it a night</button><button class="g-roomask hidden"></button><button class="g-mission hidden"></button><button class="g-undock hidden"></button><button class="g-seal hidden"></button><button class="g-flee hidden"></button><button class="g-burn hidden" title="Redline an engine until it bursts: we tear free right now, guaranteed. Costs the engine (and sets it on fire).">🔥 Burn an engine: escape NOW</button></div>
     <div class="g-spawn hidden"></div>
     <form class="g-chat hidden"><input maxlength="200" placeholder="Say something to the crew… (Enter)"></form>
   `;
@@ -120,7 +123,7 @@ export function createUI(root, api) {
     if (act.ui) { api.ui(act.ui, act); return; }
     api.cmd(act);
     if (act.t === 'route' || act.t === 'storyOk') myVote = voteKey(api.game?.() || lastG);
-    if (['route', 'storyOk', 'continue', 'vent', 'switchClass', 'pickStarter', 'disguise'].includes(act.t)) closeModal();
+    if (['route', 'storyOk', 'continue', 'vent', 'switchClass', 'pickStarter', 'disguise', 'roomSwap'].includes(act.t)) closeModal();
     if (act.t === 'helm' && act.on) closeModal();
     if (act.t === 'buyRoom') roomPick = null;
     setTimeout(() => render(true), 30);
@@ -133,6 +136,7 @@ export function createUI(root, api) {
   $('.g-burn').addEventListener('click', (e) => { e.currentTarget.blur(); api.sfx?.ui(); api.cmd({ t: 'burnEngine' }); });
   $('.g-vote').addEventListener('click', (e) => { e.currentTarget.blur(); api.sfx?.ui(); const g = lastG; if (g?.storyOpen) openModal('story', g.storyOpen); else if (g?.phase === 'route') openModal('route'); });
   $('.g-trader').addEventListener('click', (e) => { e.currentTarget.blur(); api.sfx?.ui(); openModal('trader'); });
+  $('.g-roomask').addEventListener('click', (e) => { e.currentTarget.blur(); api.sfx?.ui(); openModal('roomask'); });
   $('.g-party').addEventListener('click', (e) => { e.currentTarget.blur(); api.sfx?.ui(); api.cmd({ t: 'leaveParty' }); });
   $('.g-mission').addEventListener('click', (e) => { e.currentTarget.blur(); api.sfx?.ui(); openModal('mission'); });
   $('.g-credits').addEventListener('click', (e) => { if (e.target.closest('[data-scores]')) { creditsSkipped = true; openModal('end'); } });
@@ -208,9 +212,9 @@ export function createUI(root, api) {
     el.style.setProperty('--c', D[3]);
     el.innerHTML = `<div class="ic">${D[0]}</div><div class="tt">${esc(D[1])}</div>${D[2] ? `<div class="st">${esc(D[2])}</div>` : ''}`;
     el.classList.remove('hidden', 'go'); void el.offsetWidth; el.classList.add('go');
-    clearTimeout(destT); destT = setTimeout(() => el.classList.add('hidden'), 3400);
+    clearTimeout(destT); destT = setTimeout(() => el.classList.add('hidden'), Math.max(3400, readTime(`${D[1]} ${D[2] || ''}`) * 1000));
   }
-  function toast(text) { const el = $('.g-toast'); el.textContent = text; el.classList.remove('hidden'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.add('hidden'), 2600); }
+  function toast(text) { const el = $('.g-toast'); el.textContent = text; el.classList.remove('hidden'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.add('hidden'), readTime(text, 2.6) * 1000); }
 
   // -------------------------------------------------------------------------
   function update(g, me, view) {
@@ -293,7 +297,7 @@ export function createUI(root, api) {
     // log
     const logEl = $('.g-log');
     if (logItems.length) {
-      logEl.innerHTML = logItems.slice(-7).map((l) => `<div class="l-${l.kind}" style="opacity:${Math.max(0.25, 1 - (performance.now() - l.at) / 16000)}">${esc(l.text)}</div>`).join('');
+      logEl.innerHTML = logItems.slice(-7).map((l) => `<div class="l-${l.kind}" style="opacity:${Math.max(0.25, 1 - (performance.now() - l.at) / (16000 + 2 * readTime(l.text) * 1000))}">${esc(l.text)}</div>`).join('');
     }
     // prompt
     const pr = $('.g-prompt');
@@ -343,6 +347,10 @@ export function createUI(root, api) {
     const tr = $('.g-trader');
     tr.classList.toggle('hidden', !g.trader || modalKind === 'trader');
     if (g.trader) tr.textContent = g.trader.party ? '🎉 Trade with the party' : `🛒 Trader alongside (${Math.ceil(g.trader.t)}s)`;
+    // Keen, the room master: somebody's waiting for a room
+    const ra = $('.g-roomask'), asking = g.roomAsk && me?.cls === 'guard' && modalKind !== 'roomask';
+    ra.classList.toggle('hidden', !asking);
+    if (asking) ra.textContent = `🔑 Room master: make room for the ${CLASSES[g.roomAsk.cls]?.name}`;
     const party = (g.enemyShips || []).find((s) => s.kind === 'party' && !s.done && s.docked);
     $('.g-party').classList.toggle('hidden', !party || (g.skipper?.human && g.skipper !== me));
     if (modalKind === 'trader' && !g.trader) closeModal();
@@ -402,6 +410,10 @@ export function createUI(root, api) {
   function escapeTime(g) { const n = g.rooms.filter((r) => r.owner === 'us' && r.type === 'engine' && r.sys.hp > 0).length; return Math.round(14 / (1 + 0.4 * Math.max(0, n - 1)) * (n ? 1 : 1.6)); }
 
   function encounterLine(g) {
+    const hot = (g.enemyShips || []).find((x) => x.coreT != null && !x.gone);
+    if (hot) return `☢ ${hot.name.toUpperCase()}'S REACTOR BLOWS IN ${Math.ceil(hot.coreT)}s: GET OFF IT!`;
+    const crip = (g.enemyShips || []).find((x) => x.crippled && !x.done && !x.gone);
+    if (crip) return `☢ ${crip.name} is crippled: blow its REACTOR CORE`;
     const party = (g.enemyShips || []).find((x) => x.kind === 'party' && !x.gone && !x.done);
     if (party) return `🎉 PARTY ABOARD ${party.name.toUpperCase()}`;
     const ships = (g.enemyShips || []).filter((x) => !x.gone);
@@ -633,6 +645,7 @@ export function createUI(root, api) {
       case 'end': html = endHtml(g); break;
       case 'mission': html = missionHtml(g, me); break;
       case 'trader': html = traderHtml(g, me); break;
+      case 'roomask': html = roomAskHtml(g, me); break;
       case 'starter': html = starterHtml(g, me); break;
       case 'stranded': html = `<h2>⚠ Stranded</h2><p>Out of fuel in the middle of the dirt. You can call for a fuel drop (60 money). Every ship in the area will hear it — expect company.</p><div class="row"><button data-act='{"t":"callFuel"}'>Call for fuel (60)</button></div>`; break;
     }
@@ -759,8 +772,10 @@ export function createUI(root, api) {
         body = `<p>Where should the new <b>${ROOMS[roomPick].name}</b> go?${w * h > 1 ? ` It takes ${w}×${h} slots: click where its top-left corner goes.` : ' Click a free slot.'}</p>${shipMapHtml(g, roomPick)}<div class="row"><button class="ghost" data-act='{"pick":null}'>Cancel</button></div>`;
       } else {
         const used = g.ourRooms.reduce((a, r) => { const [w, h] = roomSize(r.type); return a + w * h; }, 0);
+        const tear = me.cls === 'guard' ? removableRooms(g) : [];
         body = `<p class="muted">The ship grows one room at a time. New crew bring their own room. ${used}/${SHIP_COLS * SHIP_ROWS} slots used.</p><div class="grid2">${BUYABLE_ROOMS.map((r) => { const n = g.ourRooms.filter((x) => x.type === r.type).length; const cost = Math.round(r.cost * (1 + 0.5 * n));
-          return `<div class="item"><b>${ROOMS[r.type].name} <small>×${n}</small></b><span>${r.desc}</span>${btn(`Build (${cost})`, { pick: r.type }, me.wallet >= cost && g.freeSlots(r.type).length > 0)}</div>`; }).join('')}</div>${shipMapHtml(g, null)}`;
+          return `<div class="item"><b>${ROOMS[r.type].name} <small>×${n}</small></b><span>${r.desc}</span>${btn(`Build (${cost})`, { pick: r.type }, me.wallet >= cost && g.freeSlots(r.type).length > 0)}</div>`; }).join('')}</div>${shipMapHtml(g, null)}
+          ${tear.length ? `<h3>🔑 Room master</h3><p class="muted">You're Keen: tear a room out to free its slot (rooms the ship can't run without aren't listed).</p><div class="grid2">${tear.map((i) => { const r = g.ourRooms[i]; return `<div class="item"><b>${esc(ROOMS[r.type].name)}</b><span>slot ${r.sx + 1},${r.sy + 1}</span>${btn('Tear it out', { t: 'demolish', room: i })}</div>`; }).join('')}</div>` : ''}`;
       }
     } else if (portTab === 'crew') {
       body = `${P.recruits.length ? `<p class="good">New crew signed on here: ${P.recruits.map((c) => CLASSES[c].name).join(', ')}</p>` : ''}${switchListHtml(g, me)}`;
@@ -941,7 +956,7 @@ export function createUI(root, api) {
   /** Volume sliders: their values are filled in after the menu is drawn (so dragging one doesn't redraw it). */
   function soundHtml() {
     const row = (k, label) => `<label class="vol"><span>${label}</span><input type="range" min="0" max="200" step="5" data-vol="${k}"><b data-volv="${k}"></b></label>`;
-    return `<div class="vols"><h3>🔊 Sound</h3>${row('master', 'Everything')}${row('sfx', 'Sound effects')}${row('music', 'Music')}${row('amb', 'Ambience (fires, gears, hoses)')}</div>`;
+    return `<div class="vols"><h3>🔊 Sound</h3>${row('master', 'Everything')}${row('sfx', 'Sound effects')}${row('music', 'Music')}${row('amb', 'Ambience (fires, gears, hoses)')}${row('voice', 'Voices')}</div>`;
   }
   function fillVolumes() {
     const v = api.getVolumes?.(); if (!v) return;
@@ -1024,6 +1039,19 @@ export function createUI(root, api) {
         ${s.goldBars ? `<div class="item gold"><b>🥇 Sell gold</b><span>${s.goldBars} bars · they pay ${Math.round(goldBarValue(g.tier) * (T_.gold ? 1.1 : 1))} a bar${T_.gold ? ' (they came for it: a little extra)' : ''}, split between the crew</span><div class="row">${btn('Sell 1', { t: 'trade', what: 'sellGold' })}${btn('Sell all', { t: 'trade', what: 'sellGold', all: true })}</div></div>` : ''}
         ${T_.guns.map((id, i) => { const G = SHIP_GUNS[id]; return `<div class="item"><b>${gunLabel(id)} <small>⚡${G.power}</small>${G.trader ? ' <small class="good">trader only</small>' : ''}</b><span>${G.desc}</span>${btn(`Buy (${G.cost})`, { t: 'trade', what: 'buyGun', i }, me.wallet >= G.cost)}</div>`; }).join('')}
       </div><div class="row end"><button data-act='{"close":1}'>Done</button></div>`;
+  }
+  /** Keen, the room master: the ship is full and somebody new wants to sign on. Which room comes out? */
+  function roomAskHtml(g, me) {
+    const ask = g.roomAsk;
+    if (!ask) return '<h2>🔑 Room master</h2><p class="muted">Nobody is waiting for a room right now.</p><div class="row end"><button data-act=\'{"close":1}\'>Close</button></div>';
+    const C = CLASSES[ask.cls], type = C.room;
+    const opts = removableRooms(g).filter((i) => fitsAfter(g, i, type));
+    return `<h2>🔑 Room master</h2><p><b>${esc(C.name)}</b> wants to sign on, but every slot on the ship is taken. Their room is the <b>${esc(ROOMS[type].name)}</b>.</p>
+      <p class="muted">${me?.cls === 'guard' ? 'You decide which room gets torn out to make space (rooms the ship can\'t do without aren\'t on the list).' : "Keen (the Guard) decides."}</p>
+      <div class="grid2">${opts.map((i) => { const r = g.ourRooms[i]; const n = g.ourRooms.filter((x) => x.type === r.type).length;
+        return `<div class="item"><b>${esc(ROOMS[r.type].name)}</b><span>${n > 1 ? `one of ${n}` : 'the only one'} · slot ${r.sx + 1},${r.sy + 1}</span><button ${me?.cls === 'guard' ? '' : 'disabled'} data-act='${JSON.stringify({ t: 'roomSwap', room: i })}'>Tear it out</button></div>`; }).join('') || '<p class="muted">Nothing can come out to fit it.</p>'}</div>
+      ${shipMapHtml(g, null)}
+      <div class="row end"><button class="ghost" ${me?.cls === 'guard' ? '' : 'disabled'} data-act='{"t":"roomSwap","room":null}'>Turn them away</button><button class="ghost" data-act='{"close":1}'>Later</button></div>`;
   }
   /** The monster trainer's first pet. */
   function starterHtml(g, me) {
@@ -1193,6 +1221,7 @@ export function createUI(root, api) {
       case 'log': logItems.push({ kind: e.kind, text: e.text, at: performance.now() }); if (logItems.length > 40) logItems.shift(); break;
       case 'panel': if (me && e.crew === me.id) { if (e.panel === 'helm' && g.phase === 'descent' && me.cls === 'pilot') { api.cmd({ t: 'helm', on: true }); } else openModal('panel', { panel: e.panel, room: e.room, vent: e.vent, sel: 0 }); } break;
       case 'gunfound': toast(`🔫 Found a ${SHIP_GUNS[e.id]?.name || 'gun'}! The missile tech can install it at the weapons bay.`); break;
+      case 'roomask': if (me && e.crew === me.id) openModal('roomask'); break;
       case 'recruit': toast(`🦊 ${e.name} the ${CLASSES[e.cls].name} joined the crew!`); arrival(e); break;
       case 'blessing': toast('✨ HALLELUJAH! The whole ship is spotless: +2 stars on everything for 8 stops!'); break;
       case 'goldraid': toast('🥷 Thieves and hackers are coming for the gold! Their plasma shields stop our guns: board them!'); break;
@@ -1206,6 +1235,7 @@ export function createUI(root, api) {
       case 'watch': if (me && e.crew === me.id) toast(`⌚ New mark: ${e.target}. ${e.text}`); break;
       case 'event': toast(`${e.good ? '✨' : '⚠'} ${e.name}!`); break;
       case 'mainevent': toast(`☠ THE MAIN EVENT: ${e.name}`); break;
+      case 'birthday': { const el = $('.g-bday'); el.innerHTML = '<div class="cake">🎂</div><div class="w1">HAPPY BIRTHDAY</div><div class="w2">COMMANDERSTITCH</div><div class="km">-4444km below Sea Level</div>'; el.classList.remove('hidden', 'go'); void el.offsetWidth; el.classList.add('go'); clearTimeout(el.t); el.t = setTimeout(() => el.classList.add('hidden'), 9000); break; }
       case 'unlock': toast('📡 Signal locked!'); break;
       case 'switch': if (!api.online || (me && (e.to === me.id || e.from === me.id))) toast('You switched class.'); break;
     }

@@ -5,7 +5,7 @@ import {
   moveActor, melee, fireBullet, spawnProj, explode, damage, stat, addBuff, healActor, roomAt,
   hostiles, popBubble, airAt, addMess, dropPickup, damageSystem, hitTile, tileOwner, extinguish, gainXp, unstick, collides, downCrew,
 } from './combat.js';
-import { clamp, norm, dist, dist2, angTo, uid } from './util.js';
+import { clamp, norm, dist, dist2, angTo, uid, readTime } from './util.js';
 import { secretTick, secretShot, freeCoin, extraBullets, sec, botSecrets, jackpotRain } from './secrets.js';
 import { toggleHose, dropHose, hoseTick } from './water.js';
 import { CUBES, spawnMonster, monRec } from './monsters.js';
@@ -366,7 +366,7 @@ export function roast(g, c, t) {
   g.fx({ t: 'insult', x: c.x, y: c.y, crew: c.id });
 }
 export function say(g, c, text, to) {
-  c.say = text; c.sayT = 3.2;
+  c.say = text; c.sayT = readTime(text);
   g.fx({ t: 'say', id: c.id, text, to: to?.name });
 }
 

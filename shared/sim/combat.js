@@ -1,7 +1,8 @@
 // Movement, weapons, projectiles, explosions, destructible tiles and systems, pickups.
 import { T, TILE, TILE_HP, WEAPONS, ENEMY_WEAPONS, CLASSES, SLOT_W, SLOT_H, BULLET_SLOW, GEMS, GEM_ORDER, MAP_W, MAP_H, CLASS_UP_MAX, xpCost, CANDY, DEATH_LINES, HEALTH_THICK } from './data.js';
 import { idx, inMap, rw, rh, roomCenter } from './grid.js';
-import { clamp, norm, dist, dist2, angTo, angDiff, uid } from './util.js';
+import { clamp, norm, dist, dist2, angTo, angDiff, uid, readTime } from './util.js';
+import { reactorDown } from './reactor.js';
 import { secretHit, onExplode, singularity, megaPop, sec } from './secrets.js';
 import { spillMilk } from './water.js';
 import { CUBES, MON_MAX, monRec, monGainXp, recOf } from './monsters.js';
@@ -115,6 +116,9 @@ export function nearestHostile(g, from, team, maxD = Infinity, needLos = false) 
   let best = null, bd = maxD * maxD;
   for (const h of hostiles(g, team)) {
     if (team !== 'crew' && h.cloaked && dist2(from, h) > 40 * 40) continue;
+    if (team === 'crew' && h.cloaked && dist2(from, h) > 40 * 40) continue;   // (their chameleon, sneaking up)
+    if (team === 'crew' && h.disguised) continue;
+    if (team === 'crew' && h.invuln) continue;   // (a reactor core behind a hull that's still up: no point)                             // (their agent in our uniform: one of us, obviously)
     if (team === 'enemy' && h.disguise != null) continue;   // 013 in their uniform: one of them, obviously
     const d = dist2(from, h);
     if (d < bd && (!needLos || g.grid.los(from.x, from.y, h.x, h.y, g.doors))) { bd = d; best = h; }
@@ -144,12 +148,15 @@ export function damage(g, t, amt, src = {}) {
   if (t.reinforced) mul -= 0.5;
   if (t.tough?.[1]) mul -= HEALTH_THICK * t.tough[1];   // (the health tree's Thick Skin)
   amt *= Math.max(0.1, mul);
+  amt = Math.min(amt, Math.max(1, t.hp + 1));   // (overkill doesn't need a billion on the damage number)
   if (t.team === 'crew') t.lastHurtAt = g.time;
   if (t.cls && t.hp > t.maxHp * 0.3 && t.hp - amt <= t.maxHp * 0.3 && t.hp - amt > 0) g.quip?.(t, 'hurt');
   t.hp -= amt;
   t.hurtT = 0.15;
   g.fx({ t: 'hit', x: t.x, y: t.y, team: t.team, amt: Math.round(amt), th: t.theme });
   if (t.cloaked && t.team === 'crew') t.cloakBreak = 1;
+  if (t.team === 'enemy' && t.cloaked) t.cloaked = false;   // (hit their chameleon: there it is)
+  if (t.disguised) { t.disguised = null; t.disguiseT = 30; g.fx({ t: 'text', x: t.x, y: t.y - 26, text: 'AGENT!', color: '#ff6060' }); g.log('alert', "🕵 That wasn't one of ours: it's THEIR AGENT!"); }
   if (src.owner && t.team === 'enemy') t.lastHitBy = src.owner;
   if (t.hp <= 0) {
     if (t.team === 'crew' && !t.isMonster && !t.isJoe) downCrew(g, t);
@@ -166,7 +173,7 @@ export function downCrew(g, c, how) {
   // everybody goes out in character, flipping over with their tongue out, and nobody believes it
   c.deadT = 0; c.dieSeed = g.rng.int(0, 999);
   const line = how || g.rng.pick(DEATH_LINES[c.cls] || ['No way. NO WAY.']);
-  c.say = line; c.sayT = 3.2;
+  c.say = line; c.sayT = readTime(line);
   g.fx({ t: 'down', x: c.x, y: c.y, cls: c.cls, id: c.id });
   g.fx({ t: 'say', id: c.id, text: line });
   g.log('combat', `${c.name} is down! "${line}"`);
@@ -178,6 +185,9 @@ export function downCrew(g, c, how) {
 export function killMob(g, m, src = {}) {
   m.alive = false;
   m.hp = 0;
+  if (m.reactorFor != null) reactorDown(g, m);
+  // shoot a suicide lizard and its dynamite still goes off (a smaller bang, right where it fell)
+  if (m.event === 'lizard' && m.blast && !m.boomed) { m.boomed = true; explode(g, m.x, m.y, m.blast.r * 0.75, m.blast.dmg * 0.6, 'wild', m, { kind: 'dynamite', hull: true }); }
   if (m.isJoe) { g.joeDied(); return; }
   if (m.officer && m.team === 'enemy') g.officerDown?.(m);
   if (m.team === 'crew' && m.isMonster) { // summoned monster KO -> back to the pen
@@ -552,9 +562,10 @@ export function melee(g, a, w, ang, team, opts = {}) {
     if (d > range + t.r) continue;
     if (Math.abs(angDiff(ang, angTo(a, t))) > (w.arc || 1.2) / 2 && d > t.r + 6) continue;
     let dmg = w.dmg * (opts.mul || 1);
-    // a knife in the back: instant kill (bosses and the Hoarder just take a lot). From the front: a normal stab.
-    if (w.backstab && isBehind(a, t)) {
-      dmg = t.boss || t.hoarder ? dmg * 6 : t.hp + 1;
+    // a knife in the back (or from someone they never saw coming): instant kill, armour or not (bosses and
+    // the Ship-Eater just take a lot). From the front: a normal stab.
+    if (w.backstab && (isBehind(a, t) || a.cloaked || (t.target && t.target !== a && t.target.id !== a.id))) {
+      dmg = t.boss || t.hoarder ? dmg * 6 : 1e9;
       g.fx({ t: 'backstab', x: t.x, y: t.y });
       if (a.cls) gainXp(g, a, 4);
     }
@@ -573,7 +584,7 @@ export function melee(g, a, w, ang, team, opts = {}) {
 export function isBehind(a, t) {
   const f = t.facing || 0;
   const toA = Math.atan2(a.y - t.y, a.x - t.x);
-  return Math.abs(angDiff(f, toA)) > Math.PI * 0.62;
+  return Math.abs(angDiff(f, toA)) > Math.PI * 0.55;   // (anywhere from the sides round to the back)
 }
 
 // ---------------------------------------------------------------------------
@@ -801,6 +812,7 @@ export function updatePickups(g, dt) {
       if (p.z > 0) continue;
       if (p.kind === 'gem' && s.gems < s.gemCap) { const G = GEMS[p.sub] || GEMS.quartz, n = Math.min(s.gemCap - s.gems, p.amt); s.gems += n; s.gemValue = (s.gemValue || 0) + (p.val ? Math.round(p.val * n / p.amt) : G.value * n); }
       else if (p.kind === 'ore') s.scrap += p.amt * 3;
+      else if (p.kind === 'chunk') { s.scrap += p.amt; g.fx({ t: 'text', x: p.x, y: p.y - 16, text: `+${p.amt} scrap`, color: '#c8c8d0' }); }
       else if (p.kind === 'food' && p.sub) s.food[p.sub] = (s.food[p.sub] || 0) + p.amt;
     }
   }

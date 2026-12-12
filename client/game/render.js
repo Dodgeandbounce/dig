@@ -3,11 +3,12 @@
 import { T, TILE, MAP_W, MAP_H, ROOMS, SLOT_W, SLOT_H, CLASSES, GEMS, TILE_HP, SHIP_GUNS, GUN_RARITY } from '../shared/sim/data.js';
 import { idx, rw, rh, roomCenter } from '../shared/sim/grid.js';
 import { isBehind } from '../shared/sim/combat.js';
-import { drawCrew, drawMob, drawStation, drawRoomDecor, drawFurniture, shade, roundRect } from './sprites.js';
+import { drawCrew, drawMob, drawStation, drawRoomDecor, drawFurniture, shade, roundRect, drawFlames } from './sprites.js';
 import { furniturePlaces } from '../shared/sim/classes.js';
 import { drawDisplayRoom, drawFlag } from './themes.js';
 import { ourMounts, theirMounts, mountFor } from '../shared/sim/turrets.js';
 import { createDebris } from './debris.js';
+import { readTime } from '../shared/sim/util.js';
 import { emitLook, drawLookParticle, nameStyle } from './looks.js';
 // (T.SAND is the island's beach)
 
@@ -52,13 +53,14 @@ export function createRenderer(canvas) {
     H = canvas.height = Math.round(r.height * dpr);
     lightCv.width = W; lightCv.height = H;
   }
-  const light = (x, y, r, a, col, life) => lights.push({ x, y, r, a, col, life, max: life });
+  const light = (x, y, r, a, col, life) => { if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(r)) lights.push({ x, y, r, a, col, life, max: life }); };
   new ResizeObserver(resize).observe(canvas);
   resize();
 
   // ---------------------------------------------------------------------
   function onFx(e, g) {
     const R = Math.random;
+    if ('x' in e && !(Number.isFinite(e.x) && Number.isFinite(e.y))) return;   // (an effect with nowhere to be: skip it, don't poison the lights)
     switch (e.t) {
       case 'hit': for (let k = 0; k < 4; k++) parts.push(p(e.x, e.y, (R() - .5) * 160, (R() - .5) * 160, 0.3, e.team === 'crew' ? '#ff5040' : '#ffd080', 2)); if (e.amt >= 3) texts.push(txt(e.x, e.y - 14, String(e.amt), e.team === 'crew' ? '#ff6050' : '#fff', 0.7, 11)); break;
       case 'boom': { cam.shake = Math.min(14, cam.shake + e.r / 9); light(e.x, e.y, e.r * 2.8 + 40, 1, '255,170,80', 0.4); parts.push({ ring: true, x: e.x, y: e.y, r: 4, R: e.r, life: 0.35, max: 0.35, color: '255,180,80' });
@@ -66,7 +68,7 @@ export function createRenderer(canvas) {
         for (let k = 0; k < 8; k++) { const a = R() * 7, s = R() * 120; parts.push(p(e.x, e.y, Math.cos(a) * s, Math.sin(a) * s, 1.2, '#3a3028', 2, true)); } break; }
       case 'spark': light(e.x, e.y, 40, 0.5, '255,220,140', 0.06); for (let k = 0; k < 3; k++) parts.push(p(e.x, e.y, (R() - .5) * 200, (R() - .5) * 200, 0.25, e.color || '#ffe080', 1.6)); break;
       case 'die': for (let k = 0; k < 14; k++) { const a = R() * 7, s = 40 + R() * 160; parts.push(p(e.x, e.y, Math.cos(a) * s, Math.sin(a) * s, 0.6, e.color, 3)); } break;
-      case 'text': texts.push(txt(e.x, e.y, e.text, e.color || '#fff', 1.4, 12)); break;
+      case 'text': texts.push(txt(e.x, e.y, e.text, e.color || '#fff', Math.max(1.4, readTime(e.text, 1.4, 6) - 1.2), 12)); break;
       case 'swing': parts.push({ arc: true, x: e.x, y: e.y, a: e.a, r: e.r, life: 0.15, max: 0.15, color: e.cls === 'mrclean' ? '#a0ffb0' : e.cls === 'fish' ? '#a0e0ff' : '#ffffff' }); break;
       case 'shot': {
         const mx = e.x + Math.cos(e.a) * 16, my = e.y + Math.sin(e.a) * 16;
@@ -183,6 +185,21 @@ export function createRenderer(canvas) {
       case 'burrow': for (let k = 0; k < 14; k++) { const a = R() * 7, s = 60 + R() * 160; parts.push(p(e.x, e.y, Math.cos(a) * s, Math.sin(a) * s, 0.7, R() < .5 ? '#5a4030' : '#7a5a40', 4 + R() * 3, true)); } cam.shake = Math.min(10, cam.shake + 4); break;
       case 'splat': for (let k = 0; k < (e.small ? 6 : 16); k++) { const a = R() * 7, s = 40 + R() * 160; parts.push(p(e.x, e.y, Math.cos(a) * s, Math.sin(a) * s, 0.6, R() < .7 ? '#e02840' : '#f0e8a0', 4)); } break;
       case 'virus': parts.push({ ring: true, x: e.x, y: e.y, r: 6, R: 40, life: 0.3, max: 0.3, color: '150,240,60' }); break;
+      // -4444km: the Birthday. Confetti blasting up from the bottom of the screen and raining down everywhere
+      case 'reactorbreach': flash = 0.5; flashColor = '255,80,40'; cam.shake = Math.max(cam.shake, 16); texts.push(txt(e.x, e.y - 60, `☢ REACTOR BREACHED: ${e.t2}s!`, '#ff9070', 3, 20)); light(e.x, e.y, 400, 1, '255,90,50', 1.5); break;
+      case 'crashland': cam.shake = Math.max(cam.shake, 8); for (let k = 0; k < 14; k++) { const a = R() * 7, s = 60 + R() * 160; parts.push(p(e.x, e.y, Math.cos(a) * s, Math.sin(a) * s, 0.6, R() < .5 ? '#ff9030' : '#5a4a40', 3, true)); } break;
+      case 'birthday': {
+        const z = cam.zoom || 1, hw = (W / dpr) / 2 / z + 60, hh = (H / dpr) / 2 / z + 60;
+        const cols = ['#ff4060', '#ffd040', '#40d0ff', '#80ff60', '#ff80ff', '#ffffff', '#ff9020', '#ffd84a'];
+        for (let k = 0; k < 420; k++) {
+          const fromBottom = k < 260;
+          const x = cam.x + (R() * 2 - 1) * hw, y = fromBottom ? cam.y + hh : cam.y - hh + R() * hh * 2;
+          parts.push({ confetti: true, x, y, vx: (R() - 0.5) * 260, vy: fromBottom ? -(500 + R() * 600) : -R() * 120, life: 3 + R() * 3, max: 6, color: cols[(R() * cols.length) | 0], size: 4 + R() * 5, rot: R() * 6, spin: (R() - .5) * 18 });
+        }
+        flash = 0.6; flashColor = '255,230,160'; cam.shake = Math.max(cam.shake, 10);
+        break;
+      }
+      case 'confetti': { const cols = ['#ff4060', '#ffd040', '#40d0ff', '#80ff60', '#ff80ff', '#ffd84a']; for (let k = 0; k < 26; k++) { const a = R() * 7, s = 80 + R() * 220; parts.push({ confetti: true, x: e.x, y: e.y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 160, life: 1.6 + R(), max: 2.6, color: cols[(R() * cols.length) | 0], size: 3 + R() * 3, rot: R() * 6, spin: (R() - .5) * 18 }); } break; }
       case 'candy': for (let k = 0; k < 16; k++) { const a = R() * 7; parts.push({ confetti: true, x: e.x, y: e.y - 6, vx: Math.cos(a) * 120, vy: Math.sin(a) * 120 - 80, life: 0.9, max: 0.9, color: `hsl(${(R() * 360) | 0},90%,65%)`, size: 3, rot: R() * 6, spin: (R() - .5) * 18 }); } break;
       case 'chain': { // a jagged bolt of lightning
         const n = 7, pts = [];
@@ -408,6 +425,12 @@ export function createRenderer(canvas) {
 
     // actors (fog applies to enemies)
     const seeAll = me && (me.cls === 'guard' || g.ship.research.has('sensors'));
+    // deep ships: double- and triple-thick plating bolted round every room of theirs
+    for (const es of g.enemyShips || []) if (es.docked && !es.gone && es.armor > 1) for (const ri of es.rooms) {
+      const r = g.rooms[ri]; if (!r || r.gone) continue;
+      const x = r.x0 * TILE, y = r.y0 * TILE, w = rw(r) * TILE, h = rh(r) * TILE;
+      for (let L = 0; L < es.armor; L++) { const p = 3 + L * 5; ctxs.strokeStyle = L % 2 ? '#6a6e78' : '#3a3d44'; ctxs.lineWidth = 4; ctxs.strokeRect(x - p, y - p, w + p * 2, h + p * 2); }
+    }
     const actors = [];
     for (const m of g.mobs) if (m.alive) actors.push(m);
     for (const c of g.crew) actors.push(c);
@@ -438,11 +461,25 @@ export function createRenderer(canvas) {
         // their crew: foxes like ours, in their class colours, with a red armband and a red ring
         const ri = G.room[idx(Math.floor(a.x / TILE), Math.floor(a.y / TILE))];
         if (ri >= 0 && !vis.has(ri) && !seeAll) continue;
+        // their agent in one of our uniforms: just another one of us (a name and all); their chameleon, a shimmer
+        if (a.disguised) {
+          drawCrew(ctxs, { ...a, cls: a.disguised.cls, cloaked: false }, t);
+          ctxs.fillStyle = 'rgba(255,240,220,.75)'; ctxs.font = '9px system-ui'; ctxs.textAlign = 'center'; ctxs.textBaseline = 'bottom'; ctxs.fillText(a.disguised.name, a.x, a.y - a.r - 6); ctxs.textAlign = 'left';
+          continue;
+        }
+        if (a.cloaked) { drawCrew(ctxs, { ...a, cls: a.officer, cloaked: true, jitter: 0.6 }, t); continue; }
         drawCrew(ctxs, { ...a, cls: a.officer, cloaked: false }, t);
         ctxs.strokeStyle = 'rgba(230,60,50,.85)'; ctxs.lineWidth = 2; ctxs.beginPath(); ctxs.arc(a.x, a.y, a.r + 4, 0, 7); ctxs.stroke();
         if (a.marked) { ctxs.strokeStyle = '#f4c542'; ctxs.setLineDash([4, 3]); ctxs.lineDashOffset = -t * 20; ctxs.beginPath(); ctxs.arc(a.x, a.y, a.r + 8, 0, 7); ctxs.stroke(); ctxs.setLineDash([]); }
         if (a.hp < a.maxHp && !a.trapped) bar(ctxs, a.x - a.r, a.y - a.r - 7, a.r * 2, 3, a.hp / a.maxHp, '#e0533a');
         ctxs.fillStyle = a.team === 'crew' ? 'rgba(150,255,170,.95)' : 'rgba(255,170,150,.9)'; ctxs.font = 'bold 8px system-ui'; ctxs.textAlign = 'center'; ctxs.textBaseline = 'alphabetic'; ctxs.fillText(a.guest ? `🎉 ${CLASSES[a.officer]?.name || ''}` : a.allyOf ? `🤝 ${CLASSES[a.officer]?.name || ''}` : CLASSES[a.officer]?.name || '', a.x, a.y - a.r - 10); ctxs.textAlign = 'left';
+        continue;
+      }
+      if (a.team === 'crew' && a.cls && a.fling) {
+        const F = a.fling, k = Math.min(1, F.t / F.dur), lift = Math.sin(k * Math.PI) * 160, sc = 1 + lift / 260;
+        ctxs.fillStyle = 'rgba(0,0,0,.3)'; ctxs.beginPath(); ctxs.ellipse(a.x, a.y + 6, a.r * 0.9, a.r * 0.45, 0, 0, 7); ctxs.fill();
+        ctxs.save(); ctxs.translate(a.x, a.y - lift); ctxs.scale(sc, sc); drawCrew(ctxs, { ...a, x: 0, y: 0 }, t, { own: a === me }); drawFlames(ctxs, a.r, t, a.id); ctxs.restore();
+        parts.push({ smoke: true, x: a.x, y: a.y - lift, vx: 0, vy: 0, life: 0.7, max: 0.7, color: 'rgba(60,50,45,.7)', size: 6 });
         continue;
       }
       if (a.team === 'crew' && a.cls) {
@@ -456,6 +493,7 @@ export function createRenderer(canvas) {
           drawCrew(ctxs, { ...a, y: a.y + 6 + bob }, t, { own: a === me }); ctxs.restore();
           for (let k = 0; k < 2; k++) { const rr = ((t * 14 + k * 9 + a.id) % 18) + 10; ctxs.strokeStyle = `rgba(255,255,255,${0.5 - rr / 40})`; ctxs.lineWidth = 1.5; ctxs.beginPath(); ctxs.ellipse(a.x, a.y + 4, rr, rr * 0.4, 0, 0, 7); ctxs.stroke(); }
         } else drawCrew(ctxs, a, t, { own: a === me });
+        if (a.burnT > 0 && a.alive) { ctxs.save(); ctxs.translate(a.x, a.y); drawFlames(ctxs, a.r, t, a.id); ctxs.restore(); }
         continue;
       }
       const ri = G.room[idx(Math.floor(a.x / TILE), Math.floor(a.y / TILE))];
@@ -1128,6 +1166,29 @@ export function createRenderer(canvas) {
 
   function drawObj(c, o, g) {
     switch (o.kind) {
+      case 'corewreck': { // a breached reactor, overloading: the faster it flashes, the less time is left
+        const es = (g.enemyShips || []).find((s) => s.id === o.esId);
+        const left = es?.coreT ?? 0, frac = es?.coreMax ? Math.max(0, left / es.coreMax) : 0;
+        const rate = 4 + (1 - frac) * 26, on = Math.sin(t * rate) > 0;
+        const R = 54;
+        light(o.x, o.y, 220 + (1 - frac) * 260, 0.9, '255,80,40', 0.05);
+        c.fillStyle = '#2e3036'; c.beginPath(); c.arc(o.x, o.y, R, 0, 7); c.fill();
+        c.strokeStyle = '#16171a'; c.lineWidth = 4; c.stroke();
+        for (let k = 0; k < 6; k++) { const a = k * 1.05 + 0.3; c.strokeStyle = '#111'; c.lineWidth = 2; c.beginPath(); c.moveTo(o.x + Math.cos(a) * R * 0.3, o.y + Math.sin(a) * R * 0.3); c.lineTo(o.x + Math.cos(a + 0.3) * R, o.y + Math.sin(a + 0.3) * R); c.stroke(); }   // (cracks)
+        const cg = c.createRadialGradient(o.x, o.y, 2, o.x, o.y, R * 0.6); cg.addColorStop(0, '#ffffff'); cg.addColorStop(0.35, on ? '#ffd040' : '#ff6020'); cg.addColorStop(1, 'rgba(160,20,10,0)');
+        c.fillStyle = cg; c.beginPath(); c.arc(o.x, o.y, R * (0.55 + 0.1 * Math.sin(t * rate)), 0, 7); c.fill();
+        if (Math.random() < 0.4) parts.push(p(o.x, o.y, (Math.random() - .5) * 260, (Math.random() - .5) * 260, 0.35, Math.random() < .5 ? '#ffe080' : '#ff6030', 2));
+        c.fillStyle = on ? '#fff' : '#ff9070'; c.font = 'bold 22px system-ui'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(`☢ ${Math.ceil(left)}`, o.x, o.y - R - 18); c.textAlign = 'left';
+        break;
+      }
+      case 'chunk': { // a piece of a ship that just blew up, tumbling through the air
+        const k = Math.min(1, o.t / o.dur), lift = Math.sin(k * Math.PI) * 90;
+        c.fillStyle = 'rgba(0,0,0,.25)'; c.beginPath(); c.ellipse(o.x, o.y + 4, o.size * 0.6, o.size * 0.3, 0, 0, 7); c.fill();
+        c.save(); c.translate(o.x, o.y - lift); c.rotate(o.spin * o.t); drawChunk(c, o.size, o.id);
+        c.restore();
+        if (Math.random() < 0.5) parts.push({ smoke: true, x: o.x, y: o.y - lift, vx: 0, vy: -10, life: 0.6, max: 0.6, color: 'rgba(70,60,55,.6)', size: 3 + o.size * 0.15 });
+        break;
+      }
       case 'milk': { // spilt milkshake: a creamy puddle with a pink swirl, shrinking as it dries
         const k = Math.max(0, 1 - o.t / o.life), r = o.r * (0.35 + 0.65 * k);
         c.save(); c.globalAlpha = 0.5 + 0.4 * k;
@@ -1294,12 +1355,19 @@ export function createRenderer(canvas) {
     }
   }
 
+  /** A jagged bit of hull plating: grey, a rusty edge, a couple of rivets. */
+  function drawChunk(c, s, seed) {
+    c.fillStyle = '#7a7e86'; c.strokeStyle = '#a0583a'; c.lineWidth = 1.5;
+    c.beginPath(); for (let k = 0; k < 7; k++) { const a = k / 7 * Math.PI * 2, v = 0.55 + 0.45 * Math.abs(Math.sin(seed * 3.7 + k * 1.9)); c.lineTo(Math.cos(a) * s * v, Math.sin(a) * s * v); } c.closePath(); c.fill(); c.stroke();
+    c.fillStyle = '#c8ccd4'; for (const [x, y] of [[-0.3, -0.2], [0.25, 0.15]]) { c.beginPath(); c.arc(x * s, y * s, 1.6, 0, 7); c.fill(); }
+  }
   function drawPickup(c, pk) {
     const bob = Math.sin(t * 4 + pk.id) * 1.5;
     const y = pk.y - pk.z + bob;
     c.fillStyle = 'rgba(0,0,0,.3)'; c.beginPath(); c.ellipse(pk.x, pk.y + 4, 6, 3, 0, 0, 7); c.fill();
     switch (pk.kind) {
       case 'gem': drawGem(c, pk.x, y, GEMS[pk.sub] || GEMS.quartz, pk.id); break;
+      case 'chunk': c.save(); c.translate(pk.x, y); c.rotate(pk.id); drawChunk(c, 11, pk.id); c.restore(); break;
       case 'ore': c.fillStyle = '#8a8a90'; c.beginPath(); c.arc(pk.x, y, 6, 0, 7); c.fill(); c.fillStyle = '#c0a060'; c.fillRect(pk.x - 2, y - 2, 3, 3); break;
       case 'food': c.fillStyle = { grub: '#e0c080', shroom: '#c06080', fish: '#80b0e0', spice: '#e04020' }[pk.sub] || '#f07070'; c.beginPath(); c.arc(pk.x, y, 5, 0, 7); c.fill(); break;
       case 'coin': c.fillStyle = '#f4c542'; c.beginPath(); c.arc(pk.x, y, 4.5, 0, 7); c.fill(); c.strokeStyle = '#a07a10'; c.lineWidth = 1; c.stroke(); break;
@@ -1670,42 +1738,121 @@ export function createRenderer(canvas) {
   }
   // ---- the Giant Squid: a huge mantle clinging to the outside of the hull, eyes, arms wrapped round the
   // ship, and it flashes gold while it can't be hurt
+  /**
+   * THE GIANT SQUID, wrapped round the ship: a long torpedo mantle trailing off behind it (fins at the end,
+   * chromatophores shimmering across the skin), a head with two huge glassy eyes, eight tapered arms
+   * with rows of suckers coiling over the hull, and two long feeding tentacles with clubs on the ends.
+   */
   function drawSquid(c, g) {
     const S = g.squid, B = g.box, dir = S.side === 'left' ? 1 : -1;
     const gold = S.invulnT > 0 && Math.sin(t * 18) > -0.3;
-    const body = gold ? '#e8b830' : '#7a2450', dark = gold ? '#a07010' : '#4a1230', spot = gold ? '#fff0a0' : '#b04a80';
+    const body = gold ? '#e8b830' : '#8a2a2e', dark = gold ? '#a07010' : '#3e0e14', lite = gold ? '#fff2a0' : '#d86a5a', under = gold ? '#ffe9a0' : '#e8a898';
     c.save();
-    // arms wrapping over the hull (they reach right across the top and bottom of the ship)
-    for (let k = 0; k < 6; k++) {
-      const top = k < 3, yy = top ? B.y0 * TILE - 6 : (B.y1 + 1) * TILE + 6, reach = (0.25 + (k % 3) * 0.22) * (B.x1 - B.x0) * TILE;
-      const sway = Math.sin(t * 1.4 + k * 1.7) * 26;
-      c.strokeStyle = dark; c.lineWidth = 34 - (k % 3) * 6; c.lineCap = 'round';
-      c.beginPath(); c.moveTo(S.x, S.y + (top ? -60 : 60));
-      c.quadraticCurveTo(S.x + dir * 80, yy + (top ? -70 : 70) + sway, S.x + dir * reach, yy + sway * 0.3); c.stroke();
-      c.strokeStyle = body; c.lineWidth = 22 - (k % 3) * 5;
-      c.beginPath(); c.moveTo(S.x, S.y + (top ? -60 : 60));
-      c.quadraticCurveTo(S.x + dir * 80, yy + (top ? -70 : 70) + sway, S.x + dir * reach, yy + sway * 0.3); c.stroke();
-      // suckers along it
-      c.fillStyle = spot; for (let j = 1; j < 6; j++) { const q = j / 6; const px = S.x + dir * reach * q, py = (S.y + (top ? -60 : 60)) * (1 - q) + (yy + sway * 0.3) * q + (top ? -1 : 1) * Math.sin(q * Math.PI) * 50; c.beginPath(); c.arc(px, py, 4, 0, 7); c.fill(); }
+    const hx = S.x + dir * 20, hy = S.y;   // the head (where the arms come out)
+    // it glows (deep-sea things do), so you can see the whole horrible length of it out in the dark
+    const glow = gold ? '255,220,120' : '255,150,140';
+    light(hx, hy, 300, 0.9, glow, 0.05); light(S.x - dir * 190, S.y, 360, 0.85, glow, 0.05); light(S.x - dir * 400, S.y, 240, 0.7, glow, 0.05);
+    // ---- arms and tentacles: tapered, sinuous, with suckers on the underside
+    const arms = [];
+    for (let k = 0; k < 10; k++) {
+      const top = k % 2 === 0, feeder = k >= 8;
+      const lane = (k >> 1) % 4;
+      const reach = (feeder ? 0.95 : 0.3 + lane * 0.17) * (B.x1 - B.x0) * TILE;
+      const ey = top ? B.y0 * TILE - 10 - lane * 8 : (B.y1 + 1) * TILE + 10 + lane * 8;
+      arms.push({ k, top, feeder, reach, ey, base: { x: hx + dir * 30, y: hy + (top ? -1 : 1) * (14 + lane * 9) } });
     }
-    // the mantle
-    const breathe = 1 + Math.sin(t * 1.2) * 0.04;
-    const gr = c.createRadialGradient(S.x - dir * 30, S.y - 60, 20, S.x, S.y, 220);
-    gr.addColorStop(0, gold ? '#fff2a0' : '#c04a88'); gr.addColorStop(0.5, body); gr.addColorStop(1, dark);
-    c.fillStyle = gr; c.beginPath(); c.ellipse(S.x - dir * 70, S.y, 170 * breathe, 120 * breathe, 0, 0, 7); c.fill();
-    c.fillStyle = spot; for (let k = 0; k < 9; k++) { c.globalAlpha = 0.5; c.beginPath(); c.arc(S.x - dir * (40 + (k * 37) % 180), S.y - 80 + (k * 53) % 160, 6 + (k % 3) * 4, 0, 7); c.fill(); } c.globalAlpha = 1;
-    // eyes, watching
-    for (const ey of [-38, 38]) {
-      c.fillStyle = '#fff6c0'; c.beginPath(); c.ellipse(S.x + dir * 30, S.y + ey, 22, 26, 0, 0, 7); c.fill();
-      c.fillStyle = '#100808'; c.beginPath(); c.ellipse(S.x + dir * 34, S.y + ey + Math.sin(t * 0.7) * 4, 7, 18, 0, 0, 7); c.fill();
+    for (const A of arms) drawTentacle(c, A, dir, body, dark, under, gold);
+    // ---- the mantle: a long torpedo trailing away from the ship, fins at the tip
+    const breathe = 1 + Math.sin(t * 1.1) * 0.035;
+    const mx = S.x - dir * 190, L = 260 * breathe, Wd = 105 * breathe;
+    c.save(); c.translate(mx, S.y); c.scale(dir, 1);
+    // fins (a broad diamond at the far end, rippling)
+    const fin = Math.sin(t * 2.2) * 10;
+    c.fillStyle = dark; c.beginPath(); c.moveTo(-L * 0.62, 0); c.lineTo(-L * 0.95, -Wd * 1.05 - fin); c.lineTo(-L * 1.18, 0); c.lineTo(-L * 0.95, Wd * 1.05 + fin); c.closePath(); c.fill();
+    c.fillStyle = body; c.beginPath(); c.moveTo(-L * 0.66, 0); c.lineTo(-L * 0.95, -Wd * 0.9 - fin); c.lineTo(-L * 1.12, 0); c.lineTo(-L * 0.95, Wd * 0.9 + fin); c.closePath(); c.fill();
+    // the body
+    const mg = c.createLinearGradient(0, -Wd, 0, Wd);
+    mg.addColorStop(0, dark); mg.addColorStop(0.35, body); mg.addColorStop(0.75, lite); mg.addColorStop(1, dark);
+    c.fillStyle = mg; c.beginPath();
+    c.moveTo(L * 0.62, -Wd * 0.55);
+    c.bezierCurveTo(L * 0.2, -Wd * 1.05, -L * 0.6, -Wd * 0.8, -L * 1.0, 0);
+    c.bezierCurveTo(-L * 0.6, Wd * 0.8, L * 0.2, Wd * 1.05, L * 0.62, Wd * 0.55);
+    c.quadraticCurveTo(L * 0.7, 0, L * 0.62, -Wd * 0.55); c.fill();
+    // chromatophores: spots of colour opening and closing across the skin
+    for (let i = 0; i < 70; i++) {
+      const u = ((i * 0.618) % 1) * 1.5 - 0.95, v = ((i * 0.381) % 1) * 1.6 - 0.8;
+      const wAt = Math.max(0, 1 - ((u - 0.05) / 1.05) ** 2) * 0.85;
+      if (Math.abs(v) > wAt) continue;
+      const open = 0.5 + 0.5 * Math.sin(t * (2 + (i % 5) * 0.6) + i * 1.7);
+      c.globalAlpha = 0.25 + 0.45 * open; c.fillStyle = gold ? '#fff8c0' : i % 3 ? '#5a1418' : '#c04a2a';
+      c.beginPath(); c.arc(u * L, v * Wd, 2 + (i % 4) + open * 2.5, 0, 7); c.fill();
     }
-    // its health, floating over it
-    const w = 260, hx = S.x - dir * 60 - w / 2, hy = S.y - 160;
-    c.fillStyle = 'rgba(0,0,0,.6)'; c.fillRect(hx - 2, hy - 2, w + 4, 12);
-    c.fillStyle = gold ? '#ffd84a' : '#e04a8a'; c.fillRect(hx, hy, w * Math.max(0, S.hp / S.maxHp), 8);
-    c.fillStyle = gold ? '#ffd84a' : '#ffc0e0'; c.font = 'bold 14px system-ui'; c.textAlign = 'center';
-    c.fillText(gold ? '🦑 THE GIANT SQUID · IMMUNE!' : '🦑 THE GIANT SQUID', hx + w / 2, hy - 8); c.textAlign = 'left';
+    c.globalAlpha = 0.16; c.fillStyle = '#ffffff'; c.beginPath(); c.ellipse(-L * 0.1, -Wd * 0.45, L * 0.55, Wd * 0.14, -0.05, 0, 7); c.fill();   // (a wet sheen)
+    c.globalAlpha = 1;
     c.restore();
+    // ---- the head, between the mantle and the arms
+    const hg = c.createRadialGradient(hx - dir * 10, hy - 20, 10, hx, hy, 95);
+    hg.addColorStop(0, lite); hg.addColorStop(0.6, body); hg.addColorStop(1, dark);
+    c.fillStyle = hg; c.beginPath(); c.ellipse(hx - dir * 25, hy, 80, 78, 0, 0, 7); c.fill();
+    // ---- the eyes: huge, glassy, ringed in silver, and every now and then a slow blink
+    const blink = (t % 6.5) > 6.25 ? Math.max(0.08, Math.abs(Math.sin(((t % 6.5) - 6.25) / 0.25 * Math.PI))) : 1;
+    for (const s2 of [-1, 1]) {
+      const ex = hx - dir * 18, ey = hy + s2 * 44;
+      c.save(); c.translate(ex, ey); c.scale(1, blink);
+      c.fillStyle = dark; c.beginPath(); c.ellipse(0, 0, 30, 28, 0, 0, 7); c.fill();
+      const ig = c.createRadialGradient(-4, -4, 4, 0, 0, 24);
+      ig.addColorStop(0, '#1a1414'); ig.addColorStop(0.62, '#060404'); ig.addColorStop(0.8, gold ? '#fff0a0' : '#9ab0c0'); ig.addColorStop(1, gold ? '#a07010' : '#2a3a48');
+      c.fillStyle = ig; c.beginPath(); c.arc(0, 0, 24, 0, 7); c.fill();
+      // the pupil drifts toward the ship, slowly
+      c.fillStyle = '#000'; c.beginPath(); c.ellipse(dir * 5 + Math.sin(t * 0.6 + s2) * 3, Math.sin(t * 0.4) * 3, 10, 12, 0, 0, 7); c.fill();
+      c.fillStyle = 'rgba(255,255,255,.85)'; c.beginPath(); c.ellipse(-7, -9, 6, 4, -0.5, 0, 7); c.fill();
+      c.fillStyle = 'rgba(255,255,255,.35)'; c.beginPath(); c.arc(8, 8, 3, 0, 7); c.fill();
+      c.restore();
+    }
+    // now and then, a cloud of ink
+    if (!gold && Math.random() < 0.02) for (let k = 0; k < 6; k++) parts.push({ smoke: true, x: hx - dir * 60, y: hy + (Math.random() - 0.5) * 60, vx: -dir * (20 + Math.random() * 40), vy: (Math.random() - 0.5) * 20, life: 2.2, max: 2.2, color: 'rgba(15,8,20,.55)', size: 10 + Math.random() * 10 });
+    // its health, floating over it
+    const w = 260, bx = S.x - dir * 60 - w / 2, by = S.y - 170;
+    c.fillStyle = 'rgba(0,0,0,.6)'; c.fillRect(bx - 2, by - 2, w + 4, 12);
+    c.fillStyle = gold ? '#ffd84a' : '#e04a5a'; c.fillRect(bx, by, w * Math.max(0, S.hp / S.maxHp), 8);
+    c.fillStyle = gold ? '#ffd84a' : '#ffc0c0'; c.font = 'bold 14px system-ui'; c.textAlign = 'center';
+    c.fillText(gold ? '🦑 THE GIANT SQUID · IMMUNE!' : '🦑 THE GIANT SQUID', bx + w / 2, by - 8); c.textAlign = 'left';
+    c.restore();
+  }
+  /** One arm (or feeding tentacle): a tapered body along a sinuous curve, suckers down the inside edge. */
+  function drawTentacle(c, A, dir, body, dark, under, gold) {
+    const N = 22, pts = [];
+    const sx = A.base.x, sy = A.base.y, ex = A.base.x + dir * A.reach, ey = A.ey;
+    const cx = sx + dir * A.reach * 0.35, cy = A.top ? Math.min(sy, ey) - 70 : Math.max(sy, ey) + 70;
+    const w0 = A.feeder ? 15 : 26 - ((A.k >> 1) % 4) * 3;
+    for (let i = 0; i <= N; i++) {
+      const q = i / N, iq = 1 - q;
+      let x = iq * iq * sx + 2 * iq * q * cx + q * q * ex, y = iq * iq * sy + 2 * iq * q * cy + q * q * ey;
+      // the slow coil and sway, growing toward the tip; the tip curls
+      const wave = Math.sin(q * 7 - t * (1.3 + A.k * 0.07) + A.k) * 14 * q + Math.sin(t * 0.8 + A.k) * 10 * q;
+      y += (A.top ? -1 : 1) * wave;
+      if (q > 0.85) { const curl = (q - 0.85) / 0.15; x += dir * Math.sin(curl * 2.4 + t * 2 + A.k) * 18 * curl; y += (A.top ? 1 : -1) * curl * curl * 22; }
+      let w = w0 * Math.pow(1 - q, 0.75) + 2;
+      if (A.feeder && q > 0.72 && q < 0.95) w += 9 * Math.sin((q - 0.72) / 0.23 * Math.PI);   // (the club)
+      pts.push({ x, y, w });
+    }
+    const left = [], right = [];
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
+      const nx = -(b.y - a.y), ny = b.x - a.x, l = Math.hypot(nx, ny) || 1;
+      left.push({ x: pts[i].x + nx / l * pts[i].w / 2, y: pts[i].y + ny / l * pts[i].w / 2 });
+      right.push({ x: pts[i].x - nx / l * pts[i].w / 2, y: pts[i].y - ny / l * pts[i].w / 2 });
+    }
+    const g2 = c.createLinearGradient(sx, sy, ex, ey); g2.addColorStop(0, dark); g2.addColorStop(0.4, body); g2.addColorStop(1, gold ? '#fff2a0' : '#b04848');
+    c.fillStyle = g2; c.strokeStyle = dark; c.lineWidth = 2;
+    c.beginPath(); c.moveTo(left[0].x, left[0].y); for (const p2 of left) c.lineTo(p2.x, p2.y); for (let i = right.length - 1; i >= 0; i--) c.lineTo(right[i].x, right[i].y); c.closePath(); c.fill(); c.stroke();
+    // suckers: two rows down the inside edge (on a feeder, only on the club)
+    const side = A.top ? right : left;
+    for (let i = 2; i < pts.length - 1; i++) {
+      const q = i / N; if (A.feeder && (q < 0.72 || q > 0.95)) continue;
+      const p2 = pts[i], e2 = side[i], s3 = Math.max(1.4, p2.w * 0.14);
+      for (const f of [0.55, 0.85]) { const x = p2.x + (e2.x - p2.x) * f, y = p2.y + (e2.y - p2.y) * f; c.fillStyle = under; c.beginPath(); c.arc(x, y, s3, 0, 7); c.fill(); c.fillStyle = dark; c.beginPath(); c.arc(x, y, s3 * 0.45, 0, 7); c.fill(); }
+    }
   }
   // ---- turrets: every gun is bolted to the outside of its hull, swings onto its target, and kicks when it fires
   const turretA = new Map(), tRecoil = new Map();

@@ -114,7 +114,7 @@ export const CLASSES = {
     name: 'Guard', def: 'Keen', room: 'vault', color: '#7c8cff', hp: 120, speed: 185, clearance: true, unlock: 1,
     weapon: 'dualpistol',
     abilities: { q: 'lunge', f: 'lockdown' },
-    blurb: 'Fastest patrol on the ship. Seeker sense shows every enemy through walls. Guards, repairs and grows the vault.',
+    blurb: 'Fastest patrol on the ship. Seeker sense shows every enemy through walls. Guards, repairs and grows the vault. Also the ROOM MASTER: when the ship is full, decides which room makes way for a new arrival.',
   },
   chef: {
     name: 'Chef', def: 'Preeda', room: 'kitchen', color: '#f07070', hp: 100, speed: 145, clearance: false, unlock: 2,
@@ -605,7 +605,7 @@ export const ENEMY_WEAPONS = [
 // The Ship-Eater: once a run the enemy mix is a single thing, "100%", and it is the main event. Heavily
 // armoured, a mountain of health, hits hard, and it EATS SHIPS: it chews through walls, swallows whole
 // rooms (theirs too, if their ship is docked), grabs our scrap and gets bigger and nastier as it feeds.
-export const HOARDER = { name: 'The Ship-Eater', race: 'golem', body: 'hoarder', color: '#5a5048', eye: '#ffb020', size: 3.2, hp: 3000, speed: 64, dmgMul: 3.4, weapon: 'maul' };   // (a bit tougher, faster and meaner: it was going down too easily)
+export const HOARDER = { name: 'The Ship-Eater', race: 'golem', body: 'hoarder', color: '#5a5048', eye: '#ffb020', size: 3.2, hp: 6000, speed: 64, dmgMul: 6.8, weapon: 'maul' };   // (a bit tougher, faster and meaner: it was going down too easily)
 
 // Every ship we fight has a crew like ours: the same jobs, each one a class of its own (drawn as foxes
 // in their colours, a red band on the arm). Lose one and their ship loses what that job does, so a
@@ -650,6 +650,10 @@ export const EVENT_CREATURES = [
   { id: 'strawberry', name: 'Giant Strawberry', body: 'berry', color: '#e02840', eye: '#fff0a0', size: 1.6, hp: 90,  speed: 210, dmg: 1.3, weapon: 'claws' },
   { id: 'plasmagen',  name: 'Plasma Generator', body: 'plasmagen', color: '#60ffb0', eye: '#c080ff', size: 1.7, hp: 260, speed: 0,   dmg: 0.6, weapon: 'claws', armor: 0.2 },
   { id: 'milkshake',  name: 'Giant Milkshake', body: 'shake',  color: '#f4b8c8', eye: '#3a2020', size: 1.9, hp: 170, speed: 70,  dmg: 1.1, weapon: 'club', armor: 0.15 },
+  { id: 'rabbit',     name: 'Rolling Rabbit',  body: 'rabbit', color: '#cbb8a4', eye: '#ff4060', size: 0.8, hp: 28,  speed: 235, dmg: 1.0, weapon: 'claws' },
+  { id: 'koala',      name: 'Killer Koala',    body: 'koala',  color: '#8c8c94', eye: '#ff3030', size: 1.25, hp: 150, speed: 58, dmg: 1.4, weapon: 'claws', armor: 0.15 },
+  { id: 'lizard',     name: 'Suicide Lizard',  body: 'lizard', color: '#5aa040', eye: '#ffe040', size: 1.0, hp: 45,  speed: 150, dmg: 1.0, weapon: 'claws' },
+  { id: 'reactor',    name: 'Reactor Core',    body: 'reactor', color: '#40ff90', eye: '#ffffff', size: 2.6, hp: 400, speed: 0, dmg: 0, weapon: 'claws', armor: 0.2 },
   { id: 'virus',      name: 'Screaming Virus', body: 'virus',  color: '#90e040', eye: '#ff2020', size: 0.7, hp: 14,  speed: 120, dmg: 0.6, weapon: 'claws' },
 ];
 // The monster trainer never starts empty-handed: pick one of these when you sign on.
@@ -696,6 +700,9 @@ export const EVENTS = {
   party:      { good: true,  name: 'Party ship!',         text: 'A ship full of friendly foxes pulls up alongside, music blasting. They want to share their cake.' },
   squid:      { good: false, name: 'THE GIANT SQUID',     text: 'Something enormous wraps round the ship. Its tentacles come smashing down through the roof!' },
   milkshakes: { good: false, name: 'Milkshake monsters',  text: 'GIANT MILKSHAKES waddle in through the hull. They tip over and slosh ice cream everywhere: it puts fires out, but standing in it HURTS. Smash them!' },
+  rabbits:    { good: false, name: 'Rolling rabbits',     text: 'A burrow of RABBITS tumbles in through the hull, bouncing off every wall. They bite whatever they bounce into.' },
+  koalas:     { good: false, name: 'Killer koalas',       text: 'KILLER KOALAS drag themselves in through the hull. Whatever they reach (a wall, a station, YOU) they grab and do not let go.' },
+  lizards:    { good: false, name: 'Suicide lizards',     text: 'Lizards with DYNAMITE strapped to them. They run at a wall, a station or a crowd, scream, and blow up. Shoot them first (from a distance).' },
   worms:      { good: false, name: 'Burrowing worms',     text: 'Burrowing worms are tunnelling in and out of the ship, eating holes everywhere. Kill them before the dirt (and worse) pours in!' },
 };
 export const DISTRESS_LINES = ['Help them (could be a trap)', 'Leave them (keep digging)'];

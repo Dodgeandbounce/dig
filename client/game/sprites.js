@@ -35,6 +35,30 @@ export function drawCrew(ctx, a, t, opts = {}) {
   if (a.phased && opts.own) { ctx.save(); ctx.strokeStyle = '#a0a0ff'; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.arc(x, y, r + 5 + Math.sin(t * 6) * 2, 0, 7); ctx.stroke(); ctx.restore(); }
 }
 
+/** Landed from a reactor blast already hurt: a pile of bones, still burning. */
+function drawBones(ctx, a, t) {
+  const r = a.r;
+  ctx.rotate(a.facing || 0);
+  ctx.strokeStyle = '#f4efe0'; ctx.lineCap = 'round';
+  ctx.lineWidth = r * 0.22; ctx.beginPath(); ctx.moveTo(-r * 0.8, 0); ctx.lineTo(r * 0.3, 0); ctx.stroke();   // spine
+  ctx.lineWidth = r * 0.12; for (let k = 0; k < 4; k++) { const x = -r * 0.5 + k * r * 0.22; ctx.beginPath(); ctx.arc(x, 0, r * 0.4, -1.2, 1.2); ctx.stroke(); }   // ribs
+  for (const [x, y, a2] of [[-r * 0.9, r * 0.5, 0.6], [-r * 0.9, -r * 0.5, -0.6], [r * 0.1, r * 0.7, 1.2], [r * 0.2, -r * 0.65, -1.1]]) { ctx.save(); ctx.translate(x, y); ctx.rotate(a2); ctx.beginPath(); ctx.moveTo(-r * 0.3, 0); ctx.lineTo(r * 0.3, 0); ctx.stroke(); ctx.fillStyle = '#f4efe0'; for (const e of [-1, 1]) { ctx.beginPath(); ctx.arc(e * r * 0.3, 0, r * 0.1, 0, 7); ctx.fill(); } ctx.restore(); }
+  ctx.fillStyle = '#f4efe0'; ctx.beginPath(); ctx.ellipse(r * 0.75, 0, r * 0.45, r * 0.38, 0, 0, 7); ctx.fill();   // skull
+  ctx.fillStyle = '#1a1010'; for (const s of [-1, 1]) { ctx.beginPath(); ctx.arc(r * 0.85, s * r * 0.15, r * 0.1, 0, 7); ctx.fill(); }
+  ctx.rotate(-(a.facing || 0));
+  drawFlames(ctx, r, t, a.id);
+}
+/** Little flames licking up off someone (or their bones). */
+export function drawFlames(ctx, r, t, id = 0) {
+  for (let k = 0; k < 5; k++) {
+    const ph = (t * 2.2 + k * 0.23 + id * 0.1) % 1, x = Math.sin(k * 2.1 + id) * r * 0.6, h = r * (0.7 + 0.5 * Math.sin(t * 13 + k));
+    ctx.globalAlpha = 0.85 * (1 - ph * 0.6);
+    ctx.fillStyle = k % 2 ? '#ffb030' : '#ff5a20';
+    ctx.beginPath(); ctx.moveTo(x - r * 0.18, -ph * r * 0.6); ctx.quadraticCurveTo(x, -h - ph * r * 0.6, x + r * 0.18, -ph * r * 0.6); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
 /**
  * Down! They flip over (a little hop and a full somersault), land belly-up with their legs in the air,
  * X-ed out eyes and their tongue hanging out.
@@ -42,6 +66,7 @@ export function drawCrew(ctx, a, t, opts = {}) {
 const deadSince = new Map();
 function drawDead(ctx, a, t) {
   if (!deadSince.has(a.id)) deadSince.set(a.id, t);
+  if (a.bones) { drawBones(ctx, a, t); return; }
   const k = Math.min(1, (t - deadSince.get(a.id)) / 0.55);
   const r = a.r;
   const hop = Math.sin(k * Math.PI) * r * 1.6;
@@ -246,6 +271,7 @@ export function drawMob(ctx, m, type, t, opts = {}) {
   if (type.body === 'sprite') { drawThemedMob(ctx, m, type, t); ctx.restore(); return; }
   if (type.body === 'shake') { drawShake(ctx, m, type, t); ctx.restore(); drawMobAfter(ctx, m, r, t); return; }
   if (type.body === 'arm') { drawArm(ctx, m, r, t); ctx.restore(); drawMobAfter(ctx, m, r, t); return; }
+  if (type.body === 'reactor') { drawReactor(ctx, m, r, t); ctx.restore(); drawMobAfter(ctx, m, r, t); return; }
   if (type.body === 'plasmagen') { drawPlasmaGen(ctx, m, r, t); ctx.restore(); drawMobAfter(ctx, m, r, t); return; }
   ctx.rotate(m.facing || 0);
   const col = m.angryT > 0 ? '#e03030' : trapped ? mix(type.color, '#ff2a2a', 0.55) : type.color;
@@ -290,6 +316,45 @@ export function drawMob(ctx, m, type, t, opts = {}) {
       ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(r * 1.1, 0); ctx.quadraticCurveTo(r * 0.6, r * 1.1, -r * 0.7, r * 0.75); ctx.quadraticCurveTo(-r * 1.1, 0, -r * 0.7, -r * 0.75); ctx.quadraticCurveTo(r * 0.6, -r * 1.1, r * 1.1, 0); ctx.fill();
       ctx.fillStyle = '#fff4a0'; for (let k = 0; k < 10; k++) { const a = k * 2.4, d = (k % 3 + 1) * r * 0.22; ctx.fillRect(Math.cos(a) * d - 1, Math.sin(a) * d - 1.5, 2, 3); }
       ctx.fillStyle = '#3aa040'; for (let k = 0; k < 5; k++) { const a = Math.PI + (k - 2) * 0.45; ctx.beginPath(); ctx.moveTo(-r * 0.65, 0); ctx.lineTo(-r * 0.65 + Math.cos(a) * r * 0.6, Math.sin(a) * r * 0.6); ctx.lineTo(-r * 0.6, 0); ctx.fill(); }
+      break;
+    }
+    case 'rabbit': { // a rabbit mid-tumble: a fluffy ball, ears flapping, spinning end over end
+      ctx.rotate(Math.sin(m.hop || t * 14) * 0.9);
+      const sq = 1 + Math.sin((m.hop || t * 14) * 2) * 0.12;
+      ctx.fillStyle = col; ctx.beginPath(); ctx.ellipse(0, 0, r * sq, r / sq, 0, 0, 7); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(-r * 0.95, 0, r * 0.35, 0, 7); ctx.fill();   // tail
+      for (const s of [-1, 1]) { ctx.fillStyle = col; ctx.beginPath(); ctx.ellipse(r * 0.55, s * r * 0.55, r * 0.75, r * 0.22, s * (0.5 + Math.sin(t * 20 + m.id) * 0.3), 0, 7); ctx.fill(); ctx.fillStyle = '#f0a0b0'; ctx.beginPath(); ctx.ellipse(r * 0.6, s * r * 0.55, r * 0.5, r * 0.1, s * (0.5 + Math.sin(t * 20 + m.id) * 0.3), 0, 7); ctx.fill(); }
+      ctx.fillStyle = type.eye; for (const s of [-1, 1]) { ctx.beginPath(); ctx.arc(r * 0.6, s * r * 0.22, r * 0.12, 0, 7); ctx.fill(); }
+      ctx.fillStyle = '#fff'; ctx.fillRect(r * 0.85, -r * 0.1, r * 0.14, r * 0.2);   // buck teeth
+      break;
+    }
+    case 'koala': { // a koala hauling itself along on its claws, glaring
+      const heave = Math.max(0, Math.sin(m.drag || t * 5));
+      ctx.fillStyle = shade(col, -15); ctx.beginPath(); ctx.ellipse(-r * 0.25, 0, r * 0.9, r * 0.75, 0, 0, 7); ctx.fill();
+      ctx.strokeStyle = '#2a2a2a'; ctx.lineWidth = 2.5; ctx.lineCap = 'round';
+      for (const s of [-1, 1]) { const reach = r * (0.7 + 0.5 * heave); ctx.beginPath(); ctx.moveTo(r * 0.1, s * r * 0.5); ctx.lineTo(r * 0.1 + reach, s * r * (0.75 - 0.2 * heave)); ctx.stroke(); for (let k = -1; k <= 1; k++) { ctx.beginPath(); ctx.moveTo(r * 0.1 + reach, s * r * (0.75 - 0.2 * heave)); ctx.lineTo(r * 0.3 + reach, s * r * (0.75 - 0.2 * heave) + k * 3); ctx.stroke(); } }
+      ctx.fillStyle = col; ctx.beginPath(); ctx.arc(r * 0.45, 0, r * 0.6, 0, 7); ctx.fill();
+      for (const s of [-1, 1]) { ctx.fillStyle = col; ctx.beginPath(); ctx.arc(r * 0.35, s * r * 0.62, r * 0.36, 0, 7); ctx.fill(); ctx.fillStyle = '#e8e8ec'; ctx.beginPath(); ctx.arc(r * 0.35, s * r * 0.62, r * 0.2, 0, 7); ctx.fill(); }
+      ctx.fillStyle = '#2a2a30'; ctx.beginPath(); ctx.ellipse(r * 0.82, 0, r * 0.2, r * 0.15, 0, 0, 7); ctx.fill();   // big nose
+      ctx.fillStyle = type.eye; for (const s of [-1, 1]) { ctx.beginPath(); ctx.arc(r * 0.6, s * r * 0.2, r * 0.09, 0, 7); ctx.fill(); }
+      ctx.strokeStyle = '#1a1a1a'; ctx.lineWidth = 1.5; for (const s of [-1, 1]) { ctx.beginPath(); ctx.moveTo(r * 0.5, s * r * 0.08); ctx.lineTo(r * 0.68, s * r * 0.32); ctx.stroke(); }   // angry brows
+      if (m.cling) { ctx.fillStyle = 'rgba(255,255,255,.9)'; ctx.font = `bold ${Math.max(8, r * 0.7)}px system-ui`; ctx.textAlign = 'center'; ctx.fillText('!', 0, -r * 1.1); }
+      break;
+    }
+    case 'lizard': { // a lizard with dynamite strapped on; once the fuse is lit, it sparks and it SPRINTS
+      const lit = m.fuse != null, wig = Math.sin(t * (lit ? 40 : 18) + m.id) * 0.3;
+      ctx.fillStyle = shade(col, -20); ctx.beginPath(); ctx.moveTo(-r * 0.6, 0); ctx.quadraticCurveTo(-r * 1.4, wig * r * 2, -r * 2.0, wig * r); ctx.lineTo(-r * 0.6, r * 0.15); ctx.fill();   // tail
+      ctx.strokeStyle = shade(col, -35); ctx.lineWidth = 2.5; ctx.lineCap = 'round';
+      for (const [x, s] of [[0.4, 1], [0.4, -1], [-0.4, 1], [-0.4, -1]]) { const k = Math.sin(t * (lit ? 40 : 18) + x * 5 + s) * 0.35; ctx.beginPath(); ctx.moveTo(x * r, s * r * 0.35); ctx.lineTo(x * r + k * r, s * r * 0.85); ctx.stroke(); }
+      ctx.fillStyle = col; ctx.beginPath(); ctx.ellipse(0, 0, r * 0.8, r * 0.42, 0, 0, 7); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(r * 0.85, 0, r * 0.38, r * 0.3, 0, 0, 7); ctx.fill();
+      ctx.fillStyle = type.eye; for (const s of [-1, 1]) { ctx.beginPath(); ctx.arc(r * 0.95, s * r * 0.2, r * 0.1, 0, 7); ctx.fill(); }
+      // the dynamite: three red sticks taped across its back, and a fuse
+      const big = m.blast && m.blast.r > 90;
+      for (let k = -1; k <= 1; k++) { ctx.fillStyle = '#d02020'; ctx.fillRect(-r * 0.45, k * r * 0.17 - r * 0.07, r * (big ? 1.0 : 0.8), r * 0.14); }
+      ctx.fillStyle = '#e8d8a0'; ctx.fillRect(-r * 0.1, -r * 0.3, r * 0.12, r * 0.6);   // the tape
+      ctx.strokeStyle = '#3a2a1a'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(-r * 0.45, 0); ctx.quadraticCurveTo(-r * 0.8, -r * 0.4, -r * 0.7, -r * 0.7); ctx.stroke();
+      if (lit) { ctx.fillStyle = Math.random() < 0.5 ? '#fff080' : '#ff8020'; ctx.beginPath(); ctx.arc(-r * 0.7, -r * 0.7, 2 + Math.random() * 3, 0, 7); ctx.fill(); }
       break;
     }
     case 'virus': { // a spiky green ball with a screaming mouth
@@ -477,6 +542,40 @@ function drawArm(ctx, m, r, t) {
     x = nx; y = ny;
   }
   ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y, r * 0.18, 0, 7); ctx.fill();
+}
+/**
+ * A ship's reactor core, seen from above: a big armoured drum (about half a room) round a glowing core.
+ * Sealed (their hull still up): shutters closed, a steady green. Exposed: shutters open, red warning
+ * light sweeping round, the core throbbing.
+ */
+function drawReactor(ctx, m, r, t) {
+  const R = r * 1.6, open = !m.invuln, pulse = 0.5 + 0.5 * Math.sin(t * (open ? 9 : 2.5) + m.id);
+  // glow on the floor
+  const gl = ctx.createRadialGradient(0, 0, R * 0.3, 0, 0, R * 1.9);
+  gl.addColorStop(0, open ? `rgba(255,90,60,${0.35 + 0.25 * pulse})` : `rgba(80,255,150,${0.25 + 0.1 * pulse})`); gl.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = gl; ctx.beginPath(); ctx.arc(0, 0, R * 1.9, 0, 7); ctx.fill();
+  // the drum: heavy plating in eight segments, bolted
+  ctx.fillStyle = '#4a4e56'; ctx.beginPath(); ctx.arc(0, 0, R, 0, 7); ctx.fill();
+  ctx.strokeStyle = '#2a2c32'; ctx.lineWidth = 3; ctx.stroke();
+  for (let k = 0; k < 8; k++) { const a = k / 8 * Math.PI * 2; ctx.strokeStyle = '#33363c'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(Math.cos(a) * R * 0.55, Math.sin(a) * R * 0.55); ctx.lineTo(Math.cos(a) * R, Math.sin(a) * R); ctx.stroke();
+    ctx.fillStyle = '#8a8e96'; ctx.beginPath(); ctx.arc(Math.cos(a + 0.39) * R * 0.85, Math.sin(a + 0.39) * R * 0.85, 2.2, 0, 7); ctx.fill(); }
+  // hazard stripes round the rim
+  ctx.save(); ctx.beginPath(); ctx.arc(0, 0, R * 0.98, 0, 7); ctx.arc(0, 0, R * 0.88, 0, 7, true); ctx.clip();
+  for (let k = 0; k < 24; k++) { const a = k / 24 * Math.PI * 2; ctx.fillStyle = k % 2 ? '#1a1a1a' : '#e8c030'; ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, R, a, a + Math.PI / 24 + 0.01); ctx.fill(); }
+  ctx.restore();
+  // the core
+  const cr = R * 0.5;
+  const cg = ctx.createRadialGradient(0, 0, 2, 0, 0, cr);
+  if (open) { cg.addColorStop(0, '#fffbe0'); cg.addColorStop(0.4, `rgba(255,${120 + 80 * pulse},60,1)`); cg.addColorStop(1, '#601010'); }
+  else { cg.addColorStop(0, '#e0fff0'); cg.addColorStop(0.45, '#40ff90'); cg.addColorStop(1, '#0a4020'); }
+  ctx.fillStyle = cg; ctx.beginPath(); ctx.arc(0, 0, cr * (open ? 0.9 + 0.12 * pulse : 1), 0, 7); ctx.fill();
+  // shutters (closed while their hull holds)
+  if (!open) { ctx.fillStyle = 'rgba(70,80,95,.88)'; for (let k = 0; k < 4; k++) { ctx.save(); ctx.rotate(k * Math.PI / 2 + t * 0.2); ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, cr * 1.05, 0.08, Math.PI / 2 - 0.08); ctx.fill(); ctx.restore(); } }
+  else { // the red warning light sweeping round
+    ctx.save(); ctx.rotate(t * 5); const wl = ctx.createLinearGradient(0, 0, R * 1.6, 0); wl.addColorStop(0, 'rgba(255,40,30,.55)'); wl.addColorStop(1, 'rgba(255,40,30,0)');
+    ctx.fillStyle = wl; ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, R * 1.6, -0.25, 0.25); ctx.fill(); ctx.restore();
+  }
+  ctx.fillStyle = '#ffffff'; ctx.font = `bold ${Math.round(R * 0.32)}px system-ui`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('☢', 0, 0);
 }
 /** The plasma generator (thieves' ships): a squat pylon, coils, and an orb of green-violet plasma crackling on top. */
 function drawPlasmaGen(ctx, m, r, t) {

@@ -1,0 +1,209 @@
+{
+ "lines": {
+  "pilot.burnengine.01": {
+   "voice": "pilot",
+   "text": "SORRY, ENGINE! PUNCH IT!",
+   "url": "assets/voice/pilot/pilot.burnengine.01.ogg"
+  },
+  "pilot.death.01": {
+   "voice": "pilot",
+   "text": "No! I had the wheel! I HAD THE WHEEL!",
+   "url": "assets/voice/pilot/pilot.death.01.ogg"
+  },
+  "pilot.death.02": {
+   "voice": "pilot",
+   "text": "This is NOT how the story goes!",
+   "url": "assets/voice/pilot/pilot.death.02.ogg"
+  },
+  "pilot.death.03": {
+   "voice": "pilot",
+   "text": "Tell Joe... I drove better.",
+   "url": "assets/voice/pilot/pilot.death.03.ogg"
+  },
+  "pilot.dock.01": {
+   "voice": "pilot",
+   "text": "Contact! Ship off the bow!",
+   "url": "assets/voice/pilot/pilot.dock.01.ogg"
+  },
+  "pilot.dock.02": {
+   "voice": "pilot",
+   "text": "They are latching on! Brace!",
+   "url": "assets/voice/pilot/pilot.dock.02.ogg"
+  },
+  "pilot.dock.03": {
+   "voice": "pilot",
+   "text": "Here they come. Everybody look busy!",
+   "url": "assets/voice/pilot/pilot.dock.03.ogg"
+  },
+  "pilot.escape.01": {
+   "voice": "pilot",
+   "text": "Cutting the tunnels! Hold them off!",
+   "url": "assets/voice/pilot/pilot.escape.01.ogg"
+  },
+  "pilot.fight.01": {
+   "voice": "pilot",
+   "text": "Not on MY ship!",
+   "url": "assets/voice/pilot/pilot.fight.01.ogg"
+  },
+  "pilot.fight.02": {
+   "voice": "pilot",
+   "text": "Keep them off the bridge!",
+   "url": "assets/voice/pilot/pilot.fight.02.ogg"
+  },
+  "pilot.fight.03": {
+   "voice": "pilot",
+   "text": "Somebody shoot the big one!",
+   "url": "assets/voice/pilot/pilot.fight.03.ogg"
+  },
+  "pilot.fight.04": {
+   "voice": "pilot",
+   "text": "I fly AND I fight. Multitasking!",
+   "url": "assets/voice/pilot/pilot.fight.04.ogg"
+  },
+  "pilot.fight.05": {
+   "voice": "pilot",
+   "text": "Hold the line, I have to drive this thing!",
+   "url": "assets/voice/pilot/pilot.fight.05.ogg"
+  },
+  "pilot.fight.06": {
+   "voice": "pilot",
+   "text": "Watch the console, watch the console!",
+   "url": "assets/voice/pilot/pilot.fight.06.ogg"
+  },
+  "pilot.fight.07": {
+   "voice": "pilot",
+   "text": "Evasive is on cooldown, so YOU dodge!",
+   "url": "assets/voice/pilot/pilot.fight.07.ogg"
+  },
+  "pilot.fire.01": {
+   "voice": "pilot",
+   "text": "FIRE on my ship?! Get the janitor!",
+   "url": "assets/voice/pilot/pilot.fire.01.ogg"
+  },
+  "pilot.fire.02": {
+   "voice": "pilot",
+   "text": "Who left the stove on in the engine?!",
+   "url": "assets/voice/pilot/pilot.fire.02.ogg"
+  },
+  "pilot.hurt.01": {
+   "voice": "pilot",
+   "text": "I need a medic and a better helmet!",
+   "url": "assets/voice/pilot/pilot.hurt.01.ogg"
+  },
+  "pilot.hurt.02": {
+   "voice": "pilot",
+   "text": "Bridge is taking hits!",
+   "url": "assets/voice/pilot/pilot.hurt.02.ogg"
+  },
+  "pilot.idle.01": {
+   "voice": "pilot",
+   "text": "Steady as she drills.",
+   "url": "assets/voice/pilot/pilot.idle.01.ogg"
+  },
+  "pilot.idle.02": {
+   "voice": "pilot",
+   "text": "Joe flew this tunnel once. I can do it better.",
+   "url": "assets/voice/pilot/pilot.idle.02.ogg"
+  },
+  "pilot.idle.03": {
+   "voice": "pilot",
+   "text": "Anyone else hear that rattle? No? Good.",
+   "url": "assets/voice/pilot/pilot.idle.03.ogg"
+  },
+  "pilot.idle.04": {
+   "voice": "pilot",
+   "text": "Hands on the wheel, eyes on the light.",
+   "url": "assets/voice/pilot/pilot.idle.04.ogg"
+  },
+  "pilot.idle.05": {
+   "voice": "pilot",
+   "text": "I am one with the dirt.",
+   "url": "assets/voice/pilot/pilot.idle.05.ogg"
+  },
+  "pilot.idle.06": {
+   "voice": "pilot",
+   "text": "If you can read this, the ship is still flying. You are welcome.",
+   "url": "assets/voice/pilot/pilot.idle.06.ogg"
+  },
+  "pilot.idle.07": {
+   "voice": "pilot",
+   "text": "I parallel-parked this thing between two magma pockets once.",
+   "url": "assets/voice/pilot/pilot.idle.07.ogg"
+  },
+  "pilot.idle.08": {
+   "voice": "pilot",
+   "text": "Joe always took the corners too wide.",
+   "url": "assets/voice/pilot/pilot.idle.08.ogg"
+  },
+  "pilot.idle.09": {
+   "voice": "pilot",
+   "text": "Every rock out there has my name on it. I've been dodging autographs all day.",
+   "url": "assets/voice/pilot/pilot.idle.09.ogg"
+  },
+  "pilot.idle.10": {
+   "voice": "pilot",
+   "text": "Next stop: somewhere with fewer teeth.",
+   "url": "assets/voice/pilot/pilot.idle.10.ogg"
+  },
+  "pilot.idle.11": {
+   "voice": "pilot",
+   "text": "The light is getting brighter. That is either good or very, very bad.",
+   "url": "assets/voice/pilot/pilot.idle.11.ogg"
+  },
+  "pilot.kill.01": {
+   "voice": "pilot",
+   "text": "Navigated straight through you.",
+   "url": "assets/voice/pilot/pilot.kill.01.ogg"
+  },
+  "pilot.kill.02": {
+   "voice": "pilot",
+   "text": "Course corrected.",
+   "url": "assets/voice/pilot/pilot.kill.02.ogg"
+  },
+  "pilot.kill.03": {
+   "voice": "pilot",
+   "text": "That's a no-fly zone, pal.",
+   "url": "assets/voice/pilot/pilot.kill.03.ogg"
+  },
+  "pilot.kill.04": {
+   "voice": "pilot",
+   "text": "Ground control to dead guy.",
+   "url": "assets/voice/pilot/pilot.kill.04.ogg"
+  },
+  "pilot.kill.05": {
+   "voice": "pilot",
+   "text": "Flight cancelled.",
+   "url": "assets/voice/pilot/pilot.kill.05.ogg"
+  },
+  "pilot.kill.06": {
+   "voice": "pilot",
+   "text": "Turbulence. Permanent turbulence.",
+   "url": "assets/voice/pilot/pilot.kill.06.ogg"
+  },
+  "pilot.notready.01": {
+   "voice": "pilot",
+   "text": "Hold on, not everyone is back aboard!",
+   "url": "assets/voice/pilot/pilot.notready.01.ogg"
+  },
+  "pilot.rally.01": {
+   "voice": "pilot",
+   "text": "Hold together, crew! DOUBLE TIME!",
+   "url": "assets/voice/pilot/pilot.rally.01.ogg"
+  },
+  "pilot.ram.01": {
+   "voice": "pilot",
+   "text": "HAHAHAHA! Hold on to something!",
+   "url": "assets/voice/pilot/pilot.ram.01.ogg"
+  },
+  "pilot.undock.01": {
+   "voice": "pilot",
+   "text": "Undocking in 12 seconds! Everybody back aboard!",
+   "url": "assets/voice/pilot/pilot.undock.01.ogg"
+  },
+  "pilot.undock.02": {
+   "voice": "pilot",
+   "text": "Undocking in 15! Finish up!",
+   "url": "assets/voice/pilot/pilot.undock.02.ogg"
+  }
+ }
+}

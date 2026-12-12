@@ -1,4 +1,6 @@
 export const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+/** How long (seconds) a piece of text should stay up so it can be read: about 14 characters a second, never under min. */
+export const readTime = (text, min = 3.2, max = 12) => clamp(1.2 + String(text || '').length / 14, min, max);
 export const lerp = (a, b, t) => a + (b - a) * t;
 export const dist2 = (a, b) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
 export const dist = (a, b) => Math.sqrt(dist2(a, b));

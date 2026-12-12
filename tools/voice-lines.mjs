@@ -11,7 +11,9 @@ import { CLASSES, CLASS_ORDER, LINES, DEATH_LINES, INSULTS, ENEMY_TAUNTS, URCHID
 import { URCHID_CLASS_LINES } from '../shared/sim/urchid-lines.js';
 import { HECKLES } from '../shared/sim/classes.js';
 import { URCHID_UP_LINES, URCHID_DOWN_LINES } from '../shared/sim/ai.js';
-import { PARTY_LINES } from '../shared/sim/party.js';
+import { PARTY_LINES, BIRTHDAY_LINES } from '../shared/sim/party.js';
+import { LIZARD_LINES } from '../shared/sim/critters.js';
+import { BONES_LINES } from '../shared/sim/reactor.js';
 import { JOE_PAGES, BROTHER_PAGES } from '../shared/sim/story.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -65,6 +67,7 @@ for (const cls of CLASS_ORDER) {
   if (cls === 'dog') group(v, 'bark', 'Idle, and when pouncing', DOG_BARKS);
   if (cls === 'chef') group(v, 'cook', 'A meal is ready (also idle chatter)', CHEF_LINES);
   group(v, 'death', WHEN.death, DEATH_LINES[cls]);
+  group(v, 'bones', 'Flung home by a reactor blast, landing as a pile of burning bones', BONES_LINES);
   for (const [key, id, when, lines] of INLINE) if (key === cls) group(v, id, when, lines);
   if (cls === 'urchid') {
     group(v, 'heckle', 'Left mouse: quick jabs at whoever is nearest', HECKLES);
@@ -85,11 +88,13 @@ const eater = voice('shipeater', 'The Ship-Eater', 'A huge creature that chews t
 group(eater, 'hungry', 'Heading for a room to eat', ['HUNGRY.', 'THAT ROOM LOOKS CRUNCHY.', 'NOM. NOM. NOM.', 'MORE SHIP.', 'I EAT SHIPS. YOU ARE A SHIP.']);
 group(eater, 'eat', 'Swallows part of the ship', ['*GULP*', 'DELICIOUS SHIP.', 'MORE.', 'BURRRP.']);
 group(voice('virus', 'The virus swarm', 'Tiny things that multiply. Shrill.'), 'spawn', 'Multiplying', ['AAAAAAH!', 'EEEEEEE!', 'MORE OF US!', 'AAAH AAAH AAAH!']);
+group(voice('lizard', 'Suicide lizards', 'Lizards with dynamite strapped to them. Unhinged, joyful, LOUD.'), 'charge', 'Lights the fuse and charges', LIZARD_LINES);
 const joe = voice('joe', 'Joe (Zap\'s big brother)', 'Went down the tunnel first. Found alive near the bottom on the brother path.');
 group(joe, 'found', 'The crew reaches his pod', ['ZAP?! You CAME! Get me out of here!']);
 group(joe, 'bomb', 'Throwing bombs while he follows you home', ['Eat this!', 'Bomb out!', 'Not my door!']);
 group(joe, 'radio', 'His voice on an old radio (the Radio Pocket lead)', ["Zap. If you can hear this, don't come to the bright tunnel. Or come. I don't know. I'm bad at advice. Just bring the good wrench."]);
 group(voice('partyguest', 'Party guests', 'Friendly foxes throwing a party on a ship that docks with you. Cheerful.'), 'say', 'Partying', PARTY_LINES);
+group(voices.find((v) => v.key === 'partyguest'), 'birthday', 'At the -4444km birthday party', BIRTHDAY_LINES);
 group(voice('ally', 'Ally captain', 'Another ship that hails the pilot to team up.'), 'hail', 'Hailing the pilot', ["We've been tracking that lot for a while. They're bad news. Want to team up? We'll dock alongside and bring our guns.", 'Coming alongside! Keep them busy!', 'Good hunting, foxes!']);
 
 // ---- optional: what Joe wrote (read on screen; record it if you want it narrated)
@@ -119,6 +124,26 @@ const md = [
 ].join('\r\n');
 fs.writeFileSync(path.join(OUT, 'VOICE_LINES.md'), md);
 console.log(`${spoken} spoken lines (${voices.length - 1} voices) + ${total - spoken} narration lines -> voice/VOICE_LINES.md, voice/voice-lines.csv`);
+
+// ---------------------------------------------------------------------------- the recordings
+// Recordings live in client/assets/voice/<voice>/<id>.ogg|mp3|wav. The game's manifest says which line each one is.
+const REC = path.join(ROOT, 'client/assets/voice');
+const byId = new Map(rows.map((r) => [r.id, r]));
+const recorded = {}, strays = [];
+if (fs.existsSync(REC)) for (const dir of fs.readdirSync(REC, { withFileTypes: true }).filter((d) => d.isDirectory())) {
+  for (const f of fs.readdirSync(path.join(REC, dir.name))) {
+    const m = f.match(/^(.+)\.(ogg|mp3|wav|m4a)$/i); if (!m) continue;
+    const r = byId.get(m[1]);
+    if (!r) { strays.push(`${dir.name}/${f}`); continue; }
+    recorded[r.id] = { voice: r.key, text: r.line, url: `assets/voice/${dir.name}/${f}` };
+  }
+}
+fs.mkdirSync(REC, { recursive: true });
+fs.writeFileSync(path.join(REC, 'manifest.json'), JSON.stringify({ lines: recorded }, null, 1) + '\n');
+const perVoice = {};
+for (const r of Object.values(recorded)) perVoice[r.voice] = (perVoice[r.voice] || 0) + 1;
+console.log(`Recordings: ${Object.keys(recorded).length} (${Object.entries(perVoice).map(([k, n]) => `${k} ${n}/${rows.filter((x) => x.key === k).length}`).join(', ') || 'none yet'}) -> client/assets/voice/manifest.json`);
+if (strays.length) { console.warn(`⚠ ${strays.length} recording(s) don't match any line id:`); for (const s of strays) console.warn('  ' + s); }
 
 // ---------------------------------------------------------------------------- did we miss anything?
 const known = new Set(rows.map((r) => r.line));

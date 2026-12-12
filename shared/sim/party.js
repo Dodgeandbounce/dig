@@ -15,6 +15,7 @@ export const PARTY_FOODS = {
   yams:  { name: 'Candied Yams',     icon: '🍠', heal: 45, buff: { armor: 0.12 },       text: 'take 12% less damage' },
 };
 const PARTY_NAMES = ['The Party Barge', 'The Disco Mole', 'The Happy Hole', 'The Fizzy Drill', 'The Cake Tunnel', 'The Good Time Gopher', 'The Boogie Borer'];
+export const BIRTHDAY_LINES = ['HAPPY BIRTHDAY, COMMANDERSTITCH!', 'Make a wish! Then make another one!', 'Who wants the piece with the most frosting?', 'Speech! Speech! SPEECH!', 'We dug four thousand kilometres for this party!', 'Gold for the birthday crew!'];
 export const PARTY_LINES = ['WOOO! Have some cake!', 'Try the yams! My nan made them!', 'Hot chocolate? Hot chocolate.', 'Dance-off! Now!', 'We heard you were having a rough dig!', 'Soda for everyone!', 'This tunnel is SO much more fun with friends!', 'Who brought the rolls? I LOVE whoever brought the rolls.', "Don't mind the confetti, it's biodegradable. Probably."];
 const ALLY_NAMES = ['The Good Neighbour', 'The Steady Hand', 'The Second Wind', 'The Loyal Mole', 'The Backup', 'The Brave Little Digger'];
 
@@ -39,23 +40,42 @@ export function setupParty(g, es, rooms) {
       const m = g.spawnMob(ti, p.x, p.y, { team: 'crew', markable: false });
       if (m) { m.guest = true; m.home = { x: p.x, y: p.y }; m.esId = es.id; m.hp = m.maxHp = 9999; }
     }
-    const foods = Object.keys(PARTY_FOODS);
-    for (let k = 0; k < 3; k++) { const p = roomPoint(r, g.rng); g.objs.push({ id: uid(), kind: 'partyfood', sub: g.rng.pick(foods), x: p.x, y: p.y, owner: 'them' }); }
+    // (a birthday party: mostly cake, and more of it)
+    const foods = es.birthday ? ['cake', 'cake', 'cake', 'cocoa', 'soda'] : Object.keys(PARTY_FOODS);
+    for (let k = 0; k < (es.birthday ? 4 : 3); k++) { const p = roomPoint(r, g.rng); g.objs.push({ id: uid(), kind: 'partyfood', sub: g.rng.pick(foods), x: p.x, y: p.y, owner: 'them' }); }
   }
   for (const d of g.doors) if (d.owner === 'them' && (es.rooms.includes(d.a) || es.rooms.includes(d.b))) d.friendly = true;
   g.trader = { t: 999, party: true, guns: [], missilePrice: 30, missileBuy: 24, scrapPrice: 15, scrapBuy: 14 };
   es.partyT = 0;
   g.log('loot', `🎉 ${es.name} is throwing a PARTY! Come aboard: cake, hot chocolate, soda, rolls and candied yams. And they'll trade.`);
+  if (es.birthday) {
+    // the birthday gift: gold for the ship (nobody raids a birthday), money for everyone
+    g.gotGold(null, 4 + g.tier); g.goldRaid = false;
+    for (const c of g.crew) c.wallet += 150;
+    g.log('loot', '🎂 The birthday crew hands over a present: GOLD BARS for the vault and 150 money for everyone!');
+  }
+}
+
+/** -4444km: the Birthday. Confetti everywhere, the words across the screen, and a party ship to celebrate. */
+export function birthday(g) {
+  g.bday = true;
+  g.fx({ t: 'birthday' });
+  g.log('loot', '🎂🎉 -4444km! HAPPY BIRTHDAY COMMANDERSTITCH! A party ship is coming alongside to celebrate!');
+  g.resume = g.descent;
+  g.startEncounter('party');
+  const es = g.enemyShips.find((s) => s.kind === 'party' && !s.docked);
+  if (es) { es.birthday = true; es.name = 'The Birthday Bash'; }
 }
 
 /** The party goes on for a while (the pilot can call it a night early), then they wave us off. */
 export function partyTick(g, es, dt) {
   es.partyT = (es.partyT || 0) + dt;
-  if (g.rng.chance(dt * 0.4)) {
+  if (g.rng.chance(dt * (es.birthday ? 0.7 : 0.4))) {
     const guests = g.mobs.filter((m) => m.alive && m.guest && m.esId === es.id);
     const m = guests.length && g.rng.pick(guests);
-    if (m) g.fx({ t: 'say', id: m.id, text: g.rng.pick(PARTY_LINES) });
+    if (m) g.fx({ t: 'say', id: m.id, text: g.rng.pick(es.birthday && g.rng.chance(0.7) ? BIRTHDAY_LINES : PARTY_LINES) });
   }
+  if (es.birthday && g.rng.chance(dt * 1.5)) { const r = g.rooms[g.rng.pick(es.rooms)]; if (r) { const p = roomPoint(r, g.rng); g.fx({ t: 'confetti', x: p.x, y: p.y }); } }
   if (es.partyT > 120 || es.leave) endParty(g, es);
 }
 export function endParty(g, es) {
@@ -103,8 +123,11 @@ export function maybeHail(g, opts) {
 }
 /** The ally alongside: its guns pound the enemy ships, and its crew came aboard to help. */
 export function allyShipTick(g, es, dt) {
-  const enemies = g.fightingShips.filter((s) => !s.friendly);
-  if (!enemies.length) { if (!es.done) { es.done = true; g.ship.scrap += 30 + 15 * g.tier; g.log('loot', `🤝 ${es.name}: "Good hunting, foxes!" They share the salvage (+scrap) and dig off.`); for (const m of g.mobs) if (m.allyOf === es.id) m.alive = false; es.detachT = 1; } return; }
+  // (wait for the ones still on their way in: an ally that docks first used to see nobody to fight and leave)
+  const coming = g.enemyShips.filter((s) => !s.friendly && !s.done && !s.gone);
+  const enemies = coming.filter((s) => s.docked);
+  if (!coming.length) { if (!es.done) { es.done = true; g.ship.scrap += 30 + 15 * g.tier; g.log('loot', `🤝 ${es.name}: "Good hunting, foxes!" They share the salvage (+scrap) and dig off.`); for (const m of g.mobs) if (m.allyOf === es.id) m.alive = false; es.detachT = 1; } return; }
+  if (!enemies.length) return;
   es.allyT = (es.allyT || 0) - dt;
   if (es.allyT > 0) return;
   es.allyT = 2.2 + g.rng.range(0, 0.8);

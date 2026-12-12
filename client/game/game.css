@@ -475,3 +475,18 @@
 .gname.gold, .godline.gold { background: linear-gradient(90deg, #b8860b, #ffd84a, #fffbe0, #ffd84a, #b8860b); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: hotshop 2.5s linear infinite; font-weight: 800; }
 .gname.rainbow, .godline.rainbow { background: linear-gradient(90deg, #ff4040, #ffb040, #ffff40, #40ff60, #40c0ff, #a060ff, #ff40c0, #ff4040); background-size: 300% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: hotshop 3s linear infinite; font-weight: 800; }
 .g-credits .roll .godline { font-size: 1.3rem; text-shadow: none; filter: drop-shadow(0 0 6px rgba(255, 216, 74, .7)); }
+
+/* ---- -4444km: HAPPY BIRTHDAY, blasted across the screen */
+.g-bday { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; z-index: 40; text-align: center; }
+.g-bday .cake { font-size: 5rem; filter: drop-shadow(0 0 20px rgba(255, 200, 120, .8)); }
+.g-bday .w1, .g-bday .w2 { font-weight: 900; letter-spacing: .06em; line-height: 1; background: linear-gradient(90deg, #ff4060, #ffd040, #40d0ff, #80ff60, #ff80ff, #ff4060); background-size: 300% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: hotshop 2s linear infinite; filter: drop-shadow(0 4px 0 #000) drop-shadow(0 0 18px rgba(255, 220, 120, .7)); }
+.g-bday .w1 { font-size: clamp(2.6rem, 8vw, 6.5rem); }
+.g-bday .w2 { font-size: clamp(2rem, 6.5vw, 5.4rem); margin-top: .2em; }
+.g-bday .km { margin-top: .8rem; color: #fff6d0; font-weight: 700; text-shadow: 0 2px 6px #000; }
+.g-bday.go .cake { animation: bdayin .7s cubic-bezier(.2, 1.6, .4, 1) both; }
+.g-bday.go .w1 { animation: bdayin .8s .15s cubic-bezier(.2, 1.6, .4, 1) both, hotshop 2s linear infinite; }
+.g-bday.go .w2 { animation: bdayin .8s .35s cubic-bezier(.2, 1.6, .4, 1) both, hotshop 2s linear infinite; }
+.g-bday.go .km { animation: bdayin .6s .6s ease-out both; }
+.g-bday.go { animation: bdayout 1.2s 7.6s ease-in forwards; }
+@keyframes bdayin { 0% { transform: scale(4) rotate(-12deg); opacity: 0; } 100% { transform: scale(1) rotate(0); opacity: 1; } }
+@keyframes bdayout { to { opacity: 0; transform: translateY(-40px) scale(1.1); } }
