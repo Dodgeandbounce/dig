@@ -185,6 +185,27 @@ export function createRenderer(canvas) {
       case 'burrow': for (let k = 0; k < 14; k++) { const a = R() * 7, s = 60 + R() * 160; parts.push(p(e.x, e.y, Math.cos(a) * s, Math.sin(a) * s, 0.7, R() < .5 ? '#5a4030' : '#7a5a40', 4 + R() * 3, true)); } cam.shake = Math.min(10, cam.shake + 4); break;
       case 'splat': for (let k = 0; k < (e.small ? 6 : 16); k++) { const a = R() * 7, s = 40 + R() * 160; parts.push(p(e.x, e.y, Math.cos(a) * s, Math.sin(a) * s, 0.6, R() < .7 ? '#e02840' : '#f0e8a0', 4)); } break;
       case 'virus': parts.push({ ring: true, x: e.x, y: e.y, r: 6, R: 40, life: 0.3, max: 0.3, color: '150,240,60' }); break;
+      // something digging in: dirt out of the ceiling, sparks off a side panel, the deck thumping from below
+      case 'dirtfall': { const n = 5 + Math.round(8 * (e.k || 0)), top = e.y - TILE * 0.5;
+        for (let k = 0; k < n; k++) parts.push({ ...p(e.x + (R() - .5) * TILE * 1.4, top + R() * 4, (R() - .5) * 14, 10 + R() * 50, 0.7 + R() * 0.5, R() < .5 ? '#6a4a30' : '#8a6a48', 2 + R() * 2.5), grav: 520 });
+        parts.push({ ...p(e.x, top + 6, (R() - .5) * 20, 18, 1.1, 'rgba(140,110,80,.45)', 10 + R() * 8), smoke: true });
+        if (e.first) texts.push(txt(e.x, e.y - 30, '⚠ something above!', '#e8c080', 1.6, 12)); break; }
+      case 'grind': { const k0 = e.k || 0; light(e.wx, e.wy, 70 + 60 * k0, 0.7, '255,190,110', 0.12); cam.shake = Math.min(6, cam.shake + 0.8 + 2 * k0);
+        const ax = e.x - e.wx, ay = e.y - e.wy, al = Math.hypot(ax, ay) || 1;
+        for (let k = 0; k < 6 + 10 * k0; k++) { const a = Math.atan2(ay / al, ax / al) + (R() - .5) * 1.6, s = 120 + R() * 220; parts.push(p(e.wx + ax / al * 10, e.wy + ay / al * 10, Math.cos(a) * s, Math.sin(a) * s, 0.25 + R() * 0.2, R() < .6 ? '#ffd890' : '#ff9a40', 1.8)); }
+        if (e.first) texts.push(txt(e.x, e.y - 30, '⚠ GRINDING ON THE HULL!', '#ffb070', 1.6, 13)); break; }
+      case 'thump': { const k0 = e.k || 0; cam.shake = Math.min(7, cam.shake + 1 + 3 * k0); parts.push({ ring: true, x: e.x, y: e.y, r: 4, R: 26 + 26 * k0, life: 0.3, max: 0.3, color: '190,170,140' });
+        for (let k = 0; k < 3 + 5 * k0; k++) parts.push(p(e.x + (R() - .5) * TILE, e.y + (R() - .5) * 10, (R() - .5) * 60, -40 - R() * 70, 0.45, 'rgba(150,140,125,.8)', 2.5));
+        if (e.first) texts.push(txt(e.x, e.y - 30, '⚠ something under the floor!', '#e8c080', 1.6, 12)); break; }
+      case 'burstup': { cam.shake = Math.min(16, cam.shake + 9); light(e.x, e.y, 160, 0.8, '255,200,140', 0.3);
+        parts.push({ plate: true, x: e.x, y: e.y, vx: (R() - .5) * 90, vy: -420 - R() * 120, rot: 0, spin: (R() < .5 ? -1 : 1) * (6 + R() * 6), life: 1.4, max: 1.4, size: TILE * 0.95 });
+        for (let k = 0; k < 18; k++) { const a = -Math.PI / 2 + (R() - .5) * 1.8, s = 120 + R() * 260; parts.push({ ...p(e.x, e.y, Math.cos(a) * s, Math.sin(a) * s, 0.8 + R() * 0.4, R() < .5 ? '#5a4030' : '#8a8a90', 3 + R() * 3), grav: 700 }); }
+        parts.push({ ring: true, x: e.x, y: e.y, r: 10, R: 70, life: 0.35, max: 0.35, color: '220,200,170' }); texts.push(txt(e.x, e.y - 40, 'KRANG!', '#ffd0a0', 1, 18)); break; }
+      case 'panelburst': { cam.shake = Math.min(14, cam.shake + 7);
+        const ax = e.x - e.wx, ay = e.y - e.wy, al = Math.hypot(ax, ay) || 1;
+        parts.push({ plate: true, x: e.wx, y: e.wy, vx: ax / al * 380, vy: ay / al * 380 - 60, rot: 0, spin: 9, life: 0.9, max: 0.9, size: TILE * 0.9 });
+        for (let k = 0; k < 16; k++) { const a = Math.atan2(ay, ax) + (R() - .5) * 1.4, s = 100 + R() * 240; parts.push(p(e.wx, e.wy, Math.cos(a) * s, Math.sin(a) * s, 0.6, R() < .5 ? '#ffd890' : '#7a7a80', 2.5 + R() * 2, true)); }
+        texts.push(txt(e.x, e.y - 34, 'SKREEEK!', '#ffb070', 1, 16)); break; }
       // -4444km: the Birthday. Confetti blasting up from the bottom of the screen and raining down everywhere
       case 'reactorbreach': flash = 0.5; flashColor = '255,80,40'; cam.shake = Math.max(cam.shake, 16); texts.push(txt(e.x, e.y - 60, `☢ REACTOR BREACHED: ${e.t2}s!`, '#ff9070', 3, 20)); light(e.x, e.y, 400, 1, '255,90,50', 1.5); break;
       case 'crashland': cam.shake = Math.max(cam.shake, 8); for (let k = 0; k < 14; k++) { const a = R() * 7, s = 60 + R() * 160; parts.push(p(e.x, e.y, Math.cos(a) * s, Math.sin(a) * s, 0.6, R() < .5 ? '#ff9030' : '#5a4a40', 3, true)); } break;
@@ -271,7 +292,8 @@ export function createRenderer(canvas) {
     cam.shake *= Math.pow(0.02, dt);
     meId = me?.id ?? null;
     const kf = Math.pow(0.0005, dt); kick.x *= kf; kick.y *= kf;
-    const sx = (Math.random() - .5) * cam.shake + kick.x, sy = (Math.random() - .5) * cam.shake + kick.y;
+    const shk = view.noShake ? 0 : 1;   // (screen shake can be turned off in the menu)
+    const sx = ((Math.random() - .5) * cam.shake + kick.x) * shk, sy = ((Math.random() - .5) * cam.shake + kick.y) * shk;
     const z = zoom * dpr;
     cam.effZoom = zoom;
     ctxs.setTransform(z, 0, 0, z, W / 2 - (cam.x + sx) * z, H / 2 - (cam.y + sy) * z);
@@ -314,6 +336,7 @@ export function createRenderer(canvas) {
     debris.update(dt, g, { cx: cam.x, cy: cam.y, w: vx1 - vx0, h: vy1 - vy0 }, { x: dirX, y: dirY }, spd, moving && !g.island);
     debris.drawBack(ctxs, g.tier || 0);
     drawApproaching(ctxs, g);
+    drawDigIns(ctxs, g);
     if (g.squid) drawSquid(ctxs, g);
     for (const es of g.enemyShips || []) if (es.kind === 'party' && es.docked && !es.gone) for (const ri of es.rooms) {
       const r = g.rooms[ri]; if (!r) continue;
@@ -1325,7 +1348,7 @@ export function createRenderer(canvas) {
         c.fillStyle = '#6a7078'; c.fillRect(o.x - 10, o.y - 4, 20, 6);
         for (let k = 0; k < 6; k++) { const a = -Math.PI / 2 + Math.sin(t * 9 + k * 1.7) * 0.9, l = 10 + ((t * 60 + k * 9) % 18); c.strokeStyle = `rgba(170,220,255,${0.9 - l / 30})`; c.lineWidth = 2; c.beginPath(); c.moveTo(o.x, o.y - 2); c.lineTo(o.x + Math.cos(a) * l, o.y - 2 + Math.sin(a) * l); c.stroke(); }
         if (o.fix > 0) bar(c, o.x - 14, o.y + 12, 28, 3, o.fix, '#7cc46a');
-        if (Math.sin(t * 5) > 0) { c.fillStyle = '#a0e0ff'; c.font = 'bold 9px system-ui'; c.textAlign = 'center'; c.fillText('LEAK · hold R', o.x, o.y - 18); }
+        if (Math.sin(t * 5) > 0) { c.fillStyle = '#a0e0ff'; c.font = 'bold 9px system-ui'; c.textAlign = 'center'; c.fillText('LEAK · hold E', o.x, o.y - 18); }
         break;
       }
       case 'partyfood': { // a plate of party food
@@ -1447,6 +1470,15 @@ export function createRenderer(canvas) {
         q.vy += 260 * dt; q.vx *= 0.97; q.vy *= 0.96; q.x += q.vx * dt + Math.sin(q.rot * 2) * 0.6; q.y += q.vy * dt; q.rot += q.spin * dt;
         c.save(); c.globalAlpha = Math.min(1, q.life * 1.5); c.translate(q.x, q.y); c.rotate(q.rot); c.fillStyle = q.color; c.fillRect(-q.size / 2, -q.size / 4, q.size, q.size / 2 * (0.4 + 0.6 * Math.abs(Math.cos(q.rot * 1.7)))); c.restore(); continue;
       }
+      if (q.plate) { // a deck plate or hull panel, torn loose and flying
+        q.vy += 900 * dt; q.x += q.vx * dt; q.y += q.vy * dt; q.rot += q.spin * dt;
+        c.save(); c.globalAlpha = Math.min(1, q.life * 2); c.translate(q.x, q.y); c.rotate(q.rot);
+        const s = q.size, sq = s * (0.35 + 0.65 * Math.abs(Math.cos(q.rot * 0.7)));
+        c.fillStyle = '#6c6f78'; c.fillRect(-s / 2, -sq / 2, s, sq); c.strokeStyle = '#2c2e34'; c.lineWidth = 2; c.strokeRect(-s / 2, -sq / 2, s, sq);
+        c.fillStyle = '#a0a4ae'; for (const [bx, by] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) c.fillRect(bx * s * 0.36 - 1.5, by * sq * 0.36 - 1.5, 3, 3);
+        c.restore(); continue;
+      }
+      if (q.grav) { q.vy += q.grav * dt; q.x += q.vx * dt; q.y += q.vy * dt; q.vx *= 0.98; c.globalAlpha = Math.max(0, Math.min(1, q.life / q.max * 2)); c.fillStyle = q.color; c.fillRect(q.x - q.size / 2, q.y - q.size / 2, q.size, q.size); continue; }
       if (q.smoke) { q.x += q.vx * dt; q.y += q.vy * dt; q.vx *= 0.9; q.vy *= 0.9; const k = 1 - q.life / q.max; c.globalAlpha = Math.max(0, q.life / q.max) * 0.8; c.fillStyle = q.color; c.beginPath(); c.arc(q.x, q.y, q.size * (0.6 + k), 0, 7); c.fill(); c.globalAlpha = 1; continue; }
       q.x += q.vx * dt; q.y += q.vy * dt;
       if (q.debris) { q.vx *= 0.9; q.vy *= 0.9; } else { q.vx *= 0.92; q.vy *= 0.92; }
@@ -1456,6 +1488,21 @@ export function createRenderer(canvas) {
     c.globalAlpha = 1;
     for (let k = parts.length - 1; k >= 0; k--) if (parts[k].life <= 0) parts.splice(k, 1);
     if (parts.length > 900) parts.splice(0, parts.length - 900);
+  }
+
+  // something digging in: the hull tile they're working on cracks and bulges, worse as they get close
+  function drawDigIns(c, g) {
+    for (const d of g.digIns || []) {
+      if (d.wx == null) continue;
+      const k = 1 - Math.max(0, d.t) / (d.max || 1), x = d.wx * TILE, y = d.wy * TILE;
+      const j = (Math.random() - .5) * 2.5 * k;
+      c.save(); c.translate(x + TILE / 2 + j, y + TILE / 2 + j);
+      if (d.side === 'side') { c.fillStyle = `rgba(255,${150 - 80 * k | 0},60,${0.15 + 0.5 * k})`; c.beginPath(); c.arc(0, 0, TILE * (0.25 + 0.3 * k), 0, 7); c.fill(); }
+      c.strokeStyle = `rgba(20,14,10,${0.4 + 0.5 * k})`; c.lineWidth = 1.5;
+      c.beginPath();
+      for (let n = 0; n < 3 + Math.round(4 * k); n++) { const a = n * 2.1 + d.wx, L = TILE * (0.2 + 0.4 * k); c.moveTo(0, 0); c.lineTo(Math.cos(a) * L * 0.6, Math.sin(a) * L * 0.6); c.lineTo(Math.cos(a + 0.3) * L, Math.sin(a + 0.3) * L); }
+      c.stroke(); c.restore();
+    }
   }
 
   // ships coming in to dock: you see them dig toward you before they latch on

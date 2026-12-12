@@ -85,3 +85,15 @@ test('the renderer draws the new things without throwing: squid, reactor, critte
   // an effect with nowhere to be is skipped, not drawn into the lights
   r.onFx({ t: 'gold', x: undefined, y: undefined, n: 2 }, h); run(h, r, 3);
 });
+
+test('the renderer draws things digging in: dirt from above, grinding on a panel, a plate bursting up', async () => {
+  const { queueDigIn } = await import('../shared/sim/digin.js');
+  const r = createRenderer(canvasStub());
+  const g = fresh(8);
+  const ti = g.roster.findIndex((x) => x.creature);
+  for (let k = 0; k < 8; k++) queueDigIn(g, [{ type: ti, opts: { markable: false } }]);
+  run(g, r, 30 * 4);
+  for (const t of ['dirtfall', 'grind', 'thump', 'burstup', 'panelburst']) r.onFx({ t, x: g.player.x, y: g.player.y, wx: g.player.x + 32, wy: g.player.y, k: 0.5, first: true }, g);
+  run(g, r, 30);
+  r.frame(g, g.player, 1 / 30, { pilot: false, aim: { x: 0, y: 0 }, focus: null, noShake: true });
+});

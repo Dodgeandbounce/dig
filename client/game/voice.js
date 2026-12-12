@@ -30,14 +30,14 @@ export function warmVoice(key) {
  * Someone said something: play it if it's recorded. key: the voice ('pilot'... or 'boarder'...). Returns true if
  * a recording is playing (so the caller skips the chirp). One line at a time per speaker, a few at once at most.
  */
-export function speak(key, speakerId, text, x, y) {
+export function speak(key, speakerId, text, x, y, { muffle = false } = {}) {
   const L = find(key, text);
   if (!L) return false;
   if (busy.get(speakerId) || talking >= 3) return true;
   busy.set(speakerId, true); talking++;
   const done = () => { busy.delete(speakerId); talking = Math.max(0, talking - 1); };
   at(x, y);
-  const ok = playSample(L.url, 1, { voice: true, onEnd: done });
+  const ok = playSample(L.url, 1, { voice: true, onEnd: done, muffle });
   at(null);
   if (!ok) done();
   return ok;

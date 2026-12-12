@@ -32,6 +32,7 @@ import { cleanLook, allMaxed } from '../vanity.js';
 import { ventsFor } from './officers.js';
 import { addReactor, crippleShip, hitReactor, reactorTick, flingTick, burnTick, throwChunks } from './reactor.js';
 import { askRoomMaster, ROOM_COMMANDS } from './roommaster.js';
+import { queueDigIn, digInTick, digging } from './digin.js';
 import { partyLayout, allyLayout, setupParty, birthday, partyTick, endParty, maybeHail, allyShipTick, allyBoard } from './party.js';
 import { CUBES, MON_STATS, MON_STAT_MAX, monRec, monTrainCost } from './monsters.js';
 
@@ -555,6 +556,7 @@ export class Game {
     this.mobs = this.mobs.filter((m) => m.alive || m.isJoe);
     updateProjectiles(this, dt);
     updateObjects(this, dt);
+    digInTick(this, dt);
     updatePickups(this, dt);
     this.shipTick(dt);
 
@@ -1058,10 +1060,8 @@ export class Game {
       layout.name = 'The Ship-Eater\'s Shell'; layout.boarders = 1; layout.wave = 1; layout.solo = true;
       if (!this.planEnemyShip(layout, 'ship', rng.range(6, 8))) {
         // nowhere for its shell to dock: it doesn't need one. It digs straight through our hull.
-        const at = this.burrowPoint();
-        const m = this.spawnMob(this.roster.findIndex((x) => x.hoarder), at.x, at.y, {});
-        this.fx({ t: 'boom', x: at.x, y: at.y, r: 60 });
-        this.nest = { waves: 0, waveT: 99, left: 0, eater: m.id };
+        this.nest = { waves: 0, waveT: 99, left: 0, eater: null };
+        queueDigIn(this, [{ type: this.roster.findIndex((x) => x.hoarder), opts: {} }], { boom: 60, tag: 'eater', warn: 4.5, msg: '☠ THE SHIP-EATER chews through the hull by the {room}!' });
       }
       if (noHumans) this.sealDoors(true);
       this.log('alert', '☠ One ship. One passenger. 100%. THE SHIP-EATER. It chews through walls and swallows whole rooms, ours or anybody\'s. Everybody on it!');
@@ -2121,16 +2121,7 @@ function randomEvent(g) {
 function eventSpawn(g, id, count) {
   const ti = g.roster.findIndex((x) => x.event === id);
   if (ti < 0) return;
-  const rooms = g.rooms.filter((r) => r.owner === 'us');
-  const r = g.rng.pick(rooms);
-  const walls = g.hullNear(r);
-  let at = roomCenter(r);
-  if (walls.length && !g.storyMode) {
-    const w = g.rng.pick(walls); hitTile(g, w.x, w.y, 9999, { hull: true });
-    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (g.grid.get(w.x + dx, w.y + dy) === T.FLOOR) { at = { x: (w.x + dx + .5) * TILE, y: (w.y + dy + .5) * TILE }; break; }
-  }
-  for (let k = 0; k < count; k++) g.spawnMob(ti, at.x + g.rng.range(-20, 20), at.y + g.rng.range(-20, 20), { markable: false, wild: true });
-  g.fx({ t: 'alarm' });
+  queueDigIn(g, Array.from({ length: count }, () => ({ type: ti, opts: { markable: false, wild: true } })), { msg: `${g.roster[ti].name}${count > 1 ? 's' : ''} break through by the {room}!` });
 }
 
 /** Creatures dig straight through the hull somewhere. */
@@ -2152,10 +2143,8 @@ Game.prototype.burrowPoint = function () {
 function burrowIn(g, n, boarders = false) {
   const creatures = g.roster.filter((x) => x.creature && x.tier <= g.tier + 1);
   if (!creatures.length && !boarders) return;
-  const at = g.burrowPoint();
-  for (let k = 0; k < n; k++) g.spawnMob(boarders ? g.pickType() : g.rng.pick(creatures).idx, at.x + g.rng.range(-20, 20), at.y + g.rng.range(-20, 20), { markable: false });
-  g.log('alert', boarders ? `☠ Boarders burst through the hull near the ${at.room.name}!` : `♨ Creatures burst through the hull near the ${at.room.name}!`);
-  g.fx({ t: 'alarm' });
+  const spawn = Array.from({ length: n }, () => ({ type: boarders ? g.pickType() : g.rng.pick(creatures).idx, opts: { markable: false } }));
+  queueDigIn(g, spawn, { msg: boarders ? '☠ Boarders burst through the hull near the {room}!' : '♨ Creatures burst through the hull near the {room}!' });
 }
 
 // ---------------------------------------------------------------------------
@@ -2223,7 +2212,11 @@ const PHASES = {
       if (locked && !humanPilot && g.route.t > 1.5) { locked.locked = false; g.log('story', `${pilot?.name || 'The pilot'} types ${g.transponderCode} into the targeting computer. A blip appears ahead.`); }
       const anyHuman = g.crew.some((c) => c.human);
       // a vote is running: it closes when every player has voted (or, if somebody's AFK, a while after the first vote)
-      if (g.route.voteT != null) { if (g.route.t - g.route.voteT > ROUTE_VOTE_AFK) tallyRoute(g); return; }
+      if (g.route.voteT != null) {
+        const hs = g.crew.filter((c) => c.human);   // (somebody who hadn't voted left: the rest already have)
+        if (g.route.t - g.route.voteT > ROUTE_VOTE_AFK || (hs.length && hs.every((c) => g.route.votes?.[c.id] != null))) tallyRoute(g);
+        return;
+      }
       // "Do I go?" is a player's call, never a bot's. With nobody aboard to ask, the autopilot picks what the ship needs;
       // if the players just never decide, the ship drifts into whichever tunnel it's pointing at
       g.route.noHumanT = anyHuman ? 0 : (g.route.noHumanT || 0) + dt;
@@ -2284,6 +2277,7 @@ function encounterTick(g, dt) {
     if (g.joe.mob?.alive && g.joe.state !== 'saved') { g.joe.state = 'saved'; g.log('loot', '♥ Joe makes a run for it and dives through our airlock!'); }
     for (const es of ships) if (!es.done) { es.done = true; es.fled = true; g.log('ship', `${es.name} breaks off and digs away.`); g.detachShip(es); }
     if (g.nest) g.nest.left = 0;
+    g.digIns = [];
     return g.endEncounter(true);
   }
   // creature waves (nests, Joe's pod)
@@ -2308,7 +2302,7 @@ function encounterTick(g, dt) {
         g.fx({ t: 'joe' });
       }
     }
-    const left = g.mobs.some((m) => m.alive && m.team === 'enemy');
+    const left = g.mobs.some((m) => m.alive && m.team === 'enemy') || digging(g);
     const joeDone = !g.joe.mob || g.joe.state === 'saved' || g.joe.state === 'dead';
     if (n.left <= 0 && joeDone) {
       n.doneT = (n.doneT || 0) + dt;
@@ -2711,7 +2705,7 @@ export function bestRoute(g) {
 export function voteWeights(g) {
   const tally = {};
   for (const [id, i] of Object.entries(g.route?.votes || {})) {
-    const c = g.crew.find((x) => x.id === id); if (!c || !c.human) continue;
+    const c = g.crew.find((x) => String(x.id) === String(id)); if (!c || !c.human) continue;
     tally[i] = (tally[i] || 0) + (c === g.skipper ? PILOT_VOTE : 1);
   }
   return tally;
@@ -2722,10 +2716,17 @@ function tallyRoute(g) {
   const pv = pilot && g.route.votes?.[pilot.id];
   let best = null;
   for (const [i, w] of Object.entries(tally)) if (best == null || w > tally[best] || (w === tally[best] && +i === pv)) best = i;
-  const n = g.route.nodes[best ?? 0];
+  // (nobody's vote counts any more: they all left or switched bodies) - fall back to what the ship needs
+  const n = best != null ? g.route.nodes[best] : bestRoute(g);
   if (!n || n.locked) return;
-  g.log('ship', `🗳 The crew voted: ${n.name || n.type} (${tally[best] || 0} of ${Object.values(tally).reduce((a, b) => a + b, 0)}).`);
+  if (best != null) g.log('ship', `🗳 The crew voted: ${n.name || n.type} (${tally[best]} of ${Object.values(tally).reduce((a, b) => a + b, 0)}).`);
+  else g.log('ship', `🗳 Nobody's vote stood, so ${g.skipper?.name || 'the autopilot'} picks: ${n.name || n.type}.`);
   g.arrive(n);
+}
+
+/** Who can sell our missiles and guns: the missile technician (with none aboard, whoever has the ship's say). */
+export function sellsWeapons(g, c) {
+  return c.cls === 'missiletech' || (!g.crew.some((x) => x.cls === 'missiletech') && c === g.skipper);
 }
 
 const COMMANDS = {
@@ -3002,9 +3003,10 @@ const COMMANDS2 = {
     gainXp(g, c, 12);
     g.log('ship', `🔧 ${c.name} welded another slot onto the weapons rack (${s.gunSlots} guns).`);
   },
-  /** At a port: sell a gun out of storage (half what it cost new). */
+  /** At a port: sell a gun out of storage (half what it cost new). Only the missile tech deals in weapons. */
   sellGun(g, c, cmd, s) {
     if (g.phase !== 'port') return;
+    if (!sellsWeapons(g, c)) return { error: 'Only the missile technician sells weapons' };
     const item = s.items[cmd.item]; if (!item) return;
     const price = gunPrice(item.id);
     s.items.splice(cmd.item, 1);
@@ -3196,6 +3198,7 @@ const COMMANDS2 = {
     t.human = true; t.bot = {};
     if (g.player === c) g.player = t;
     g.nameCrew(t, who); g.nameCrew(c, null);
+    for (const v of [g.route?.votes, g.storyOpen?.votes]) if (v && v[c.id] != null) { v[t.id] = v[c.id]; delete v[c.id]; }
     g.log('crew', `🔁 ${who} takes over ${was} the ${CLASSES[t.cls].name}. A bot (${c.name}) keeps the old job going.`);
     g.fx({ t: 'switch', from: c.id, to: t.id });
   },
@@ -3277,7 +3280,7 @@ const COMMANDS2 = {
   trade(g, c, cmd, s) {
     const T_ = g.trader; if (!T_) return;
     switch (cmd.what) {
-      case 'sellMissile': if (s.missiles > 0) { s.missiles--; c.wallet += T_.missileBuy; } break;
+      case 'sellMissile': if (s.missiles > 0 && sellsWeapons(g, c)) { s.missiles--; c.wallet += T_.missileBuy; } break;
       case 'buyMissile': if (c.wallet >= T_.missilePrice && s.missiles < s.missilesMax) { c.wallet -= T_.missilePrice; s.missiles++; } break;
       case 'sellScrap': if (s.scrap >= 20) { s.scrap -= 20; c.wallet += T_.scrapBuy; } break;
       case 'sellGold': if (s.goldBars > 0) {

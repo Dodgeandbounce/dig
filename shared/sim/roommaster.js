@@ -1,7 +1,26 @@
 // Keen the Guard is also the ROOM MASTER. When somebody new wants to sign on and the ship has no slot left
 // for their room, Keen decides which room gets torn out to make space (a bot Keen picks the least useful one).
-// At a port Keen can also tear rooms out to reorganize the ship.
-import { CLASSES, ROOMS, roomSize } from './data.js';
+// At a port Keen can also tear rooms out to reorganize the ship, but only once it's FULL (no slot left to
+// build on), and the rooms the ship leans on (water, power, engines...) come with a warning first.
+// Anyone standing in a room when it goes is moved to the room next door.
+import { CLASSES, ROOMS, TILE, T, roomSize } from './data.js';
+import { roomPoint, roomCenter } from './grid.js';
+
+/** Rooms the ship leans on: tearing one out asks twice (what we'd lose). */
+export const CRITICAL_ROOMS = {
+  vat: 'the Water Vat feeds the fire hose in every room',
+  power: 'the Power Core holds power cells for the guns and systems',
+  engine: 'engines move the ship (fewer = slower, and easier to catch)',
+  shield: 'the Bubble Generator is the bubble defense against enemy guns',
+  weapons: 'the D-Weapons Bay fires our guns and missiles',
+  hall: 'the Feeder Hall pulls in gems, ore and food while we drill',
+  lab: 'the Laboratory routes power cells',
+  quarters: 'Crew Quarters are where the crew gets back up when they go down',
+  vault: 'the Vault holds the gems and gold',
+  kitchen: 'the Galley is where the food comes from',
+};
+/** Is the ship full (not even a corridor's slot left to build on)? Keen only tears rooms out then. */
+export const shipFull = (g) => g.freeSlots('corridor').length === 0;
 
 /** Rooms can't go if the ship can't run without them: the bridge, the last engine, any crew member's only room. */
 export function removableRooms(g) {
@@ -30,6 +49,7 @@ export function swapRoom(g, i, cls) {
   const old = g.ourRooms[i];
   if (!old || !removableRooms(g).includes(i)) return { error: "Keen won't tear that one out: the ship needs it" };
   const before = g.ourRooms.slice();
+  const gone = g.rooms.find((r) => r.owner === 'us' && r.sx === old.sx && r.sy === old.sy && r.type === old.type);
   g.ourRooms.splice(i, 1);
   if (cls) {
     const type = CLASSES[cls].room;
@@ -41,7 +61,24 @@ export function swapRoom(g, i, cls) {
   if (g.ship.furniture) g.ship.furniture = g.ship.furniture.filter((f) => !(f.sx === old.sx && f.sy === old.sy));
   g.layoutShip();
   g.recalcShip();
+  if (gone) rehome(g, gone);
   return { removed: old };
+}
+
+/** Whoever was standing in a room that's gone goes to the nearest room still there (the one next door). */
+function rehome(g, gone) {
+  const x0 = gone.x0 * TILE, y0 = gone.y0 * TILE, x1 = (gone.x0 + gone.w) * TILE, y1 = (gone.y0 + gone.h) * TILE;
+  const was = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
+  const ours = g.rooms.filter((r) => r.owner === 'us' && !r.gone);
+  const floorAt = (a) => g.grid.get(Math.floor(a.x / TILE), Math.floor(a.y / TILE)) === T.FLOOR;
+  const near = ours.slice().sort((a, b) => Math.hypot(roomCenter(a).x - was.x, roomCenter(a).y - was.y) - Math.hypot(roomCenter(b).x - was.x, roomCenter(b).y - was.y));
+  for (const a of [...g.crew, ...g.mobs.filter((m) => m.alive), ...(g.pickups || [])]) {
+    if (a.x < x0 || a.x > x1 || a.y < y0 || a.y > y1) continue;
+    if (floorAt(a)) continue;                          // (a new room went in right here: they're standing in it)
+    const r = near[0]; if (!r) continue;
+    const p = roomPoint(r, g.rng); a.x = p.x; a.y = p.y;
+    if (a.team === 'crew' && a.cls) g.fx({ t: 'text', x: a.x, y: a.y - 20, text: `moved to the ${r.name}`, color: '#ccc' });
+  }
 }
 
 /** Somebody wants to sign on but there's no room. Keen gets the call (a bot Keen just decides). */
@@ -85,6 +122,8 @@ export const ROOM_COMMANDS = {
     const ask = g.roomAsk;
     if (!ask) return { error: 'Nobody is waiting for a room' };
     if (c.cls !== 'guard' && roomMaster(g)?.human) return { error: 'Only Keen (the room master) decides' };
+    const pick = g.ourRooms[cmd.room | 0];
+    if (cmd.room != null && pick && CRITICAL_ROOMS[pick.type] && !cmd.sure) return { error: `Are you sure? ${CRITICAL_ROOMS[pick.type]}` };
     if (cmd.room == null) { g.roomAsk = null; g.log('crew', `🔑 ${c.name} keeps the ship as it is. The ${CLASSES[ask.cls].name} stays behind.`); return; }
     return finishSwap(g, c, cmd.room | 0, ask.cls);
   },
@@ -92,7 +131,9 @@ export const ROOM_COMMANDS = {
   demolish(g, c, cmd) {
     if (c.cls !== 'guard') return { error: 'Only Keen (the room master) tears rooms out' };
     if (g.phase !== 'port') return { error: 'Only in port' };
+    if (!shipFull(g)) return { error: 'Keen only tears rooms out once the ship is full' };
     const old = g.ourRooms[cmd.room | 0];
+    if (old && CRITICAL_ROOMS[old.type] && !cmd.sure) return { error: `Are you sure? ${CRITICAL_ROOMS[old.type]}` };
     const r = swapRoom(g, cmd.room | 0, null);
     if (r.error) return r;
     g.log('ship', `🔑 ${c.name} tears out the ${ROOMS[old.type].name}. The slot is free to build on.`);

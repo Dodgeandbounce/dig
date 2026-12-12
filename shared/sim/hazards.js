@@ -83,7 +83,7 @@ export function hazard(g, id) {
     case 'leak': {
       const r = rng.pick(rooms), p = roomPoint(r, rng);
       g.objs.push({ id: uid(), kind: 'leak', x: p.x, y: p.y, fix: 0, t: 0 });
-      say('alert', `💦 A pipe bursts in the ${r.name}! It's draining the vat and shorting the system. Hold R next to it to patch it.`);
+      say('alert', `💦 A pipe bursts in the ${r.name}! It's draining the vat and shorting the system. Hold E next to it to patch it.`);
       g.fx({ t: 'hazard', id, x: p.x, y: p.y });
       break;
     }

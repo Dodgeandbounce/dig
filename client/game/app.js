@@ -6,7 +6,7 @@ import { CLASSES, CLASS_ORDER, STARTER_CLASSES, SPLASH } from '../shared/sim/dat
 import { decodeState, decodeGrid, applyGridDiff, unpackState } from '../shared/sim/netcode.js';
 import { speedFactor } from '../shared/sim/pilot.js';
 import { crewSpeed, walksFreely } from '../shared/sim/classes.js';
-import { moveActor } from '../shared/sim/combat.js';
+import { moveActor, roomAt } from '../shared/sim/combat.js';
 import { norm, readTime } from '../shared/sim/util.js';
 import { createRenderer } from './render.js';
 import { createUI } from './ui.js';
@@ -201,12 +201,20 @@ function onlineSession(net, playerId) {
   let pred = null;                    // predicted position, or null when not predicting
   let predId = null;
   const err = { x: 0, y: 0 };         // leftover correction, faded out so fixes don't jump
+  // Doors that would open for you count as open while predicting: the server opens them a moment after it
+  // sees you coming, and waiting for that (a round trip late) bounced you off every doorway.
+  let passG = null, passFor = null;
+  const passable = (d) => !d.broken && ((d.owner === 'us' && !d.sealed && d.hold !== 'closed') || d.hold === 'open' || (d.owner === 'them' && d.friendly));
+  const walkWorld = (gg) => {
+    if (passFor !== gg) { passFor = gg; passG = { grid: gg.grid, doors: gg.doors.map((d) => (passable(d) && d.open < 1 ? { ...d, open: 1 } : d)) }; }
+    return passG;
+  };
   const walk = (gg, c, p, h, t) => {
     const n = norm(h.mx || 0, h.my || 0);
     if (!n.l || t <= 0) return;
     const sp = crewSpeed(gg, c, h);
     const a = { x: p.x, y: p.y, r: c.r, ghostDoors: c.ghostDoors };
-    moveActor(gg, a, n.x * sp * t, n.y * sp * t);
+    moveActor(walkWorld(gg), a, n.x * sp * t, n.y * sp * t);
     p.x = a.x; p.y = a.y;
   };
   const canPredict = (gg, c) => c && walksFreely(gg, c) && !gg.storyOpen && gg.phase !== 'gameover' && gg.phase !== 'ending';
@@ -347,7 +355,7 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
   if (online) wrap.append(wait);
   let me = null;
   let running = true;
-  const view = { pilot: false, aim: null, focus: null };
+  const view = { pilot: false, aim: null, focus: null, noShake: (() => { try { return localStorage.getItem('doigo.noshake') === '1'; } catch { return false; } })() };
 
   const ui = createUI(uiRoot, {
     game: () => session.game(), me: () => me,
@@ -361,6 +369,7 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
       if (what === 'help') ui.openModal('help');
       if (what === 'vanity') ui.openModal('vanity', {});
       if (what === 'mute') ui.toast(toggleMute() ? 'Sound off' : 'Sound on');
+      if (what === 'shake') { view.noShake = !view.noShake; try { localStorage.setItem('doigo.noshake', view.noShake ? '1' : '0'); } catch {} ui.toast(view.noShake ? 'Screen shake off' : 'Screen shake on'); ui.render(true); }
       if (what === 'target') ui.panelTarget(act.target);
       if (what === 'release') { session.cmd({ t: 'release', type: act.type }); setTimeout(() => ui.render(true), 150); }
       if (what === 'quit' || what === 'save') actions.quit?.();
@@ -457,6 +466,15 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
     for (const key in pressed) delete pressed[key];
     tapL = tapR = false;
     return inp;
+  }
+
+  /** Can you hear someone talk from here? 2: same room (clear), 1: the room next door or close by (muffled), 0: no. */
+  function earshot(g, ear, a) {
+    const d = Math.hypot(a.x - ear.x, a.y - ear.y);
+    const ra = roomAt(g, ear), rb = roomAt(g, a);
+    if (ra >= 0 && ra === rb) return d < 900 ? 2 : 1;
+    if (ra < 0 && rb < 0) return d < 260 ? 2 : d < 420 ? 1 : 0;   // (out in the tunnels, on the island)
+    return d < 230 ? 2 : d < 440 ? 1 : 0;
   }
 
   // ---- loop
@@ -607,6 +625,11 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
       case 'crunch': sfx.crunch(); break;
       case 'stomp': sfx.stomp(); break;
       case 'burrow': sfx.burrow(); break;
+      case 'dirtfall': sfx.trickle(); if (e.first) sfx.burrow(); break;
+      case 'grind': sfx.grind(e.k || 0); break;
+      case 'thump': sfx.thump(e.k || 0); break;
+      case 'burstup': sfx.forced(); break;
+      case 'panelburst': sfx.tear(); break;
       case 'splat': sfx.splat(); break;
       case 'sploosh': sfx.sploosh(); break;
       case 'shatter': sfx.shatter(); sfx.sploosh(); break;
@@ -638,8 +661,11 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
         if (a && !a.cls) { a.say = e.text; a.sayT = readTime(e.text); }
         // a recorded voice if there is one (crew by class; everyone else by who they are), else the synth chirp
         const vk = a?.cls || (a?.isJoe ? 'joe' : a?.guest ? 'partyguest' : a?.hoarder ? 'shipeater' : a?.thief ? `thief.${a.thief}` : a?.event ? a.event : 'boarder');
-        if (a && Math.hypot(a.x - me.x, a.y - me.y) < 700 && speak(vk, a.id, e.text, a.x, a.y)) break;
-        if (a && Math.hypot(a.x - me.x, a.y - me.y) < 500 && (a.alive !== false)) { at(a.x, a.y); if (a.cls) sfx.chirp(a.cls); else if (!a.isJoe) sfx.grunt(); at(null); }
+        // you only hear people in your room, clearly, or close by in the next room over, muffled through the wall
+        const ear = view.focus || me, hear = a ? earshot(g, ear, a) : 0;
+        if (!hear) break;
+        if (speak(vk, a.id, e.text, a.x, a.y, { muffle: hear === 1 })) break;
+        if (a.alive !== false) { at(a.x, a.y); if (a.cls) sfx.chirp(a.cls); else if (!a.isJoe) sfx.grunt(); at(null); }
         break;
       }
       case 'switch': me = session.me() || me; break;

@@ -70,14 +70,15 @@ export function toggleMute() { muted = !muted; try { localStorage.setItem('doigo
 // ---- recorded sounds (the old games' sfx): fetched and decoded once, then played like the synth's,
 // from wherever at() says
 const bufs = new Map();   // url -> AudioBuffer | 'loading' | 'bad'
-export function playSample(url, vol = 0.8, { voice = false, onEnd = null } = {}) {
+export function playSample(url, vol = 0.8, { voice = false, onEnd = null, muffle = false } = {}) {
   if (!ac || muted || !roomFor()) return false;
   const p = place;
   const go = (buf) => {
     const src = ac.createBufferSource(); src.buffer = buf;
     if (!voice) src.playbackRate.value = 1 + (R() - 0.5) * 0.08;   // (never quite the same twice; voices stay as recorded)
     const g = ac.createGain(); g.gain.value = vol * 0.6 * (level.get(url) ?? 1) * (p ? p.vol : 1);
-    src.connect(g);
+    if (muffle) { const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 620; lp.Q.value = 0.7; src.connect(lp); lp.connect(g); g.gain.value *= 0.55; }   // (through a wall)
+    else src.connect(g);
     const bus = voice ? voiceGain : curOut || sfxGain;
     if (p?.pan && ac.createStereoPanner) { const sp = ac.createStereoPanner(); sp.pan.value = p.pan; g.connect(sp); sp.connect(bus); } else g.connect(bus);
     voices++; src.onended = () => { voiceDone(); onEnd?.(); };
@@ -275,6 +276,12 @@ export const sfx = {
   gulp() { yell({ f0: 90, slide: 0.4, dur: 0.6, vowel: 'u', vol: 0.25, wave: 'sine', vib: 3 }); tone({ f: 60, f2: 25, type: 'sine', dur: 0.8, vol: 0.4, delay: 0.3 }); },
   crunch() { if (!throttle('crunch', 90)) return; for (let k = 0; k < 5; k++) nz({ f: 300 + R() * 2200, dur: 0.05, vol: 0.09, filter: 'bandpass', q: 2, delay: k * 0.03 }); tone({ f: 70, f2: 35, type: 'sine', dur: 0.2, vol: 0.2 }); },
   stomp() { if (!throttle('stomp', 400)) return; tone({ f: 48, f2: 25, type: 'sine', dur: 0.5, vol: 0.45 }); nz({ f: 400, f2: 60, dur: 0.5, vol: 0.15, filter: 'lowpass' }); },
+  // something digging in: grit pattering out of the ceiling, teeth on the hull, knocking under the deck
+  trickle() { if (!throttle('trickle', 160)) return; for (let k = 0; k < 6; k++) nz({ f: 2500 + R() * 3500, dur: 0.02, vol: 0.03, filter: 'bandpass', q: 3, delay: k * 0.05 + R() * 0.03 }); nz({ f: 900, f2: 500, dur: 0.35, vol: 0.04, filter: 'lowpass' }); },
+  grind(k = 0) { if (!throttle('grind', 180)) return; metal(140 + R() * 60, 0.4, 0.1 + 0.06 * k); nz({ f: 900 + R() * 400, f2: 2600, dur: 0.32, vol: 0.12 + 0.08 * k, filter: 'bandpass', q: 5 }); tone({ f: 62, f2: 74, type: 'sawtooth', dur: 0.32, vol: 0.08 + 0.05 * k, filter: 'lowpass' }); },
+  thump(k = 0) { if (!throttle('thump', 200)) return; tone({ f: 58, f2: 30, type: 'sine', dur: 0.3, vol: 0.32 + 0.15 * k }); nz({ f: 500, f2: 90, dur: 0.25, vol: 0.1, filter: 'lowpass' }); metal(110, 0.25, 0.04); },
+  forced() { tone({ f: 190, f2: 95, type: 'sawtooth', dur: 0.55, vol: 0.07, filter: 'lowpass' }); nz({ f: 1800, f2: 3200, dur: 0.45, vol: 0.07, filter: 'bandpass', q: 6 }); metal(150, 0.9, 0.16); metal(95, 1.1, 0.1); explosion(30); },
+  tear() { nz({ f: 2400, f2: 900, dur: 0.35, vol: 0.12, filter: 'bandpass', q: 4 }); metal(230, 0.7, 0.14); tone({ f: 90, f2: 40, type: 'sine', dur: 0.3, vol: 0.25 }); },
   burrow() { if (!throttle('burrow', 200)) return; nz({ f: 200, f2: 1400, dur: 0.5, vol: 0.18, filter: 'bandpass', q: 0.8 }); tone({ f: 60, f2: 40, type: 'sawtooth', dur: 0.5, vol: 0.07 }); },
   /** A milkshake hitting the floor: a big wet slap, then glugging. */
   sploosh() {

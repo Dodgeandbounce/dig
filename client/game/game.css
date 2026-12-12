@@ -490,3 +490,7 @@
 .g-bday.go { animation: bdayout 1.2s 7.6s ease-in forwards; }
 @keyframes bdayin { 0% { transform: scale(4) rotate(-12deg); opacity: 0; } 100% { transform: scale(1) rotate(0); opacity: 1; } }
 @keyframes bdayout { to { opacity: 0; transform: translateY(-40px) scale(1.1); } }
+/* Keen tearing out a room the ship leans on: one more ask */
+.g-card .tearwarn { border: 2px solid #e0533a; background: rgba(120, 30, 20, 0.45); border-radius: 8px; padding: 10px 14px; margin-bottom: 12px; }
+.g-card .tearwarn b { color: #ffb0a0; font-size: 1.05em; }
+.g-card .tearwarn button.bad { background: #a0301f; border-color: #e0533a; color: #fff; }

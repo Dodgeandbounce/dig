@@ -12,10 +12,10 @@ import { CUBES, MON_STATS, MON_STAT_MAX, monNeed, monTrainCost } from '../shared
 import { HELP, HELP_TASKS } from '../shared/sim/hazards.js';
 import { hoseFlow, hoseRange } from '../shared/sim/water.js';
 import { speedFactor } from '../shared/sim/pilot.js';
-import { gunPeriod, ROUTE_AFK } from '../shared/sim/game.js';
+import { gunPeriod, ROUTE_AFK, sellsWeapons } from '../shared/sim/game.js';
 import { drawMob, drawCrew } from './sprites.js';
 import { readTime } from '../shared/sim/util.js';
-import { removableRooms, fitsAfter } from '../shared/sim/roommaster.js';
+import { removableRooms, fitsAfter, shipFull, CRITICAL_ROOMS } from '../shared/sim/roommaster.js';
 import { VANITY, canBuy, isGod, lookFor } from '../shared/vanity.js';
 import { CLASS_ORDER } from '../shared/sim/data.js';
 
@@ -89,9 +89,16 @@ export function createUI(root, api) {
   let furnPick = null;         // a Deep City bed/jukebox waiting for its room
   let vanityTab = null;        // which class's rack the vanity shop is showing
   let previewOn = false;
+  let tearConfirm = null;     // a room Keen clicked to tear out that the ship leans on: asks once more
   let portLeft = false;       // walked out of the store to roam the ship (the market button brings it back)
 
   // ---- click handling (delegated)
+  // While a button is held down the menu doesn't redraw: swapping the buttons out between press and release
+  // swallowed the click (online, the state changes every frame, so it took several tries).
+  let holding = false, heldAt = 0;
+  card.addEventListener('pointerdown', () => { holding = true; heldAt = performance.now(); });
+  const letGo = () => { if (!holding) return; holding = false; setTimeout(() => render(), 0); };
+  addEventListener('pointerup', letGo, true); addEventListener('pointercancel', letGo, true); addEventListener('blur', letGo);
   card.addEventListener('click', (e) => {
     const b = e.target.closest('[data-act]');
     if (!b || b.disabled) return;
@@ -120,6 +127,9 @@ export function createUI(root, api) {
       render(true); return;
     }
     if (act.t === 'buyChefFood') setTimeout(() => { chefCart = {}; render(true); }, 60);
+    if (act.tearAsk) { const r = api.game()?.ourRooms[act.tearAsk.room]; if (r && CRITICAL_ROOMS[r.type]) { tearConfirm = { cmd: act.tearAsk, type: r.type }; render(true); return; } Object.assign(act, act.tearAsk); delete act.tearAsk; }
+    if (act.tearCancel) { tearConfirm = null; render(true); return; }
+    if (act.t === 'demolish' || act.t === 'roomSwap') tearConfirm = null;
     if (act.ui) { api.ui(act.ui, act); return; }
     api.cmd(act);
     if (act.t === 'route' || act.t === 'storyOk') myVote = voteKey(api.game?.() || lastG);
@@ -214,6 +224,8 @@ export function createUI(root, api) {
     el.classList.remove('hidden', 'go'); void el.offsetWidth; el.classList.add('go');
     clearTimeout(destT); destT = setTimeout(() => el.classList.add('hidden'), Math.max(3400, readTime(`${D[1]} ${D[2] || ''}`) * 1000));
   }
+  /** Write HTML into the HUD only when it changed (rewriting it ten times a second cost frames and hover states). */
+  function setHtml(el, html) { if (el._html !== html) { el.innerHTML = html; el._html = html; } }
   function toast(text) { const el = $('.g-toast'); el.textContent = text; el.classList.remove('hidden'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.add('hidden'), readTime(text, 2.6) * 1000); }
 
   // -------------------------------------------------------------------------
@@ -228,12 +240,12 @@ export function createUI(root, api) {
     $('.g-score b').textContent = g.finalScore().toLocaleString();
     setMeter('.fuel', s.fuel, s.fuelMax, s.fuel < 25 ? 'bad' : '');
     setMeter('.water', s.water || 0, s.waterMax || 1, (s.water || 0) < (s.waterMax || 1) * 0.2 ? 'bad' : '');
-    $('.g-pips').innerHTML = Array.from({ length: s.bubbleMax }, (_, k) => `<i class="${k < s.bubble ? 'on' : ''}"></i>`).join('') + '<small>bubble</small>';
+    setHtml($('.g-pips'), Array.from({ length: s.bubbleMax }, (_, k) => `<i class="${k < s.bubble ? 'on' : ''}"></i>`).join('') + '<small>bubble</small>');
     const pu = Object.values(s.power?.alloc || {}).reduce((a, b) => a + b, 0);
-    $('.g-res').innerHTML = `<span title="Gems in the vault (and what they're worth)">💎 ${s.gems}/${s.gemCap} <small>(${s.gemValue || 0})</small></span><span title="Scrap (repairs, gadgets, missiles)">⚙ ${Math.floor(s.scrap)}</span><span title="D-missiles">🚀 ${s.missiles}/${s.missilesMax}</span><span title="Power cells in use / total">⚡ ${pu}/${s.power?.cells ?? 0}</span>` +
+    setHtml($('.g-res'), `<span title="Gems in the vault (and what they're worth)">💎 ${s.gems}/${s.gemCap} <small>(${s.gemValue || 0})</small></span><span title="Scrap (repairs, gadgets, missiles)">⚙ ${Math.floor(s.scrap)}</span><span title="D-missiles">🚀 ${s.missiles}/${s.missilesMax}</span><span title="Power cells in use / total">⚡ ${pu}/${s.power?.cells ?? 0}</span>` +
       (g.breaches ? `<span class="bad" title="Hull breaches leak dirt and drain the hull">🕳 ${g.breaches}</span>` : '') +
       (s.goldBars ? `<span class="gold" title="Gold bars (one is worth ${goldBarValue(g.tier)} to a trader). Thieves are after them!">🥇 ${s.goldBars}</span>` : '') +
-      (g.blessing?.left > 0 ? `<span class="blessed" title="The spotless ship's blessing: +2 stars on everything. It can only happen again once this runs out.">✨ blessed · ${g.blessing.left} stops</span>` : g.cleanBuff ? '<span class="good" title="Clean ship: +10% speed">✨ clean</span>' : g.messCount > 4 ? `<span title="Messy ship">🧹 ${g.messCount}</span>` : '');
+      (g.blessing?.left > 0 ? `<span class="blessed" title="The spotless ship's blessing: +2 stars on everything. It can only happen again once this runs out.">✨ blessed · ${g.blessing.left} stops</span>` : g.cleanBuff ? '<span class="good" title="Clean ship: +10% speed">✨ clean</span>' : g.messCount > 4 ? `<span title="Messy ship">🧹 ${g.messCount}</span>` : ''));
     // the janitor's bar: how clean the whole ship is
     const cb = $('.g-cleanbar'), jan = me?.cls === 'mrclean' && g.phase !== 'ending';
     cb.classList.toggle('hidden', !jan);
@@ -260,14 +272,14 @@ export function createUI(root, api) {
       const mp = 9 / (1 + 0.1 * s.up.dmissile);
       const tgt = g.rooms[s.missileTarget];
       const guns = (s.guns || []).map((gun) => `<div class="dbar ${gun.on === false ? 'off' : ''}"><label style="color:${rarColor(gun.id)}">${esc(SHIP_GUNS[gun.id].name)}${gun.on === false ? ' (no power)' : ''}</label><div><i style="width:${gun.on === false ? 0 : pct(gun.t || 0, gunPeriod(s, gun.id))}"></i></div></div>`).join('');
-      ours.innerHTML = `
+      setHtml(ours, `
         <div class="side us"><b>${esc(s.name)}</b>
           ${guns}
           <div class="dbar ${s.missileReady ? 'ready' : ''}"><label>D-Missile ${s.missiles ? '' : '(empty)'}</label><div><i style="width:${s.missileReady ? '100%' : pct(s.missileT, mp)}"></i></div></div>
           ${tgt && !tgt.gone ? `<small>⌖ ${esc(tgt.name)}</small>` : ''}
           ${s.evasiveT > 0 ? '<em class="good">EVASIVE!</em>' : ''}${g.fleeT > 0 ? `<em class="bad">ESCAPING ${Math.ceil(g.fleeT)}s</em>` : ''}
-        </div>`;
-      duel.innerHTML = `
+        </div>`);
+      setHtml(duel, `
         <div class="ships">${ships.map((es) => es.docked ? `
         <div class="side them ${es.done ? 'beaten' : ''}"><b>${esc(es.name)}${es.surrendered ? ' 🏳' : es.destroyed ? ' 💥' : es.fled ? ' (fled)' : ''}</b>${es.spec ? `<small class="spec">${SPEC_NAMES[es.spec] || es.spec}</small>` : ''}
           ${es.plasma > 0 ? `<div class="dbar plasma"><label>⚡ Plasma shield (board & smash it)</label><div><i style="width:${pct(es.plasma, es.plasmaMax || es.plasma)}"></i></div></div>` : ''}
@@ -276,17 +288,17 @@ export function createUI(root, api) {
           <small>bubble ${'●'.repeat(es.bubble)}${'○'.repeat(Math.max(0, es.bubbleMax - es.bubble))} · ${es.crewLeft} more boarders${es.fleeT > 6 ? ' · <b class="bad">fleeing!</b>' : ''}</small>
           ${es.guns?.length ? `<small>rack: ${es.guns.map((gn) => `<span class="${gn.on ? '' : 'off'}" style="color:${rarColor(gn.id)}">${SHIP_GUNS[gn.id]?.name || gn.id}${gn.on ? '' : ' (dark)'}</span>`).join(', ')}</small>` : ''}
           ${es.crewCls?.length ? `<small class="ecrew">crew: ${es.crewCls.map((cl) => { const up = g.mobs.some((m) => m.alive && m.officer === cl && m.esId === es.id); return `<span class="${up ? '' : 'down'}">${CLASSES[cl].name}${up ? '' : ' ✗'}</span>`; }).join(' · ')}</small>` : ''}`}
-        </div>` : `<div class="side them incoming"><b>☠ ${esc(es.name)}</b><small>docking in ${Math.max(0, Math.ceil(es.approachT))}s</small></div>`).join('')}</div>`;
+        </div>` : `<div class="side them incoming"><b>☠ ${esc(es.name)}</b><small>docking in ${Math.max(0, Math.ceil(es.approachT))}s</small></div>`).join('')}</div>`);
     } else if (g.squid) {
       ours.classList.add('hidden');
       duel.classList.remove('hidden');
       const tech = g.crew.some((c) => c.cls === 'missiletech');
-      duel.innerHTML = `<div class="side them wide squid"><b>🦑 THE GIANT SQUID${g.squid.invulnT > 0 ? ' <em class="gold">IMMUNE!</em>' : ''}</b><div class="dbar hullb"><label>HP</label><div><i style="width:${pct(g.squid.hp, g.squid.maxHp)}"></i></div></div>
-        <small>Kill the tentacles (each one hurts it). ${!tech ? 'The guns are on it.' : s.aimSquid ? '🎯 The guns are on it.' : 'Missile tech: turn the guns on it (weapons bay).'} It drags the ship to half speed.</small></div>`;
+      setHtml(duel, `<div class="side them wide squid"><b>🦑 THE GIANT SQUID${g.squid.invulnT > 0 ? ' <em class="gold">IMMUNE!</em>' : ''}</b><div class="dbar hullb"><label>HP</label><div><i style="width:${pct(g.squid.hp, g.squid.maxHp)}"></i></div></div>
+        <small>Kill the tentacles (each one hurts it). ${!tech ? 'The guns are on it.' : s.aimSquid ? '🎯 The guns are on it.' : 'Missile tech: turn the guns on it (weapons bay).'} It drags the ship to half speed.</small></div>`);
     } else if (g.phase === 'encounter' && g.boss && g.boss.alive) {
       ours.classList.add('hidden');
       duel.classList.remove('hidden');
-      duel.innerHTML = `<div class="side them wide"><b>☀ ${esc(g.boss.name)}</b><div class="dbar hullb"><label>HP</label><div><i style="width:${pct(g.boss.hp, g.boss.maxHp)}"></i></div></div></div>`;
+      setHtml(duel, `<div class="side them wide"><b>☀ ${esc(g.boss.name)}</b><div class="dbar hullb"><label>HP</label><div><i style="width:${pct(g.boss.hp, g.boss.maxHp)}"></i></div></div></div>`);
     } else { duel.classList.add('hidden'); ours.classList.add('hidden'); }
 
     // me
@@ -297,13 +309,13 @@ export function createUI(root, api) {
     // log
     const logEl = $('.g-log');
     if (logItems.length) {
-      logEl.innerHTML = logItems.slice(-7).map((l) => `<div class="l-${l.kind}" style="opacity:${Math.max(0.25, 1 - (performance.now() - l.at) / (16000 + 2 * readTime(l.text) * 1000))}">${esc(l.text)}</div>`).join('');
+      setHtml(logEl, logItems.slice(-7).map((l) => `<div class="l-${l.kind}" style="opacity:${Math.max(0.25, 1 - (performance.now() - l.at) / (16000 + 2 * readTime(l.text) * 1000)).toFixed(2)}">${esc(l.text)}</div>`).join(''));
     }
     // prompt
     const pr = $('.g-prompt');
     const it = me && me.alive && !view.pilot ? interactTarget(g, me) : null;
-    if (it && !isOpen()) { pr.classList.remove('hidden'); pr.innerHTML = `<kbd>E</kbd> ${esc(it.label)}`; }
-    else if (view.pilot) { pr.classList.remove('hidden'); pr.innerHTML = '<kbd>WASD</kbd> steer · <kbd>Shift</kbd> boost · <kbd>E</kbd> leave the helm'; }
+    if (it && !isOpen()) { pr.classList.remove('hidden'); setHtml(pr, `<kbd>E</kbd> ${esc(it.label)}`); }
+    else if (view.pilot) { pr.classList.remove('hidden'); setHtml(pr, '<kbd>WASD</kbd> steer · <kbd>Shift</kbd> boost · <kbd>E</kbd> leave the helm'); }
     else pr.classList.add('hidden');
 
     // banner (level briefing)
@@ -601,11 +613,11 @@ export function createUI(root, api) {
 
   function renderCrew(g, me) {
     const el = $('.g-crew');
-    el.innerHTML = `<h4>Crew ${g.crew.length}/17</h4>` + g.crew.map((c) => `
+    setHtml(el, `<h4>Crew ${g.crew.length}/17</h4>` + g.crew.map((c) => `
       <div class="cm ${c.alive ? '' : 'down'} ${c === me ? 'me' : ''}" style="--c:${CLASSES[c.cls].color}">
         <span class="dot"></span><span class="n">${esc(c.name)}${api.online ? (c.human ? ` <small class="pl">player</small>` : ' <small class="bot">bot</small>') : ''}</span><span class="cl">${CLASSES[c.cls].name}</span>
         <span class="mini"><i style="width:${c.cls === 'urchid' ? 100 : pct(c.hp, c.maxHp)}"></i></span>
-      </div>`).join('') + (g.joe.state === 'saved' ? '<div class="cm" style="--c:#f0a030"><span class="dot"></span><span class="n">Joe</span><span class="cl">Brother · NPC</span></div>' : '');
+      </div>`).join('') + (g.joe.state === 'saved' ? '<div class="cm" style="--c:#f0a030"><span class="dot"></span><span class="n">Joe</span><span class="cl">Brother · NPC</span></div>' : ''));
   }
 
   function renderBriefing(g, banner) {
@@ -627,6 +639,7 @@ export function createUI(root, api) {
   // -------------------------------------------------------------------------
   function render(force) {
     if (!modalKind) return;
+    if (!force && holding && performance.now() - heldAt < 1500) return;
     const g = api.game(), me = api.me();
     if (!g) return;
     let html = '';
@@ -648,6 +661,10 @@ export function createUI(root, api) {
       case 'roomask': html = roomAskHtml(g, me); break;
       case 'starter': html = starterHtml(g, me); break;
       case 'stranded': html = `<h2>⚠ Stranded</h2><p>Out of fuel in the middle of the dirt. You can call for a fuel drop (60 money). Every ship in the area will hear it — expect company.</p><div class="row"><button data-act='{"t":"callFuel"}'>Call for fuel (60)</button></div>`; break;
+    }
+    if (tearConfirm && (modalKind === 'port' || modalKind === 'roomask')) {
+      const T0 = tearConfirm;
+      html = `<div class="tearwarn"><b>⚠ Tear out the ${esc(ROOMS[T0.type].name)}?</b><p>The ship leans on this one: ${esc(CRITICAL_ROOMS[T0.type])}. Lose it and you'll feel it.</p><div class="row"><button class="bad" data-act='${JSON.stringify({ ...T0.cmd, sure: true })}'>Tear it out anyway</button><button class="ghost" data-act='{"tearCancel":1}'>Keep it</button></div></div>` + html;
     }
     if (force || html !== lastHtml) {
       // keep typed input in forms
@@ -695,7 +712,7 @@ export function createUI(root, api) {
     const voting = humans.length > 1;
     const votes = g.route?.votes || {};
     const tally = {};
-    for (const [id, i] of Object.entries(votes)) { const c = g.crew.find((x) => x.id === id); if (c?.human) tally[i] = (tally[i] || 0) + (c === g.skipper ? 3 : 1); }
+    for (const [id, i] of Object.entries(votes)) { const c = g.crew.find((x) => String(x.id) === id); if (c?.human) tally[i] = (tally[i] || 0) + (c === g.skipper ? 3 : 1); }
     const left = g.route?.voteT != null ? Math.max(0, Math.ceil(40 - (g.route.t - g.route.voteT))) : null;
     const line = voting
       ? `🗳 Vote on where we stop (${g.skipper?.cls === 'pilot' ? "the pilot's" : "the captain's"} vote counts 3x).${left != null ? ` Closes in ${left}s.` : ''} ${humans.filter((c) => votes[c.id] == null).length} still to vote.`
@@ -755,7 +772,7 @@ export function createUI(root, api) {
         <div class="item"><b>🍖 Groceries</b><span>1 grub, shroom, fish, spice</span>${btn('Buy (15)', { t: 'buyFood' }, me.wallet >= 15)}</div>
         ${P.kind === 'city' ? Object.entries(FURNITURE).map(([id, F]) => { const n = (s.furniture || []).filter((f) => f.type === id).length;
           return `<div class="item city"><b>${F.icon} ${F.name} <small>${n}/${F.max}</small></b><span>${F.desc} Only in the Deep Cities.</span>${btn(`Buy (${F.cost}) · pick a room`, { pickF: id }, me.wallet >= F.cost && n < F.max)}</div>`; }).join('') : ''}
-        ${s.items.map((it, i) => { const G = SHIP_GUNS[it.id]; const price = Math.max(40, Math.round((G.cost || 80) * 0.5)); return `<div class="item"><b>🔫 Sell ${G.name}</b><span>Sitting in storage, not in the rack</span>${btn(`Sell (${price})`, { t: 'sellGun', item: i })}</div>`; }).join('')}
+        ${s.items.map((it, i) => { const G = SHIP_GUNS[it.id]; const price = Math.max(40, Math.round((G.cost || 80) * 0.5)); return `<div class="item"><b>🔫 Sell ${G.name}</b><span>Sitting in storage, not in the rack${sellsWeapons(g, me) ? '' : ' · only the missile tech sells weapons'}</span>${btn(`Sell (${price})`, { t: 'sellGun', item: i }, sellsWeapons(g, me))}</div>`; }).join('')}
         ${s.food.crops ? `<div class="item"><b>🌽 Sell crops</b><span>${s.food.crops} crops</span>${btn('Sell', { t: 'sellCrops' })}</div>` : ''}
         ${me.cls === 'agent' ? `<div class="item"><b>🍸 Meet a contact</b><span>Swap "knowledge" for "information": more marked targets</span>${btn('Buy intel (40)', { t: 'buyIntel' }, me.wallet >= 40)}</div>` : ''}` : ''}
       </div>`;
@@ -772,10 +789,10 @@ export function createUI(root, api) {
         body = `<p>Where should the new <b>${ROOMS[roomPick].name}</b> go?${w * h > 1 ? ` It takes ${w}×${h} slots: click where its top-left corner goes.` : ' Click a free slot.'}</p>${shipMapHtml(g, roomPick)}<div class="row"><button class="ghost" data-act='{"pick":null}'>Cancel</button></div>`;
       } else {
         const used = g.ourRooms.reduce((a, r) => { const [w, h] = roomSize(r.type); return a + w * h; }, 0);
-        const tear = me.cls === 'guard' ? removableRooms(g) : [];
+        const full = shipFull(g), tear = me.cls === 'guard' && full ? removableRooms(g) : [];
         body = `<p class="muted">The ship grows one room at a time. New crew bring their own room. ${used}/${SHIP_COLS * SHIP_ROWS} slots used.</p><div class="grid2">${BUYABLE_ROOMS.map((r) => { const n = g.ourRooms.filter((x) => x.type === r.type).length; const cost = Math.round(r.cost * (1 + 0.5 * n));
           return `<div class="item"><b>${ROOMS[r.type].name} <small>×${n}</small></b><span>${r.desc}</span>${btn(`Build (${cost})`, { pick: r.type }, me.wallet >= cost && g.freeSlots(r.type).length > 0)}</div>`; }).join('')}</div>${shipMapHtml(g, null)}
-          ${tear.length ? `<h3>🔑 Room master</h3><p class="muted">You're Keen: tear a room out to free its slot (rooms the ship can't run without aren't listed).</p><div class="grid2">${tear.map((i) => { const r = g.ourRooms[i]; return `<div class="item"><b>${esc(ROOMS[r.type].name)}</b><span>slot ${r.sx + 1},${r.sy + 1}</span>${btn('Tear it out', { t: 'demolish', room: i })}</div>`; }).join('')}</div>` : ''}`;
+          ${tear.length ? `<h3>🔑 Room master</h3><p class="muted">You're Keen: tear a room out to free its slot (rooms the ship can't run without aren't listed).</p><div class="grid2">${tear.map((i) => { const r = g.ourRooms[i]; return `<div class="item"><b>${esc(ROOMS[r.type].name)}</b><span>slot ${r.sx + 1},${r.sy + 1}</span>${btn(CRITICAL_ROOMS[r.type] ? '⚠ Tear it out' : 'Tear it out', { tearAsk: { t: 'demolish', room: i } })}</div>`; }).join('')}</div>` : me.cls === 'guard' && !full ? `<h3>🔑 Room master</h3><p class="muted">You're Keen: once every slot on the ship is taken, you can tear rooms out here to make space. There's still room to build.</p>` : ''}`;
       }
     } else if (portTab === 'crew') {
       body = `${P.recruits.length ? `<p class="good">New crew signed on here: ${P.recruits.map((c) => CLASSES[c].name).join(', ')}</p>` : ''}${switchListHtml(g, me)}`;
@@ -956,7 +973,8 @@ export function createUI(root, api) {
   /** Volume sliders: their values are filled in after the menu is drawn (so dragging one doesn't redraw it). */
   function soundHtml() {
     const row = (k, label) => `<label class="vol"><span>${label}</span><input type="range" min="0" max="200" step="5" data-vol="${k}"><b data-volv="${k}"></b></label>`;
-    return `<div class="vols"><h3>🔊 Sound</h3>${row('master', 'Everything')}${row('sfx', 'Sound effects')}${row('music', 'Music')}${row('amb', 'Ambience (fires, gears, hoses)')}${row('voice', 'Voices')}</div>`;
+    const shakeOff = localStorage.getItem('doigo.noshake') === '1';
+    return `<button class="ghost" data-act='{"ui":"shake"}'>📳 Screen shake: ${shakeOff ? 'OFF' : 'ON'}</button><div class="vols"><h3>🔊 Sound</h3>${row('master', 'Everything')}${row('sfx', 'Sound effects')}${row('music', 'Music')}${row('amb', 'Ambience (fires, gears, hoses)')}${row('voice', 'Voices')}</div>`;
   }
   function fillVolumes() {
     const v = api.getVolumes?.(); if (!v) return;
@@ -1032,7 +1050,7 @@ export function createUI(root, api) {
     return `<h2>🛒 A trader pulls alongside</h2><p class="muted">"Missiles, scrap, money, and things you won't find at any port. Quick, I'm leaving in ${Math.ceil(T_.t)}s."</p>
       <div class="wallet-line">Your money: <b>💰 ${Math.floor(me.wallet)}</b> · 🚀 ${s.missiles}/${s.missilesMax} · ⚙ ${Math.floor(s.scrap)}</div>
       <div class="grid2">
-        <div class="item"><b>Sell a D-missile</b><span>They pay ${T_.missileBuy}</span>${btn(`Sell (+${T_.missileBuy})`, { t: 'trade', what: 'sellMissile' }, s.missiles > 0)}</div>
+        <div class="item"><b>Sell a D-missile</b><span>They pay ${T_.missileBuy}${sellsWeapons(g, me) ? '' : ' · only the missile tech sells missiles'}</span>${btn(`Sell (+${T_.missileBuy})`, { t: 'trade', what: 'sellMissile' }, s.missiles > 0 && sellsWeapons(g, me))}</div>
         <div class="item"><b>Buy a D-missile</b><span>${T_.missilePrice} each</span>${btn(`Buy (${T_.missilePrice})`, { t: 'trade', what: 'buyMissile' }, me.wallet >= T_.missilePrice && s.missiles < s.missilesMax)}</div>
         <div class="item"><b>Sell 20 scrap</b><span>They pay ${T_.scrapBuy}</span>${btn(`Sell (+${T_.scrapBuy})`, { t: 'trade', what: 'sellScrap' }, s.scrap >= 20)}</div>
         <div class="item"><b>Buy 20 scrap</b><span>${T_.scrapPrice}</span>${btn(`Buy (${T_.scrapPrice})`, { t: 'trade', what: 'buyScrap' }, me.wallet >= T_.scrapPrice)}</div>
@@ -1049,7 +1067,7 @@ export function createUI(root, api) {
     return `<h2>🔑 Room master</h2><p><b>${esc(C.name)}</b> wants to sign on, but every slot on the ship is taken. Their room is the <b>${esc(ROOMS[type].name)}</b>.</p>
       <p class="muted">${me?.cls === 'guard' ? 'You decide which room gets torn out to make space (rooms the ship can\'t do without aren\'t on the list).' : "Keen (the Guard) decides."}</p>
       <div class="grid2">${opts.map((i) => { const r = g.ourRooms[i]; const n = g.ourRooms.filter((x) => x.type === r.type).length;
-        return `<div class="item"><b>${esc(ROOMS[r.type].name)}</b><span>${n > 1 ? `one of ${n}` : 'the only one'} · slot ${r.sx + 1},${r.sy + 1}</span><button ${me?.cls === 'guard' ? '' : 'disabled'} data-act='${JSON.stringify({ t: 'roomSwap', room: i })}'>Tear it out</button></div>`; }).join('') || '<p class="muted">Nothing can come out to fit it.</p>'}</div>
+        return `<div class="item"><b>${esc(ROOMS[r.type].name)}</b><span>${n > 1 ? `one of ${n}` : 'the only one'} · slot ${r.sx + 1},${r.sy + 1}</span><button ${me?.cls === 'guard' ? '' : 'disabled'} data-act='${JSON.stringify({ tearAsk: { t: 'roomSwap', room: i } })}'>${CRITICAL_ROOMS[r.type] ? '⚠ ' : ''}Tear it out</button></div>`; }).join('') || '<p class="muted">Nothing can come out to fit it.</p>'}</div>
       ${shipMapHtml(g, null)}
       <div class="row end"><button class="ghost" ${me?.cls === 'guard' ? '' : 'disabled'} data-act='{"t":"roomSwap","room":null}'>Turn them away</button><button class="ghost" data-act='{"close":1}'>Later</button></div>`;
   }
@@ -1299,7 +1317,7 @@ export function createUI(root, api) {
     const banner = $('.g-hold');
     const msg = w.pausedReason && w.run.status === 'active' ? `⏸ ${w.pausedReason}` : '';
     banner.textContent = msg; banner.classList.toggle('hidden', !msg);
-    if (was && modalKind === 'pause') render(true);
+    if (was && modalKind === 'pause') render();   // (only if something in it changed: a rebuild ate clicks)
   }
   const chat = $('.g-chat');
   function openChat() {
