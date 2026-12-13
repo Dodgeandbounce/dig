@@ -4,7 +4,10 @@
 // still aboard when it does gets FLUNG back across to our ship, tumbling end over end, landing on fire in a
 // random room (half their health gone; already under half, they land as a pile of burning bones).
 import { TILE } from './data.js';
-import { roomCenter, roomPoint } from './grid.js';
+import { roomCenter, roomPoint, rw, rh } from './grid.js';
+
+/** What a ship runs on: anything that means great power. */
+export const CORE_KINDS = ['crystal', 'nuke', 'tar', 'slime', 'lightbox', 'ark'];
 import { damage, downCrew, ignite, dropPickup } from './combat.js';
 import { clamp, uid } from './util.js';
 
@@ -17,9 +20,12 @@ export function addReactor(g, es, rooms) {
   if (ti < 0 || !rooms.length) return;
   const room = rooms.find((r) => r.type === 'engine' && !r.thin) || rooms.find((r) => r.type === 'power' && !r.thin) || rooms.find((r) => !r.thin && r.type !== 'bridge') || rooms[0];
   const c = roomCenter(room);
-  const m = g.spawnMob(ti, c.x + TILE * 1.2, c.y + TILE * 0.4, { defender: true, esId: es.id, markable: false });
+  const m = g.spawnMob(ti, c.x, c.y, { defender: true, esId: es.id, markable: false });
   if (!m) return;
-  m.reactorFor = es.id; m.invuln = true; m.speed = 0; m.r = 34;
+  m.reactorFor = es.id; m.invuln = true; m.speed = 0; m.r = 34; m.team = 'core';   // (nobody fights it, and it doesn't keep a fight going)
+  // huge: half the room wide, and taller than the ship (through a hole in the floor and out of the ceiling)
+  m.coreKind = g.rng.pick(CORE_KINDS); m.coreW = Math.round(rw(room) * TILE * 0.5); m.coreH = Math.round(rh(room) * TILE * 1.9);
+  m.dormant = !!(es.friendly || es.kind === 'party' || es.kind === 'derelict');   // (friends' and dead ships' cores never blow)
   m.hp = m.maxHp = Math.round((320 + 160 * g.tier) * (es.armor || 1));
   es.reactor = m.id;
 }
@@ -28,12 +34,13 @@ export function addReactor(g, es, rooms) {
 export function crippleShip(g, es) {
   if (es.crippled) return true;
   const m = g.mobs.find((x) => x.alive && x.reactorFor === es.id);
-  if (!m) return false;   // (no core, or it's already gone: the ship just breaks up)
+  if (!m || m.dormant) return false;   // (no core, or it's already gone: the ship just breaks up)
   es.crippled = true; es.hull = 0; es.bubble = 0;
-  m.invuln = false;
-  g.log('alert', `☢ ${es.name}'s hull is GONE: the ship is crippled and its REACTOR CORE is exposed. Board it and blow the core (or keep shooting)!`);
-  g.fx({ t: 'text', x: m.x, y: m.y - 50, text: '☢ CORE EXPOSED', color: '#80ff80' });
-  g.fx({ t: 'alarm' });
+  // the core can't be touched while the ship holds together. Once the ship is destroyed, it goes critical.
+  m.overload = true;
+  g.log('alert', `☢ ${es.name} is destroyed, and its POWER CORE is going critical!`);
+  g.fx({ t: 'text', x: m.x, y: m.y - 50, text: '☢ CRITICAL', color: '#ff8060' });
+  reactorDown(g, m);
   return true;
 }
 
@@ -52,7 +59,7 @@ export function reactorDown(g, m) {
   g.fx({ t: 'reactorbreach', x: m.x, y: m.y, t2: es.coreT });
   g.fx({ t: 'boom', x: m.x, y: m.y, r: 60 });
   // the wreck of it stays, overloading, getting angrier as the seconds run out
-  g.objs.push({ id: uid(), kind: 'corewreck', x: m.x, y: m.y, esId: es.id, owner: 'them' });
+  if (!m.alive) g.objs.push({ id: uid(), kind: 'corewreck', x: m.x, y: m.y, esId: es.id, owner: 'them' });
 }
 
 /** Ticking down (called every frame for every ship). */
@@ -65,7 +72,7 @@ export function reactorTick(g, es, dt) {
   es.coreT = null;
   // everyone of ours still aboard: FLUNG home
   for (const c of g.crew) if (c.alive && !c.fling && g.onEnemyShip(es, c)) flingHome(g, c);
-  for (const m of g.mobs) if (m.alive && m.team === 'enemy' && !m.hoarder && g.onEnemyShip(es, m)) { m.alive = false; m.hp = 0; }
+  for (const m of g.mobs) if (m.alive && (m.team === 'enemy' || m.reactorFor === es.id) && !m.hoarder && g.onEnemyShip(es, m)) { m.alive = false; m.hp = 0; }
   es.done = false;   // (so it can be destroyed: the big one)
   g.destroyEnemyShip(es, { reactor: true });
 }

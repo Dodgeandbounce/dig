@@ -10,3 +10,6 @@ export function norm(x, y) { const l = Math.hypot(x, y); return l > 1e-6 ? { x: 
 let nextId = 1;
 export const uid = () => nextId++;
 export const setUidBase = (n) => { nextId = Math.max(nextId, n); };
+
+/** Count something a crew member did (their class's headline stat on the crew list). */
+export function tally(c, k, n = 1) { if (!c) return; const t = (c.tally ||= {}); t[k] = (t[k] || 0) + n; }

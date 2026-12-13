@@ -152,7 +152,7 @@ test('captured monsters come back twice as strong', () => {
 });
 
 test('once a run the enemy mix is a single huge thing (100%), and it goes for our scrap', () => {
-  const g = live(4);
+  const g = live(4); g.bday = true;   // (no birthday party in the way)
   g.level = g.soloLevel; g.startBriefing();
   assert.equal(g.mix.length, 1); assert.equal(g.mix[0].pct, 100);
   g.phaseT = 99; step(g, 0.2);

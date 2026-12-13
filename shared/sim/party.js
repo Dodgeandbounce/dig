@@ -15,7 +15,7 @@ export const PARTY_FOODS = {
   yams:  { name: 'Candied Yams',     icon: '🍠', heal: 45, buff: { armor: 0.12 },       text: 'take 12% less damage' },
 };
 const PARTY_NAMES = ['The Party Barge', 'The Disco Mole', 'The Happy Hole', 'The Fizzy Drill', 'The Cake Tunnel', 'The Good Time Gopher', 'The Boogie Borer'];
-export const BIRTHDAY_LINES = ['HAPPY BIRTHDAY, COMMANDERSTITCH!', 'Make a wish! Then make another one!', 'Who wants the piece with the most frosting?', 'Speech! Speech! SPEECH!', 'We dug four thousand kilometres for this party!', 'Gold for the birthday crew!'];
+export const BIRTHDAY_LINES = ['HAPPY BIRTHDAY, {name}!', 'Make a wish! Then make another one!', 'Who wants the piece with the most frosting?', 'Speech! Speech! SPEECH!', 'We dug four thousand kilometres for this party!', 'Gold for the birthday crew!'];
 export const PARTY_LINES = ['WOOO! Have some cake!', 'Try the yams! My nan made them!', 'Hot chocolate? Hot chocolate.', 'Dance-off! Now!', 'We heard you were having a rough dig!', 'Soda for everyone!', 'This tunnel is SO much more fun with friends!', 'Who brought the rolls? I LOVE whoever brought the rolls.', "Don't mind the confetti, it's biodegradable. Probably."];
 const ALLY_NAMES = ['The Good Neighbour', 'The Steady Hand', 'The Second Wind', 'The Loyal Mole', 'The Backup', 'The Brave Little Digger'];
 
@@ -59,8 +59,12 @@ export function setupParty(g, es, rooms) {
 /** -4444km: the Birthday. Confetti everywhere, the words across the screen, and a party ship to celebrate. */
 export function birthday(g) {
   g.bday = true;
-  g.fx({ t: 'birthday' });
-  g.log('loot', '🎂🎉 -4444km! HAPPY BIRTHDAY COMMANDERSTITCH! A party ship is coming alongside to celebrate!');
+  // whose birthday? one of the players (their real name), or with nobody aboard, one of the crew
+  const humans = g.crew.filter((c) => c.human && c.player);
+  const who = humans.length ? g.rng.pick(humans) : g.rng.pick(g.crew);
+  g.bdayName = (who?.player || who?.name || 'the crew').toUpperCase();
+  g.fx({ t: 'birthday', name: g.bdayName, km: g.depthKm });
+  g.log('loot', `🎂🎉 -${g.depthKm}km! HAPPY BIRTHDAY ${g.bdayName}! A party ship is coming alongside to celebrate!`);
   g.resume = g.descent;
   g.startEncounter('party');
   const es = g.enemyShips.find((s) => s.kind === 'party' && !s.docked);
@@ -73,7 +77,7 @@ export function partyTick(g, es, dt) {
   if (g.rng.chance(dt * (es.birthday ? 0.7 : 0.4))) {
     const guests = g.mobs.filter((m) => m.alive && m.guest && m.esId === es.id);
     const m = guests.length && g.rng.pick(guests);
-    if (m) g.fx({ t: 'say', id: m.id, text: g.rng.pick(es.birthday && g.rng.chance(0.7) ? BIRTHDAY_LINES : PARTY_LINES) });
+    if (m) g.fx({ t: 'say', id: m.id, text: g.rng.pick(es.birthday && g.rng.chance(0.7) ? BIRTHDAY_LINES : PARTY_LINES).replace('{name}', g.bdayName) });
   }
   if (es.birthday && g.rng.chance(dt * 1.5)) { const r = g.rooms[g.rng.pick(es.rooms)]; if (r) { const p = roomPoint(r, g.rng); g.fx({ t: 'confetti', x: p.x, y: p.y }); } }
   if (es.partyT > 120 || es.leave) endParty(g, es);

@@ -32,6 +32,14 @@ export const SPLASH = 'another insane game by commanderstitch, right, yeah that 
 // DEBRIS: wreckage that blocks the way until somebody clears (repairs) it.
 // SAND: the beach of the island at the center of the world (walkable, only at the very end).
 // SEA: the shallows round the island (swimmable: slow, splashy and giggly).
+/** Each class's headline stat on the crew list: how well they're doing their job. */
+export const CLASS_STAT = {
+  pilot: ['kills', '☠', 'kills'], engineer: ['fixes', '🔧', 'repairs'], urchid: ['insults', '🗯', 'insults'], guard: ['kills', '☠', 'kills'],
+  chef: ['meals', '🍲', 'meals served'], mrclean: ['cleaned', '🧽', 'messes cleaned'], missiletech: ['missiles', '🚀', 'missiles fired'],
+  commando: ['kills', '☠', 'kills'], farmer: ['crops', '🌽', 'crops grown'], scientist: ['kills', '☠', 'kills'], dog: ['kills', '🦴', 'kills'],
+  chameleon: ['kills', '🗡', 'kills'], trainer: ['caught', '🧊', 'monsters caught'], jorbal: ['kills', '🫧', 'kills'], vaelift: ['kills', '☠', 'kills'],
+  agent: ['kills', '🎯', 'kills'], slots: ['kills', '🪙', 'kills'],
+};
 export const T = { VOID: 0, FLOOR: 1, WALL: 2, DOOR: 3, TUNNEL: 4, BREACH: 5, RUBBLE: 6, HULL: 7, ICE: 8, DEBRIS: 9, SAND: 10, SEA: 11 };
 export const TILE_HP = { [T.WALL]: 90, [T.HULL]: 140, [T.DOOR]: 60, [T.ICE]: 40, [T.DEBRIS]: 50 };
 export const BLAST_DOOR_HP = 220;
@@ -246,7 +254,7 @@ export const ABILITIES = {
   feast:     { name: 'Harvest Snack',     cd: 20, cost: { crops: 1 }, desc: 'Eat a crop: heal 50.' },
   jarswap:   { name: 'Swap Jar',          cd: 0.3, desc: 'Cycle poison / acid / explosive / buff jars.' },
   overclock: { name: 'Power Routing',     cd: 1,  desc: 'Open the power panel (at the lab): move power cells between systems.' },
-  pounce:    { name: 'Pounce',            cd: 4,  desc: 'Leap and bite.' },
+  pounce:    { name: 'Drill Maul',        cd: 4,  desc: 'Spin like a drill and leap: bite one enemy, then chain straight on to the next, and the next (3 or more of them).' },
   howl:      { name: 'Howl',              cd: 20, desc: 'Enemies nearby flee in terror for 3s.' },
   cloak:     { name: 'Cloak',             cd: 1,  desc: 'Blend in. Move slowly to stay hidden. Attacking reveals you.' },
   smoke:     { name: 'Smoke Bomb',        cd: 12, desc: 'Blind everyone nearby and re-cloak instantly.' },
@@ -555,6 +563,15 @@ export const RESEARCH = [
   { id: 'skilltree', name: 'Skill Tree Boost',   time: 40, scrap: 40, desc: 'Every crew member +10% damage.' },
   { id: 'autodoc',   name: 'Auto-Doc',           time: 40, scrap: 40, desc: 'Downed crew get back up 40% faster.' },
 ];
+
+/** The scientist's research on the ship itself: levels, each one longer and dearer than the last. */
+export const SHIP_LAB = [
+  { id: 'hull',    name: 'Hull Alloys',       max: 5, time: 30, scrap: 30, desc: '+8% max hull per level.' },
+  { id: 'bubble',  name: 'Bubble Lensing',    max: 5, time: 30, scrap: 30, desc: 'The bubble defense recharges 20% faster per level.' },
+  { id: 'doors',   name: 'Door Bolts',        max: 5, time: 25, scrap: 25, desc: 'Our doors shrug off 20% more damage per level.' },
+  { id: 'cameras', name: 'Security Cameras',  max: 3, time: 35, scrap: 40, desc: 'Lv 1: cameras in every one of our rooms (no more dark rooms). Lv 2: boarders show on the minimap wherever they are. Lv 3: you see into docked enemy ships too.' },
+];
+export const labCost = (L, lvl) => ({ time: Math.round(L.time * (1 + 0.5 * lvl)), scrap: Math.round(L.scrap * (1 + 0.6 * lvl)) });
 
 // ---------------------------------------------------------------------------
 // Enemies: a roster is generated each run from these parts.

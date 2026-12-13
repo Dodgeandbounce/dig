@@ -96,7 +96,7 @@ test('critters: rabbits bounce, koalas cling, lizards blow up', () => {
 
 test('-4444km: the birthday, once, with a party ship, cake and gold', () => {
   const g = toDescent(start(9));
-  const L = 4440 / g.kmPerLevel; g.level = Math.floor(L) + 1; g.descent.progress = L - Math.floor(L); g.eventAt = null;
+  const L = (g.bdayKm - 4) / g.kmPerLevel; g.level = Math.floor(L) + 1; g.descent.progress = L - Math.floor(L); g.eventAt = null;
   const fx = [];
   for (let i = 0; i < 30 * 40; i++) { g.update(1 / 30); g.eventAt = null; fx.push(...g.drainFx()); if (g.storyOpen) COMMANDS.storyOk(g, g.player, { choice: 'no' }); if (g.enemyShips.some((s) => s.birthday && s.docked)) break; }
   const es = g.enemyShips.find((s) => s.birthday);
@@ -121,16 +121,15 @@ test('Keen is the room master: a full ship makes room for a new arrival (a bot K
   }
 });
 
-test('reactor cores: sealed while the hull holds, exposed when it falls, then a countdown and the fling', () => {
+test('power cores: untouchable while the ship holds, critical once it is destroyed, then the countdown and the fling', () => {
   for (const low of [false, true]) {
     const g = start(12); g.level = 8; g.startEncounter('ship'); const es = g.enemyShips[0]; g.dockShip(es);
     const core = g.mobs.find((m) => m.reactorFor === es.id);
     assert.ok(core && core.invuln);
     damage(g, core, 1e6, { team: 'crew' }); assert.ok(core.alive, "can't touch it while the hull is up");
     es.hull = 0; g.update(1 / 30);
-    assert.ok(es.crippled && !core.invuln, 'crippled, core exposed');
+    assert.ok(es.crippled && core.overload && es.coreT > 0, 'destroyed: the core goes critical on its own');
     const c = g.player; c.x = core.x + 40; c.y = core.y; c.hp = low ? c.maxHp * 0.3 : c.maxHp;
-    damage(g, core, 1e6, { team: 'crew' });
     for (const m of g.mobs) if (m.team === 'enemy') m.alive = false; es.crewLeft = 0;
     assert.ok(es.coreT >= 10 && es.coreT <= 30, 'a 10-30s countdown');
     let flung = false;

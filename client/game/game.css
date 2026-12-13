@@ -116,13 +116,13 @@
 .g-me .buffs { margin-top: .3rem; display: flex; gap: .3rem; flex-wrap: wrap; }
 .g-me .buff { background: #1f3a22; color: #b0f0a0; border-radius: 999px; padding: 0 .45rem; font-size: .68rem; }
 
-.g-crew { position: absolute; right: .7rem; top: 3rem; width: 200px; max-height: 46vh; overflow-y: auto; background: rgba(14,9,6,.75);
+.g-crew { position: absolute; right: .7rem; top: 3rem; width: 236px; max-height: 46vh; overflow-y: auto; background: rgba(14,9,6,.75);
   border: 1px solid #3a2a20; border-radius: 10px; padding: .4rem .5rem; font-size: .74rem; pointer-events: none; }
 .g-crew h4 { margin: 0 0 .3rem; font-size: .7rem; color: var(--muted); letter-spacing: .1em; text-transform: uppercase; }
-.g-crew .cm { display: grid; grid-template-columns: 10px 1fr auto; gap: .1rem .35rem; align-items: center; padding: .12rem 0; }
+.g-crew .cm { display: grid; grid-template-columns: 10px 1fr auto auto; gap: .1rem .35rem; align-items: center; padding: .12rem 0; }
 .g-crew .cm .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c); margin: 0; }
 .g-crew .cm .cl { color: var(--muted); font-size: .66rem; }
-.g-crew .cm .mini { grid-column: 2 / 4; height: 3px; background: #0c0806; border-radius: 2px; overflow: hidden; }
+.g-crew .cm .mini { grid-column: 2 / 5; height: 3px; background: #0c0806; border-radius: 2px; overflow: hidden; }
 .g-crew .cm .mini i { display: block; height: 100%; background: var(--c); }
 .g-crew .cm.down { opacity: .45; } .g-crew .cm.me .n { color: var(--accent); font-weight: 700; }
 
@@ -494,3 +494,19 @@
 .g-card .tearwarn { border: 2px solid #e0533a; background: rgba(120, 30, 20, 0.45); border-radius: 8px; padding: 10px 14px; margin-bottom: 12px; }
 .g-card .tearwarn b { color: #ffb0a0; font-size: 1.05em; }
 .g-card .tearwarn button.bad { background: #a0301f; border-color: #e0533a; color: #fff; }
+.g-crew .cm .cst { color: #f4d58a; font-size: .66rem; font-weight: 700; white-space: nowrap; }
+/* loot: rarity colours (legendary is a rainbow, mythic pulses orange to red) */
+.itn { font-weight: 700; }
+.itn.rar-legendary { background: linear-gradient(90deg, #ff4040, #ffa020, #ffe040, #40e060, #40a0ff, #a050ff, #ff4040); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: rainbowSlide 2.5s linear infinite; }
+.itn.rar-mythic { animation: mythicPulse 1.1s ease-in-out infinite alternate; text-shadow: 0 0 6px rgba(255,90,30,.7); }
+@keyframes rainbowSlide { to { background-position: 200% 0; } }
+@keyframes mythicPulse { from { color: #ff9a20; } to { color: #ff2a10; } }
+.g-card .invlist, .g-card .cols2 > div { display: flex; flex-direction: column; gap: .35rem; }
+.g-card .item.inv { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
+.g-card .cols2 { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+.slot.held span { max-width: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .66rem; }
+.g-mythic { position: absolute; left: 50%; top: 18%; transform: translateX(-50%); z-index: 9; text-align: center; pointer-events: none; }
+.g-mythic.hidden { display: none; }
+.g-mythic .w1 { font-size: 1rem; letter-spacing: .3em; color: #ffd0a0; }
+.g-mythic .w2 { font-size: 2.2rem; font-weight: 900; animation: mythicPulse .6s ease-in-out infinite alternate; text-shadow: 0 0 18px rgba(255,80,20,.9); }
+.g-mythic .w3 { color: #ffe0c0; }

@@ -1,12 +1,13 @@
 // Movement, weapons, projectiles, explosions, destructible tiles and systems, pickups.
 import { T, TILE, TILE_HP, WEAPONS, ENEMY_WEAPONS, CLASSES, SLOT_W, SLOT_H, BULLET_SLOW, GEMS, GEM_ORDER, MAP_W, MAP_H, CLASS_UP_MAX, xpCost, CANDY, DEATH_LINES, HEALTH_THICK } from './data.js';
 import { idx, inMap, rw, rh, roomCenter } from './grid.js';
-import { clamp, norm, dist, dist2, angTo, angDiff, uid, readTime } from './util.js';
+import { clamp, norm, dist, dist2, angTo, angDiff, uid, readTime, tally } from './util.js';
 import { reactorDown } from './reactor.js';
 import { secretHit, onExplode, singularity, megaPop, sec } from './secrets.js';
 import { spillMilk } from './water.js';
 import { CUBES, MON_MAX, monRec, monGainXp, recOf } from './monsters.js';
 import { helpingAs } from './hazards.js';
+import { itemMul, lootDrop, dropItems, giveItem, chestItems, CHEST_MAX, INV_MAX } from './items.js';
 
 // ---------------------------------------------------------------------------
 // experience: doing your job earns XP (blue "+xp" pops up now and then so you know it counted)
@@ -128,9 +129,12 @@ export function nearestHostile(g, from, team, maxD = Infinity, needLos = false) 
 
 // ---------------------------------------------------------------------------
 // damage
+/** What an agent's mark says when anyone but the agent hits it. */
+export const MARK_LAUGH = 'Only an agent can kill me! Hahaha!';
 export function damage(g, t, amt, src = {}) {
   if (!t.alive || amt <= 0) return 0;
   if (t.invuln || t.phased) return 0;
+  if (t.riding && t.team === 'crew') return 0;   // (inside a bubble: nothing gets through)
   // hitting someone stuck in a bubble pops it: out they tumble, dazed, and the hit lands
   if (t.trapped) {
     if (src.team !== 'crew' && !(src.owner?.team === 'crew')) return 0;
@@ -141,14 +145,22 @@ export function damage(g, t, amt, src = {}) {
   if (t.team === 'crew' && g.storyMode && !t.isMonster) return 0;
   amt = secretHit(g, t, amt, src);
   if (!(amt > 0)) return 0;
+  const W = src.owner?.team === 'crew' && src.owner.cls && t.team !== 'crew' && src.kind !== 'elem' && src.kind !== 'poison' ? src.owner.equip : null;
+  if (W) amt *= itemMul(W);
   let mul = 1;
   mul += stat(t, 'armor') < 0 ? -stat(t, 'armor') : 0;
   if (t.acidT > 0) mul += 0.3;
   if (t.armor) mul -= t.armor;
   if (t.reinforced) mul -= 0.5;
+  if (t.equip?.mythic) mul -= 0.4;   // (a mythic weapon's holder shrugs off almost half of every hit)
   if (t.tough?.[1]) mul -= HEALTH_THICK * t.tough[1];   // (the health tree's Thick Skin)
   amt *= Math.max(0.1, mul);
   amt = Math.min(amt, Math.max(1, t.hp + 1));   // (overkill doesn't need a billion on the damage number)
+  // an agent's contract: the mark can only be finished off by the agent (anyone else just gets laughed at)
+  if (t.marked && t.team === 'enemy' && src.owner?.cls !== 'agent' && src.owner?.team === 'crew') {
+    amt = Math.min(amt, Math.max(0, t.hp - 1));
+    if (g.time - (t.laughAt ?? -9) > 3) { t.laughAt = g.time; g.fx({ t: 'say', id: t.id, text: MARK_LAUGH }); }
+  }
   if (t.team === 'crew') t.lastHurtAt = g.time;
   if (t.cls && t.hp > t.maxHp * 0.3 && t.hp - amt <= t.maxHp * 0.3 && t.hp - amt > 0) g.quip?.(t, 'hurt');
   t.hp -= amt;
@@ -158,6 +170,7 @@ export function damage(g, t, amt, src = {}) {
   if (t.team === 'enemy' && t.cloaked) t.cloaked = false;   // (hit their chameleon: there it is)
   if (t.disguised) { t.disguised = null; t.disguiseT = 30; g.fx({ t: 'text', x: t.x, y: t.y - 26, text: 'AGENT!', color: '#ff6060' }); g.log('alert', "🕵 That wasn't one of ours: it's THEIR AGENT!"); }
   if (src.owner && t.team === 'enemy') t.lastHitBy = src.owner;
+  if (W) elementHit(g, t, amt, W, src.owner);
   if (t.hp <= 0) {
     if (t.team === 'crew' && !t.isMonster && !t.isJoe) downCrew(g, t);
     else killMob(g, t, src);
@@ -165,9 +178,25 @@ export function damage(g, t, amt, src = {}) {
   return amt;
 }
 
+/** What an equipped weapon's element does on a hit (a mythic does all of it). */
+const ELEM_FX = { fire: '#ff7a30', ice: '#8fe0ff', shock: '#ffe860', acid: '#90ff60', void: '#b080ff' };
+function elementHit(g, t, amt, W, owner) {
+  const k = 0.6 + 0.08 * (W.r || 0), els = W.elem === 'all' ? Object.keys(ELEM_FX) : [W.elem];
+  for (const e of els) {
+    if (e === 'fire' && t.alive) { t.poisonT = Math.max(t.poisonT || 0, 2); t.poisonDps = Math.max(t.poisonDps || 0, amt * 0.12 * k); t.poisonBy = owner; }
+    if (e === 'ice') t.slowT = Math.max(t.slowT || 0, 1.2 * k);
+    if (e === 'acid') t.acidT = Math.max(t.acidT || 0, 2 * k);
+    if (e === 'void' && owner.alive) owner.hp = Math.min(owner.maxHp, owner.hp + amt * 0.08 * k);
+    if (e === 'shock') { const n = g.mobs.find((m) => m.alive && m !== t && m.team === 'enemy' && dist2(m, t) < 110 * 110); if (n) { damage(g, n, amt * 0.35 * k, { owner, kind: 'elem', team: 'crew' }); g.fx({ t: 'chain', x: t.x, y: t.y, x2: n.x, y2: n.y }); } }
+  }
+  if (g.rng.chance(0.35)) g.fx({ t: 'elem', x: t.x, y: t.y, elem: els[g.rng.int(0, els.length - 1)], color: ELEM_FX[els[0]] });
+}
+
 export function downCrew(g, c, how) {
   if (c.cls === 'urchid') { c.hp = 1; return; }
   c.alive = false; c.hp = 0;
+  // you drop what you're carrying (what's in your hands stays in your hands)
+  if (c.inv?.length) { dropItems(g, c.x, c.y, c.inv); g.fx({ t: 'text', x: c.x, y: c.y - 30, text: `dropped ${c.inv.length} item${c.inv.length > 1 ? 's' : ''}`, color: '#ffd080' }); c.inv = []; }
   c.downT = (g.ship.research.has('autodoc') ? 6 : 10) * (g.ship.rooms?.quarters ? 0.8 : 1);
   c.riding = null; c.cloaked = false; c.phased = false; c.disguise = null; c.hose = null; c.hosing = 0; c.ward = 0;
   // everybody goes out in character, flipping over with their tongue out, and nobody believes it
@@ -229,7 +258,8 @@ export function killMob(g, m, src = {}) {
     g.fx({ t: 'shatter', x: m.x, y: m.y, r: m.r, color: g.roster[m.type].color });
   }
   if (m.event === 'strawberry') { for (let k = 0; k < 3; k++) dropPickup(g, m.x + g.rng.range(-20, 20), m.y + g.rng.range(-20, 20), 'crop', 1); g.fx({ t: 'splat', x: m.x, y: m.y }); }
-  // drops
+  // drops: whatever they stole from our chests, and sometimes loot of their own
+  if (m.team === 'enemy' || m.wild) { const items = [...(m.carry || []), ...(m.team === 'enemy' ? lootDrop(g, m) : [])]; m.carry = []; if (items.length) dropItems(g, m.x, m.y, items); }
   if (m.carryGems) { const p = dropPickup(g, m.x, m.y, 'gem', m.carryGems); p.val = m.carryVal; }
   if (m.carryGold) { g.objs.push({ id: uid(), kind: 'crate', gold: true, bars: m.carryGold, x: m.x, y: m.y, owner: 'us', dropped: true }); g.fx({ t: 'text', x: m.x, y: m.y - 24, text: 'the gold! (E to pick it up)', color: '#ffd84a' }); }
   if (m.squidArm && g.squid) {   // a tentacle chopped off: the squid feels it
@@ -270,7 +300,7 @@ export function hitTile(g, tx, ty, dmg, src = {}) {
     if (!d || d.broken) return false;
     // armoured vault doors shrug off everything but C4
     if (d.armored && !src.c4) { if (g.rng.chance(0.2)) g.fx({ t: 'text', x: (tx + .5) * TILE, y: (ty + .5) * TILE - 14, text: 'ARMOURED: C4 only', color: '#c0c0c0' }); return true; }
-    d.hp -= dmg * (d.reinforced > 0 ? 0.5 : 1);
+    d.hp -= dmg * (d.reinforced > 0 ? 0.5 : 1) / (d.owner === 'us' ? 1 + 0.2 * (g.ship.lab?.doors || 0) : 1);
     if (d.hp <= 0) {
       d.broken = true; d.hp = 0; d.open = 1; g.orig.set(i, T.DOOR);
       // sometimes the doorway caves in and blocks the way, sometimes it's just a gaping hole
@@ -304,6 +334,7 @@ export function hitTile(g, tx, ty, dmg, src = {}) {
 export function damageSystem(g, room, amt, src) {
   if (!room?.sys) return;
   const before = room.sys.hp;
+  if (room.sys.extra > 0) { const soak = Math.min(room.sys.extra, amt); room.sys.extra -= soak; amt -= soak; }   // (an overcharged engine's extra health goes first)
   room.sys.hp = Math.max(0, room.sys.hp - amt);
   if (before > 0 && room.sys.hp === 0) {
     // (a system that keeps getting patched and knocked out again only gets announced every so often)
@@ -330,7 +361,7 @@ export function fireBullet(g, a, ang, w, team, extra = {}) {
   for (let k = 0; k < pellets; k++) {
     const s = ang + (g.rng() - 0.5) * (w.spread || 0) * (pellets > 1 ? 1 : 2);
     spawnProj(g, { kind: extra.kind || 'bullet', x: a.x + Math.cos(s) * (a.r + 4), y: a.y + Math.sin(s) * (a.r + 4), vx: Math.cos(s) * w.speed, vy: Math.sin(s) * w.speed,
-      dmg: w.dmg * (extra.mul || 1), team, owner: a, life: (w.range || 500) * (1 + stat(a, 'range')) / w.speed, ...extra });
+      dmg: w.dmg * (extra.mul || 1), team, owner: a, life: (w.range || 500) * (1 + stat(a, 'range')) / w.speed, ...(w.stun ? { stun: w.stun } : {}), ...extra });
   }
 }
 
@@ -522,6 +553,15 @@ export function updateProjectiles(g, dt) {
         if (!t.alive || t === p.owner || (p.team === 'crew' && t.team !== 'enemy')) continue;
         if (p.hit && p.hit.has(t.id)) continue;
         if ((t.x - p.x) ** 2 + (t.y - p.y) ** 2 > (t.r + p.r) ** 2) continue;
+        // the jorbal riding a bubble: untouchable, and whatever hits the bubble goes straight back at whoever shot it
+        if (t.riding && t.team === 'crew' && p.team !== 'crew') {
+          const back = p.owner?.alive ? norm(p.owner.x - p.x, p.owner.y - p.y) : norm(-p.vx, -p.vy);
+          const sp = Math.hypot(p.vx, p.vy) * 1.1;
+          p.vx = back.x * sp; p.vy = back.y * sp; p.team = 'crew'; p.owner = t; p.life = Math.max(p.life, 1); p.hit = null;
+          g.fx({ t: 'pop', x: p.x, y: p.y, r: 8 }); g.fx({ t: 'text', x: t.x, y: t.y - 24, text: 'boing!', color: '#9fe6ff' });
+          gainXp(g, t, 0.5);
+          break;
+        }
         if (p.kind === 'cube') { tryCapture(g, p, t); dead = true; break; }
         if (p.kind === 'rocket' || p.kind === 'fireball') { explode(g, p.x, p.y, p.radius || 60, p.dmg, p.team, p.owner, { kind: p.kind }); dead = true; break; }
         damage(g, t, p.dmg, { owner: p.owner, kind: p.kind, team: p.team });
@@ -602,7 +642,7 @@ function tryCapture(g, p, t) {
   owner.monsters.push(monRec({ type: t.type, name: same ? `${type.name} ${same + 1}` : type.name, out: false, reviveT: 0, hpMul: 2 * (1 + g.rng.range(-0.15, 0.3)), dmgMul: 2 * (1 + g.rng.range(-0.15, 0.3)) }));
   g.fx({ t: 'capture', x: t.x, y: t.y });
   g.log('loot', `${owner.name} captured a ${type.name}!`);
-  g.stats.captures++;
+  g.stats.captures++; tally(owner, 'caught');
   gainXp(g, owner, 20);
 }
 
@@ -814,6 +854,7 @@ export function updatePickups(g, dt) {
       else if (p.kind === 'ore') s.scrap += p.amt * 3;
       else if (p.kind === 'chunk') { s.scrap += p.amt; g.fx({ t: 'text', x: p.x, y: p.y - 16, text: `+${p.amt} scrap`, color: '#c8c8d0' }); }
       else if (p.kind === 'food' && p.sub) s.food[p.sub] = (s.food[p.sub] || 0) + p.amt;
+      else if (p.kind === 'item') { const v = (s.vaultChests ||= [[], [], [], []]).find((x) => x.length < CHEST_MAX); if (v) v.push(p.item); }   // (swept into the vault's chests)
     }
   }
   g.pickups = keep;
@@ -822,6 +863,12 @@ const PICKUP_CAP = 110;
 
 function collect(g, c, p) {
   const s = g.ship;
+  if (p.kind === 'item') {
+    if ((c.inv?.length || 0) >= INV_MAX) { if (c.human && g.time - (c.fullAt || -9) > 3) { c.fullAt = g.time; g.fx({ t: 'text', x: c.x, y: c.y - 24, text: 'inventory full (I)', color: '#ccc' }); } return false; }
+    giveItem(g, c, p.item);
+    g.fx({ t: 'itemget', x: p.x, y: p.y, crew: c.id, name: p.item.name, r: p.item.r ?? 0, mythic: !!p.item.mythic, kind: p.item.kind });
+    return true;
+  }
   const mul = c.coinWinT > 0 ? (c.coinWinMul || 2) : 1;
   switch (p.kind) {
     case 'gem': {

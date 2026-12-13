@@ -25,22 +25,81 @@ const round = (v) => (Number.isInteger(v) ? v : !Number.isFinite(v) ? null
  * Frame-to-frame compression by top-level key: parts that didn't change since the last frame are
  * listed in `keep` instead of being sent. `last` is the sender's memory (key -> JSON).
  */
+// Lists of things (crew, monsters, doors...) go field by field: an entry that didn't change at all is just
+// {$s:id}, one that did sends only the fields that changed ({$p:id, ...}). A deep fight went from ~30KB a
+// frame to a few KB this way, which is what kept far-away players from rubber-banding.
+const DELTA = new Set(['crew', 'mobs', 'projs', 'pickups', 'objs', 'doors', 'rooms', 'enemyShips']);
+const isObj = (e) => e !== null && typeof e === 'object' && !Array.isArray(e);
+const keyOf = (e, i) => (e.id != null ? 'i' + e.id : 'n' + i);
+function packList(arr, last, k) {
+  if (!arr.every(isObj)) return undefined;
+  const prev = last.get('#' + k) || new Map();
+  const next = new Map(), items = [], ids = [];
+  let changed = false;
+  arr.forEach((e, i) => {
+    const id = keyOf(e, i); ids.push(id);
+    const fields = new Map();
+    for (const f of Object.keys(e)) fields.set(f, JSON.stringify(e[f]));
+    const old = prev.get(id);
+    if (!old) { items.push(e); changed = true; }
+    else {
+      const p = { $p: id }; let n = 0;
+      for (const [f, j] of fields) if (old.get(f) !== j) { p[f] = e[f]; n++; }
+      const rm = []; for (const f of old.keys()) if (!fields.has(f)) rm.push(f);
+      if (rm.length) p.$rm = rm;
+      if (n || rm.length) { items.push(p); changed = true; } else items.push({ $s: id });
+    }
+    next.set(id, fields);
+  });
+  const order = ids.join(',');
+  if (last.get('@' + k) !== order) changed = true;
+  last.set('#' + k, next); last.set('@' + k, order); last.delete(k);
+  return changed ? { $d: items } : null;
+}
+
 export function packState(state, last) {
   const keep = [];
   for (const k of Object.keys(state)) {
+    if (DELTA.has(k) && Array.isArray(state[k])) {
+      const d = packList(state[k], last, k);
+      if (d === null) { keep.push(k); delete state[k]; continue; }
+      if (d !== undefined) { state[k] = d; continue; }
+      last.delete('#' + k); last.delete('@' + k);
+    }
     const json = JSON.stringify(state[k]);
     if (last.get(k) === json) { keep.push(k); delete state[k]; }
     else last.set(k, json);
   }
-  for (const k of [...last.keys()]) if (!keep.includes(k) && !(k in state)) last.delete(k);
+  for (const k of [...last.keys()]) { const b = k[0] === '#' || k[0] === '@' ? k.slice(1) : k; if (!keep.includes(b) && !(b in state)) last.delete(k); }
   return keep;
 }
 
 /** Client side of packState: put the kept parts back (fresh copies, since decoding mutates). */
 export function unpackState(s, keep, cache) {
-  for (const k of keep || []) if (cache.has(k)) s[k] = JSON.parse(cache.get(k));
-  for (const k of Object.keys(s)) if (!keep?.includes(k)) cache.set(k, JSON.stringify(s[k]));
-  for (const k of [...cache.keys()]) if (!(k in s)) cache.delete(k);
+  for (const k of keep || []) {
+    if (cache.has('#' + k)) { const m = cache.get('#' + k); s[k] = cache.get('@' + k).map((id) => JSON.parse(m.get(id))); }
+    else if (cache.has(k)) s[k] = JSON.parse(cache.get(k));
+  }
+  for (const k of Object.keys(s)) {
+    if (keep?.includes(k)) continue;
+    const v = s[k];
+    if (v && Array.isArray(v.$d)) {
+      const m = cache.get('#' + k) || new Map(), next = new Map(), ids = [], arr = [];
+      v.$d.forEach((e, i) => {
+        let o;
+        if (e.$s != null || e.$p != null) {
+          const id = e.$s ?? e.$p, base = m.get(id);
+          if (base == null) { cache.stale = true; return; }   // (we missed something: the caller asks for a full frame)
+          o = JSON.parse(base);
+          if (e.$p != null) { for (const f of Object.keys(e)) if (f !== '$p' && f !== '$rm') o[f] = e[f]; for (const f of e.$rm || []) delete o[f]; }
+        } else o = e;
+        const id = keyOf(o, i);
+        ids.push(id); next.set(id, JSON.stringify(o)); arr.push(o);
+      });
+      s[k] = arr; cache.set('#' + k, next); cache.set('@' + k, ids); cache.delete(k);
+    } else { cache.set(k, JSON.stringify(v)); cache.delete('#' + k); cache.delete('@' + k); }
+  }
+  for (const k of [...cache.keys()]) { const b = k[0] === '#' || k[0] === '@' ? k.slice(1) : k; if (!(b in s)) cache.delete(k); }
   return s;
 }
 

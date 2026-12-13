@@ -14,6 +14,7 @@ import { URCHID_UP_LINES, URCHID_DOWN_LINES } from '../shared/sim/ai.js';
 import { PARTY_LINES, BIRTHDAY_LINES } from '../shared/sim/party.js';
 import { LIZARD_LINES } from '../shared/sim/critters.js';
 import { BONES_LINES } from '../shared/sim/reactor.js';
+import { MARK_LAUGH } from '../shared/sim/combat.js';
 import { JOE_PAGES, BROTHER_PAGES } from '../shared/sim/story.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -47,6 +48,7 @@ const INLINE = [
   ability('c4', ['Fuse is lit.', 'Fuse is lit. Stand back from the door.'], 'Plants C4 (anywhere / on a door)'),
   ability('detonate', ['Boom.'], 'Sets off remote mines'),
   ability('tank', ["Q branch, you've outdone yourselves."], 'Deploys the mini tank'),
+  ['mrclean', 'kart', 'Hops on the Speeeeedy Cleaning Kart', ['Speeeeedy!']],
   ['agent', 'disguise', 'Puts on an enemy disguise', ["Nobody look at me. I'm one of you."]],
   [owner('phase'), 'wallstuck', 'Comes out of phase stuck inside a wall', ["The wall! I'm IN the wall!", 'Wrong dimension! WRONG DIMENSION!', 'Oh no. Oh no no no. Wall.']],
 ];
@@ -82,6 +84,7 @@ for (const cls of CLASS_ORDER) {
 const boarders = voice('boarder', 'Enemy boarders', 'The monsters and enemy crews that board the ship. One gruff, rowdy voice for all of them (or a few).');
 group(boarders, 'taunt', 'Spotting a fox to fight', ENEMY_TAUNTS);
 group(boarders, 'urchid', 'Spotting the Urchid in its lounge chair', URCHID_TAUNTS);
+group(boarders, 'mark', "An agent's mark, hit by anyone but the agent", [MARK_LAUGH]);
 group(boarders, 'insulted', "Wandering into the Urchid's lounge once it has the Golden Throne", ['How DARE you!', 'I have never been so insulted!', '*sobs*', 'That is SO mean!']);
 for (const T of THIEVES) group(voice(`thief.${T.id}`, `${T.name}`, `A thieving crew that comes for the vault (${T.name.toLowerCase()}).`), 'say', 'Chattering while they raid the vault', T.says);
 const eater = voice('shipeater', 'The Ship-Eater', 'A huge creature that chews through the ship. Booming, ALL CAPS.');

@@ -19,6 +19,12 @@ export function createDebris() {
   const grit = [];        // bits bouncing off our hull
   const big = [];         // boulders on their way in (timed with the sim's hit)
   let fade = 0;           // 0..1: how much of the swirl is showing (it fades out when we stop digging)
+  // the flow: a big pool of small specks of earth streaming past the ship (the same ones recycled as they go
+  // out the back), so the dirt reads as a thick moving medium and not empty space
+  const flow = [];
+  let flowDir = { x: 1, y: 0 }, flowMoving = false, flowSpd = 0;
+  const FLOW_N = 750;
+  const FLOW_COLS = [['#6a4a30', '#5a3e28', '#7a5838', '#4a3220'], ['#6a3420', '#7a3a22', '#5a2a18', '#8a4428'], ['#702414', '#8a3018', '#5a1a0e', '#a03c20'], ['#7a4012', '#904c18', '#6a3410', '#a85e20'], ['#8a6a24', '#a07c2c', '#6a5020', '#b08c34']];
 
   function spawn(c, view, dir, spread) {
     // a new orbit centre just ahead of us (where the dirt comes from), anywhere across the view
@@ -43,7 +49,24 @@ export function createDebris() {
       const reach = Math.hypot(view.w, view.h) / 2 + 160;
       const v = { ...view, reach };
       fade = Math.max(0, Math.min(1, fade + (moving ? dt * 1.5 : -dt * 0.8)));
-      const want = moving ? 90 : 0;
+      const want = moving ? 150 : 0;
+      // the flow: placed all over the view, then streaming past; anything that leaves the view comes back in at the front
+      const hw = view.w / 2 + 120, hh = view.h / 2 + 120, tcol = FLOW_COLS[Math.min(4, g.tier || 0)];
+      while (flow.length < FLOW_N) flow.push({ x: view.cx + (R() - 0.5) * hw * 2, y: view.cy + (R() - 0.5) * hh * 2, v: 0.4 + R() * 1.3, s: 1.2 + R() * 3.2, w: R() * 6, col: tcol[(R() * tcol.length) | 0], tier: g.tier || 0 });
+      const fs = (moving ? Math.max(80, spd) : 14) * dt;
+      for (const p of flow) {
+        if (p.tier !== (g.tier || 0)) { p.tier = g.tier || 0; p.col = tcol[(R() * tcol.length) | 0]; }
+        p.w += dt * 2;
+        p.x -= dir.x * fs * p.v + -dir.y * Math.sin(p.w) * 6 * dt; p.y -= dir.y * fs * p.v + dir.x * Math.sin(p.w) * 6 * dt;
+        const dx = p.x - view.cx, dy = p.y - view.cy;
+        if (Math.abs(dx) > hw || Math.abs(dy) > hh) {   // out the back: in again at the front edge, anywhere across it
+          const across = (R() - 0.5) * 2 * Math.max(hw, hh);
+          p.x = view.cx + dir.x * Math.max(hw, hh) * 0.98 - dir.y * across; p.y = view.cy + dir.y * Math.max(hw, hh) * 0.98 + dir.x * across;
+          if (Math.abs(p.x - view.cx) > hw) p.x = view.cx + Math.sign(p.x - view.cx) * hw * 0.98;
+          if (Math.abs(p.y - view.cy) > hh) p.y = view.cy + Math.sign(p.y - view.cy) * hh * 0.98;
+        }
+      }
+      flowDir = dir; flowMoving = moving; flowSpd = spd;
       while (chunks.length < want) { const c = {}; spawn(c, v, dir, reach * 1.7); // the first ones start spread out along the way
         const k = R() * reach * 2; c.ox -= dir.x * k; c.oy -= dir.y * k; chunks.push(c); }
       for (const c of chunks) {
@@ -93,6 +116,14 @@ export function createDebris() {
     },
     /** Behind the ship: the swirl and the grit. */
     drawBack(ctx, tier) {
+      // the flow first (furthest back): specks, streaked along the way they're going when we're digging fast
+      const L = flowMoving ? Math.min(14, 2 + flowSpd * 0.02) : 0;
+      for (const p of flow) {
+        ctx.globalAlpha = 0.35 + 0.35 * (p.s / 4.4);
+        if (L > 1) { ctx.strokeStyle = p.col; ctx.lineWidth = p.s * 0.8; ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x + flowDir.x * L * p.v, p.y + flowDir.y * L * p.v); ctx.stroke(); }
+        else { ctx.fillStyle = p.col; ctx.fillRect(p.x - p.s / 2, p.y - p.s / 2, p.s, p.s); }
+      }
+      ctx.globalAlpha = 1;
       const im = img();
       if (im && fade > 0) {
         const tint = variant(SHEET, im, LAYER_HUE[Math.min(4, tier)], { sat: LAYER_SAT[Math.min(4, tier)] }) || im;

@@ -7,6 +7,7 @@
 import { T, TILE, WATER, MILK } from './data.js';
 import { damage, moveActor, gainXp } from './combat.js';
 import { dist, dist2, uid } from './util.js';
+import { farmPlots } from './farm.js';
 
 // ---------------------------------------------------------------------------
 // the vat
@@ -98,6 +99,8 @@ export function hoseTick(g, c, inp, dt) {
     const across = Math.abs(-dx * Math.sin(a) + dy * Math.cos(a));
     return across < 14 + along * 0.22 + pad;     // the spray fans out a bit
   };
+  // the farm's plots drink it up (a hosed plot grows twice as fast, like a watered one)
+  for (const q of farmPlots(g)) if (q.p.stage > 0 && q.p.stage < 3 && !q.p.wet && inStream(q, 8)) { q.p.wet = true; g.fx({ t: 'text', x: q.x, y: q.y - 14, text: '💧', color: '#a0e0ff' }); gainXp(g, c, 1); }
   // fires go out, milk washes away
   let doused = 0;
   for (const o of g.objs) {

@@ -3,7 +3,7 @@
 import {
   T, TILE, TILE_HP, MAP_W, MAP_H, SLOT_W, SLOT_H, SHIP_COLS, SHIP_ROWS, SHIP_OX, SHIP_OY, ENEMY_OY, ENEMY_GAP, MAX_DOCKED,
   LEVELS, KM_PER_LEVEL, MIN_KM, MAX_KM, EXTRA_LEVELS, ROOMS, CLASSES, CLASS_ORDER, STARTER_CLASSES, BUYABLE_ROOMS, SHIP_UPGRADES, SHIP_UP_MAX, CLASS_UP_MAX,
-  CLASS_UPGRADES, UPGRADE_BASE_COST, RECIPES, recipeGear, CHEF_FOODS, KITCHEN_GEAR, RESEARCH, NODE_TYPES, PORT_NAMES, PORT_FLAVOR, JOE_NOTES,
+  CLASS_UPGRADES, UPGRADE_BASE_COST, RECIPES, recipeGear, CHEF_FOODS, KITCHEN_GEAR, RESEARCH, SHIP_LAB, labCost, NODE_TYPES, PORT_NAMES, PORT_FLAVOR, JOE_NOTES,
   TRANSPONDER_NOTE, JOURNAL_TEXT, BROTHER_NOTES, ENDINGS, AGENT_BRIEFS, CREW_HP_MUL, BLAST_DOOR_HP, RING,
   roomSize, BRIDGE_W, POWER_BASE, POWER_PER_CORE, POWER_SYS, POWER_DEFAULT, powerMax, SHIP_GUNS, GUN_SLOTS, rollGun, ABILITIES, GUN_RARITY, GOLD, goldBarValue, BLESSING, GEMS, xpCost, XP_JOIN_PER_LEVEL,
   EARLY_WARNINGS, TRANSPONDER_PILOT, HOARDER, BOSSES, EVENTS, CANDY, STARTER_MONSTERS, MISSION_PAPERS, THIEVES, DEATH_LINES, DISTRESS_LINES,
@@ -20,9 +20,12 @@ import {
 } from './combat.js';
 import { recallMonsters as ABILITY_RECALL, slotsStart, slotsStop } from './classes.js';
 import { crewTick, interactTarget, say, spinSlots, quip, recalcCrewHp, autoSpendXp, ventTo, healthOpen } from './classes.js';
-import { botInput, mobTick, rebuildFields, updateObjects, pickMissileTarget } from './ai.js';
-import { newDescent, descentTick, feeders, speedFactor } from './pilot.js';
-import { clamp, dist, uid } from './util.js';
+import { botInput, mobTick, rebuildFields, updateObjects, pickMissileTarget, kartInput } from './ai.js';
+import { CLASS_GEAR, gearLevel, placeTelepads, teleport, TELEPORT_COST, TELEPORT_ROOMS } from './gear.js';
+import { PLANTS, plantOf, seedsFor, rollCrop, addCrops, cropName, cropPrice, cropItem, farmPlots } from './farm.js';
+import { placeChests, fillEnemyChests, chestItems, canOpen, canEquip, giveItem, dropItems, CHEST_MAX, INV_MAX } from './items.js';
+import { newDescent, descentTick, feeders, speedFactor, engineTick } from './pilot.js';
+import { clamp, dist, uid, tally } from './util.js';
 import { buySecret, secretWorldTick, sec, missileSecrets } from './secrets.js';
 import { waterMax, placeHose, updateMilk, dropHose } from './water.js';
 import { hazardTick, leakTick, HELP, HELP_TASKS } from './hazards.js';
@@ -51,6 +54,7 @@ export class Game {
     this.v = GAME_VERSION;
     this.seed = seed ?? ((Math.random() * 2 ** 31) | 0);
     this.rng = makeRng(this.seed);
+    this.bdayKm = 300 + ((Math.imul(this.seed, 2654435761) >>> 0) % 4500);   // somebody's birthday, somewhere on the way down
     // how far down the core is: never under 6,000 km, never the same twice, and nobody aboard knows
     // (its own little rng, so the rest of a seeded run plays out the same)
     const deep = makeRng((this.seed ^ 0x2c1b3c6d) >>> 0);
@@ -99,7 +103,7 @@ export class Game {
       up: { plating: 0, bubble: 0, dgun: 0, dmissile: 0, drones: 0, feeders: 0, tank: 0, vat: 0, pump: 0, racks: 0 },
       water: null, waterMax: 240,     // (the vat starts full)
       bubble: 1, bubbleMax: 1, bubbleT: 0, dgunT: 0, missileT: 0, missileReady: false, missileTarget: null, evasiveT: 0,
-      research: new Set(), researching: null,
+      research: new Set(), researching: null, lab: {},
       power: { cells: POWER_BASE, alloc: { ...POWER_DEFAULT } },
       guns: [{ id: 'dgun', t: 0 }], items: [], gunSlots: GUN_SLOTS,
       farm: { dirt: 0, plots: Array.from({ length: 8 }, () => ({ stage: 0, t: 0 })) },
@@ -192,6 +196,8 @@ export class Game {
     // the monster trainer never starts empty-handed (a player gets to pick: grass, fire, water or electric)
     if (cls === 'trainer') this.giveStarter(c, this.rng.pick(STARTER_MONSTERS).id, true);
     if (!c.human) autoSpendXp(this, c);
+    c.inv = []; c.equip = null;
+    if (this.rooms) placeChests(this);   // (a personal chest in their room)
     return c;
   }
   /** Who's playing this crew member: their username is the name everybody sees. A bot goes back to its own name. */
@@ -340,6 +346,8 @@ export class Game {
     // air currents (the jorbal rides them): the whole ship flows to one or two spots (kept until the next dig)
     this.air = buildAir(this, this.rng, !this.air?.sinks?.length);
     this.recalcShip();
+    placeTelepads(this);
+    placeChests(this);
   }
 
   /** Four heavy blast doors across the walkway (top, bottom, left, right). Open unless someone shuts them. */
@@ -398,7 +406,7 @@ export class Game {
     const counts = {};
     for (const r of this.ourRooms) counts[r.type] = (counts[r.type] || 0) + 1;
     s.rooms = counts;
-    s.hullMax = 200 + 60 * s.up.plating + 12 * this.ourRooms.length;
+    s.hullMax = Math.round((200 + 60 * s.up.plating + 12 * this.ourRooms.length) * (1 + 0.08 * (s.lab?.hull || 0)));
     s.hull = Math.min(s.hull, s.hullMax);
     s.fuelMax = 100 + 40 * s.up.tank;
     s.bubbleMax = 1 + s.up.bubble;
@@ -549,6 +557,7 @@ export class Game {
       if (c.human && c.atHelm && this.phase === 'descent') {
         inp = { ...inp, mx: 0, my: 0, fire: false };
       }
+      if (c.kart) inp = kartInput(this, c, inp);   // (riding the cleaning kart: it steers)
       crewTick(this, c, inp, dt);
       if (c.human && inp.pressed) inp.pressed = {};
     }
@@ -557,6 +566,7 @@ export class Game {
     updateProjectiles(this, dt);
     updateObjects(this, dt);
     digInTick(this, dt);
+    engineTick(this, dt);
     updatePickups(this, dt);
     this.shipTick(dt);
 
@@ -679,7 +689,7 @@ export class Game {
     // bubble defense recharges while the generator is up
     const gen = this.rooms.find((r) => r.owner === 'us' && r.type === 'shield');
     if (gen && gen.sys.hp > 0 && s.bubble < s.bubbleMax) {
-      s.bubbleT += dt * (s.research.has('harmonics') ? 2 : 1) * [0, 1, 1.6, 2.2][this.pw('shield')] * (gen.sys.hp / gen.sys.max);
+      s.bubbleT += dt * (s.research.has('harmonics') ? 2 : 1) * (1 + 0.2 * (s.lab?.bubble || 0)) * [0, 1, 1.6, 2.2][this.pw('shield')] * (gen.sys.hp / gen.sys.max);
       if (s.bubbleT >= 9) { s.bubbleT = 0; s.bubble++; }
     }
     // missiles being built
@@ -691,7 +701,7 @@ export class Game {
       for (const p of s.farm.plots) if (p.stage > 0 && p.stage < 3) {
         // watered plots grow twice as fast (the water soaks in by the next stage)
         p.t += dt * (1 + 0.3 * (farmer?.upgrades[0] || 0)) * (p.wet ? 2 : 1) * (1 + 0.3 * this.pw('farm'));
-        if (p.t >= 20) { p.t = 0; p.stage++; p.wet = false; }
+        if (p.t >= 20 * plantOf(p.plant).grow) { p.t = 0; p.stage++; p.wet = false; }
       }
     }
     extrasTick(this, dt);   // candy, random events, the trader, the virus
@@ -705,9 +715,11 @@ export class Game {
     r.progress += dt * (1 + 0.3 * c.upgrades[0]) * (c.special ? 1.4 : 1) * (0.6 + 0.4 * this.pw('systems')) * [1, 1.5, 2, 3][sec(c, 'eureka')];
     gainXp(this, c, dt * 0.9);
     if (r.progress >= r.time) {
-      s.research.add(r.id); s.researching = null;
-      const def = RESEARCH.find((x) => x.id === r.id);
-      this.log('loot', `🔬 Research complete: ${def.name}. ${def.desc}`);
+      s.researching = null;
+      if (r.lab) { s.lab ||= {}; s.lab[r.id] = (s.lab[r.id] || 0) + 1; this.recalcShip(); }
+      else s.research.add(r.id);
+      const def = r.lab ? SHIP_LAB.find((x) => x.id === r.id) : RESEARCH.find((x) => x.id === r.id);
+      this.log('loot', `🔬 Research complete: ${def.name}${r.lab ? ` level ${s.lab[r.id]}` : ''}. ${def.desc}`);
       say(this, c, 'EUREKA! Peer review can bite me.');
       gainXp(this, c, 50);
     }
@@ -730,7 +742,7 @@ export class Game {
       healActor(c, h);
       this.fx({ t: 'meal', x: c.x, y: c.y, crew: c.id, name: rec.name, heal: Math.round(h) });
     }
-    this.stats.meals++;
+    this.stats.meals++; tally(chef, 'meals');
     gainXp(this, chef, 8 + 2 * targets.length);
     this.log('ship', `🍲 ${chef.name} teleported ${rec.name} to ${cooking.target === 'all' ? 'the whole crew' : CLASSES[cooking.target]?.name} (+${Math.round(heal)} HP each).`);
   }
@@ -757,7 +769,7 @@ export class Game {
     for (const c of this.crew) if (c.atHelm) c.atHelm = false;
     if (this.level === this.transponderLevel && !this.joe.transponder) {
       this.joe.transponder = true;
-      this.story({ title: 'A message pod hits the hull', lines: [TRANSPONDER_NOTE + this.transponderCode, TRANSPONDER_PILOT], kind: 'note', after: null });
+      this.story({ title: 'A message pod hits the hull', lines: [TRANSPONDER_NOTE + this.transponderCode, TRANSPONDER_PILOT], kind: 'note', after: null, readAll: true });
     }
     // early warnings: it was easy at first...
     for (const w of EARLY_WARNINGS) if (w.level === this.level) {
@@ -1339,7 +1351,9 @@ export class Game {
     }
     if (kind === 'ship' && !layout.solo && !layout.swarm && !es.friendly) this.crewEnemyShip(es, rooms);
     if (es.crewCls?.includes('chameleon')) ventsFor(this, es);
-    if (kind === 'ship' && !es.friendly && !layout.solo && !es.plasmaMax) addReactor(this, es, rooms);   // (every fighting ship runs on a reactor core)
+    else if (kind === 'ship') this.addVents(rooms.filter((r) => !r.thin && r.type !== 'corridor'), 'them');   // (every ship has ducts)
+    if ((kind === 'ship' || kind === 'party' || kind === 'derelict') && !layout.solo) addReactor(this, es, rooms);   // (every ship runs on a power core)
+    if (kind === 'ship' || kind === 'derelict') { fillEnemyChests(this, es); es.lootWant = 2 + Math.floor(this.tier / 2); es.lootGot = 0; }   // (every fighting ship runs on a reactor core)
     // thick-walled deep ships: their walls take two or three times the smashing
     if (es.armor > 1 && es.rect) { const R = es.rect; for (let y = R.y0; y < R.y0 + R.h; y++) for (let x = R.x0; x < R.x0 + R.w; x++) { const i = idx(x, y), t = this.grid.tiles[i]; if (t === T.WALL || t === T.HULL) this.grid.hp[i] *= es.armor; } }   // (their chameleon needs vents to crawl through)
     if (kind === 'party') setupParty(this, es, rooms);
@@ -1746,7 +1760,8 @@ function enemyLayout(kind, tier, rng, ourName, k = 0, level = 1) {
   // some neighbours merge into big double rooms.
   const TS = [1, 1.7, 2.7, 4, 5.6][tier];
   const maxCols = clamp(3 + tier + (tier >= 3 ? 2 : 0), 3, 9), maxRows = clamp(1 + Math.ceil(tier / 1.5) + (tier >= 4 ? 1 : 0), 1, 4);
-  const want = clamp(3 + rng.int(0, 2) + tier * 1.9 + (tier >= 3 ? rng.int(1, 4) : 0) | 0, 3, maxCols * maxRows);
+  // (a few extra cells for walkways, corridors and service tunnels: no two ships quite alike)
+  const want = clamp(3 + rng.int(0, 2) + tier * 1.9 + (tier >= 3 ? rng.int(1, 4) : 0) + rng.int(0, 1 + (tier >> 1)) | 0, 3, maxCols * maxRows);
   const cells = new Map([['0,0', true]]);
   const key = (c, r) => `${c},${r}`;
   for (let guard = 0; cells.size < want && guard < 400; guard++) {
@@ -1790,7 +1805,7 @@ function enemyLayout(kind, tier, rng, ourName, k = 0, level = 1) {
   const order = rng.shuffle([...list]);
   // a few crawlways: cells that only link left-right (or up-down) and aren't needed for a job
   const spare = order.length - must.length;
-  let thinLeft = Math.min(spare, rng.int(0, 1 + (tier >= 2 ? 1 : 0)));
+  let thinLeft = Math.min(spare, rng.int(1, 2 + tier));
   let bigLeft = tier >= 1 ? rng.int(0, 2) : 0;
   const jobs = [...must];
   for (const [c, r] of order) {
@@ -1798,9 +1813,9 @@ function enemyLayout(kind, tier, rng, ourName, k = 0, level = 1) {
     const n = nb(c, r);
     const horiz = n.l && n.r && !n.u && !n.d, vert = n.u && n.d && !n.l && !n.r;
     if (thinLeft > 0 && (horiz || vert) && order.length - used.size > jobs.length) {
-      thinLeft--; used.add(key(c, r)); rooms.push({ type: 'corridor', c, r, thin: horiz ? 'h' : 'v' }); continue;
+      thinLeft--; used.add(key(c, r)); rooms.push({ type: 'corridor', c, r, thin: horiz ? 'h' : 'v', name: horiz ? rng.pick(['Walkway', 'Catwalk', 'Gantry', 'Crawlway']) : rng.pick(['Service Tunnel', 'Ladder Shaft', 'Crawlway']) }); continue;
     }
-    const type = jobs.shift() || rng.pick(['quarters', 'quarters', 'corridor', 'corridor', 'kitchen', 'storage', 'lab', 'armory', 'kennel', 'closet']);
+    const type = jobs.shift() || rng.pick(['quarters', 'quarters', 'corridor', 'corridor', 'corridor', 'kitchen', 'storage', 'lab', 'armory', 'kennel', 'closet']);
     // a big double room with its right-hand neighbour (bunks and corridors like being big)
     if (bigLeft > 0 && (type === 'quarters' || type === 'corridor' || type === 'engine') && has.has(key(c + 1, r)) && !used.has(key(c + 1, r)) && order.length - used.size - 2 >= jobs.length) {
       bigLeft--; used.add(key(c, r)); used.add(key(c + 1, r)); rooms.push({ type, c, r, cw: 2 }); continue;
@@ -1888,7 +1903,7 @@ function extrasTick(g, dt) {
     }
   }
   // -4444km: the Birthday (once a run)
-  if (g.phase === 'descent' && !g.bday && g.depthKm >= 4444 && !g.storyOpen && !g.enemyShips?.length && !g.squid && !g.boss?.alive) birthday(g);
+  if (g.phase === 'descent' && !g.bday && g.depthKm >= (g.bdayKm ?? 4444) && !g.storyOpen && !g.enemyShips?.length && !g.squid && !g.boss?.alive) birthday(g);
   // gold aboard: everybody knows. A trader turns up to buy it, and thieves and hackers come to take it
   if (g.phase === 'descent' && g.goldRaid && (g.ship.goldBars || 0) > 0 && !g.descent.stranded && g.descent.progress >= 0.18 && !g.storyOpen && !g.enemyShips?.length && !g.squid) { g.goldRaid = false; goldRaid(g); }
   // the random event for this layer
@@ -2244,12 +2259,17 @@ const PHASES = {
         if (g.phaseT > 140 && !g.departSoon) { g.departSoon = true; say(g, pilot, 'Undocking in 12 seconds! Everybody back aboard!'); g.log('ship', `${pilot.name}: "Nobody's calling it, so: undocking in 12 seconds!"`); }
         if (g.phaseT > 152) COMMANDS.continue(g, pilot, { force: true });
       }
-      // staying to loot is a gamble: hang around and something bigger hears the noise
-      if (g.phaseT > 38 && !g.lingerWarned) { g.lingerWarned = true; g.log('alert', '📡 Something big is circling out there. The longer we sit here, the more likely it finds us.'); g.fx({ t: 'alarm' }); }
-      if (g.phaseT > 45 && !g.storyMode && g.rng.chance(dt * Math.min(0.05, 0.004 * (g.phaseT - 45)))) {
-        g.log('alert', '☠ We waited too long. A bigger ship heard the commotion and it is coming in hot!');
-        g.lingerWarned = false;
-        g.startEncounter('ship', { harder: true });
+      // staying to loot is a (small) gamble: hang around long enough and, now and then, something bigger hears
+      // the noise. When it does, the pilot gets a warning and a chance to leave before it arrives.
+      if (g.threatT > 0) {
+        g.threatT -= dt;
+        if (g.threatT <= 0) { g.threatT = 0; g.log('alert', '☠ Too late: the ship is here, and it is coming in hot!'); g.startEncounter('ship', { harder: true }); }
+        return;
+      }
+      if (g.phaseT > 70 && !g.storyMode && g.rng.chance(dt * Math.min(0.012, 0.0012 * (g.phaseT - 70)))) {
+        g.threatT = 20;
+        g.log('alert', '📡 SHIPS APPROACHING! A bigger ship heard us. We should leave: undock in the next 20 seconds, or stay and fight.');
+        g.fx({ t: 'threat', crew: g.skipper?.id, s: 20 }); g.fx({ t: 'alarm' });
       }
     },
   },
@@ -2485,7 +2505,21 @@ function shipFight(g, es, dt) {
   // out of boarders (or fighting too long)? they cut the tunnel and run. Not without a bridge, though.
   if (!theirs('bridge') || !ok('pilot')) { es.fleeT = 0; return; }   // (nobody to fly it: they're stuck here with us)
   const boarding = theirCrew.some((m) => onOurs(g, m));
-  if (es.layout?.solo) return;   // the Ship-Eater's shell doesn't run: it waits for its passenger
+  if (es.layout?.solo) return;
+  if (!es.lootRun && es.lootWant && es.lootGot >= es.lootWant) {
+    es.lootRun = true; es.lootT = 0;
+    g.log('alert', `🚀 ${es.name} got what it came for! Their pilot is firing up the engines: get our loot back off that ship before it blasts away!`);
+    g.fx({ t: 'lootrun', es: es.id });
+  }
+  if (es.lootRun) {
+    es.lootT += dt;
+    if (es.lootT > 14) {
+      es.done = true; es.fled = true; es.detachT = 0.6;
+      const R = es.rect; if (R) g.fx({ t: 'blastoff', x: (R.x0 + R.w / 2) * TILE, y: (R.y0 + R.h / 2) * TILE, w: R.w * TILE, h: R.h * TILE, side: es.side });
+      g.log('ship', `💨 ${es.name} blasts off into the dirt with our loot. Dirt everywhere.`);
+    }
+    return;
+  }   // the Ship-Eater's shell doesn't run: it waits for its passenger
   if ((es.crewLeft <= 0 && !boarding) || es.fightT > 160) {
     es.fleeT = (es.fleeT || 0) + dt;
     if (es.fleeT > 6 && !es.fleeWarned) { es.fleeWarned = true; g.log('alert', `${es.name} is spinning up its drill to flee! Wreck its bridge or board it in the next 20s!`); }
@@ -2573,6 +2607,7 @@ function fireMissile(g) {
   const es = r && g.enemyShips.find((x) => x.id === r.esId && x.docked && !x.done);
   if (!es) return;
   s.missiles--; s.missileReady = false; s.missileT = 0; s.readyAt = 0;
+  tally(g.crew.find((c) => c.cls === 'missiletech'), 'missiles');
   if (es.plasma > 0) {
     g.fx({ t: 'dfire', who: 'us', w: 'missile', room: target, blocked: true, plasma: true, mi: 'm' });
     if (!es.plasmaWarned) { es.plasmaWarned = true; g.log('alert', `⚡ ${es.name}'s PLASMA SHIELD ate our D-missile. Guns and missiles can't touch it: board them and smash the plasma generator!`); }
@@ -2657,7 +2692,7 @@ Game.prototype.startAftermath = function (resumeAfter) {
   this.sealDoors(false);
   this.departSoon = false;
   this.departWarnT = 0;
-  this.lingerWarned = false;
+  this.lingerWarned = false; this.threatT = 0;
   this.mopT = 0;
   this.afterResume = !!this.resume;
   const looted = (this.enemyShips || []).some((es) => !es.gone && es.surrendered);
@@ -2731,6 +2766,62 @@ export function sellsWeapons(g, c) {
 
 const COMMANDS = {
   ...ROOM_COMMANDS,
+  /** At a port: gear that's just for your class (the Fix-It Finder, the cleaning kart, farm kit). */
+  buyGear(g, c, cmd) {
+    if (g.phase !== 'port') return;
+    const G = CLASS_GEAR.find((x) => x.id === cmd.id); if (!G || G.cls !== c.cls) return;
+    const lvl = gearLevel(c, G.id), max = G.max || 1; if (lvl >= max) return;
+    const cost = G.cost * (lvl + 1); if (c.wallet < cost) return;
+    c.wallet -= cost; c.gear ||= {}; c.gear[G.id] = lvl + 1;
+    g.log('loot', `${G.icon} ${c.name} bought the ${G.name}${max > 1 ? ` (level ${lvl + 1})` : ''}!`);
+    g.fx({ t: 'text', x: c.x, y: c.y - 24, text: `${G.icon} ${G.name}!`, color: '#ffe080' });
+  },
+  /** Chests: take something out, or put something of yours in (a personal chest only opens for its owner). */
+  chestTake(g, c, cmd) {
+    const o = g.objs.find((x) => x.kind === 'chest' && x.id === cmd.chest);
+    if (!o || !canOpen(c, o) || Math.hypot(o.x - c.x, o.y - c.y) > 60) return;
+    const items = chestItems(g, o), i = items.findIndex((x) => x.id === cmd.item);
+    if (i < 0 || (c.inv?.length || 0) >= INV_MAX) return;
+    const [it] = items.splice(i, 1); giveItem(g, c, it);
+  },
+  chestPut(g, c, cmd) {
+    const o = g.objs.find((x) => x.kind === 'chest' && x.id === cmd.chest);
+    if (!o || !canOpen(c, o) || Math.hypot(o.x - c.x, o.y - c.y) > 60) return;
+    const items = chestItems(g, o); if (items.length >= CHEST_MAX) return;
+    const i = (c.inv || []).findIndex((x) => x.id === cmd.item); if (i < 0) return;
+    items.push(c.inv.splice(i, 1)[0]);
+  },
+  /** Hold a weapon from your inventory (the one you had goes back in), or put it away. */
+  equip(g, c, cmd) {
+    const i = (c.inv || []).findIndex((x) => x.id === cmd.item);
+    if (cmd.item == null) { if (c.equip && (c.inv?.length || 0) < INV_MAX) { c.inv.push(c.equip); c.equip = null; } return; }
+    const it = c.inv[i]; if (!it || !canEquip(c, it)) return;
+    c.inv.splice(i, 1); if (c.equip) c.inv.push(c.equip); c.equip = it;
+    g.fx({ t: it.mythic ? 'mythicEquip' : 'text', x: c.x, y: c.y - 26, text: `⚔ ${it.name}`, color: '#ffe080', crew: c.id });
+  },
+  dropItem(g, c, cmd) {
+    const i = (c.inv || []).findIndex((x) => x.id === cmd.item); if (i < 0) return;
+    dropItems(g, c.x, c.y, c.inv.splice(i, 1));
+  },
+  /** The janitor's kart: hop on and pick a room (it drives), or hop off (room: null). */
+  kart(g, c, cmd) {
+    if (c.cls !== 'mrclean' || !gearLevel(c, 'kart') || !c.alive) return;
+    if (cmd.room == null) { if (c.kart) g.fx({ t: 'kart', x: c.x, y: c.y, crew: c.id, off: true }); c.kart = null; return; }
+    const r = g.rooms[cmd.room]; if (!r || r.owner !== 'us' || r.gone) return;
+    c.kart = { room: cmd.room, t: 0 };
+    g.fx({ t: 'kart', x: c.x, y: c.y, crew: c.id });
+    say(g, c, 'Speeeeedy!');
+  },
+  /** The Teleport Network (a ship upgrade once the ship is big): from one pad to another. */
+  teleport(g, c, cmd) {
+    const from = g.objs.find((o) => o.kind === 'telepad' && o.id === cmd.from), to = g.objs.find((o) => o.kind === 'telepad' && o.id === cmd.to);
+    teleport(g, c, from, to);
+  },
+  buyTeleports(g, c, cmd, s) {
+    if (g.phase !== 'port' || s.teleports || g.ourRooms.length < TELEPORT_ROOMS || c.wallet < TELEPORT_COST) return;
+    c.wallet -= TELEPORT_COST; s.teleports = true; placeTelepads(g);
+    g.log('ship', '🌀 Teleport pads installed: the top, the middle, the far right, the bottom and the far left of the ship. Step on one and press E.');
+  },
   // the tutorial's buttons (they do nothing outside one)
   tutorialNext(g) { if (g.tutorial) g.tutorial.next = true; },
   tutorialSkip(g) { if (g.tutorial) tutorialAdvance(g); },
@@ -2740,13 +2831,13 @@ const COMMANDS = {
     if (!c.human && g.crew.some((x) => x.human)) return;   // (the bots don't get a say in the story while players are aboard)
     if (s.kind === 'hail') { const boss = g.skipper; if (boss?.human && c !== boss) return; resolveStory(g, cmd.choice); return; }
     const humans = g.crew.filter((x) => x.human);
-    if (humans.length <= 1 || !(IMPORTANT_STORY.has(s.kind) || s.joe)) { resolveStory(g, cmd.choice); return; }
+    if (humans.length <= 1 || !(IMPORTANT_STORY.has(s.kind) || s.joe || s.readAll)) { resolveStory(g, cmd.choice); return; }
     s.votes ||= {};
     if (s.votes[c.id] != null) return;
     s.votes[c.id] = cmd.choice || 'ok';
     if (s.voteT == null) s.voteT = g.time;
     const label = s.choices?.find((x) => x.id === cmd.choice)?.label;
-    g.log('ship', s.joe && !label ? `📜 ${c.player || c.name} has read it. ${humans.filter((x) => s.votes[x.id] == null).length} still reading.` : `🗳 ${c.player || c.name} votes${label ? `: ${label}` : ' to go on'}. ${humans.filter((x) => s.votes[x.id] == null).length} still to vote.`);
+    g.log('ship', (s.joe || s.readAll) && !label ? `📜 ${c.player || c.name} has read it. ${humans.filter((x) => s.votes[x.id] == null).length} still reading.` : `🗳 ${c.player || c.name} votes${label ? `: ${label}` : ' to go on'}. ${humans.filter((x) => s.votes[x.id] == null).length} still to vote.`);
     if (humans.every((x) => s.votes[x.id] != null)) resolveStory(g, storyWinner(g));
   },
 };
@@ -2893,8 +2984,11 @@ const COMMANDS2 = {
       g.log('ship', `${pilot.name} laughs, hits the recall clamp, and yanks ${away.map((x) => x.name).join(', ')} back aboard.`);
       g.fx({ t: 'laugh', id: pilot.id });
     }
-    // whatever's left in the crates gets stripped on the way out
-    for (const o of [...g.objs]) if (o.kind === 'crate') g.lootCrate(pilot || c, o);
+    // whatever's left in the crates gets stripped on the way out... unless we yanked people off mid-raid: then it
+    // stays over there, and without the weight the engines run hot for a while
+    const left = g.objs.filter((o) => o.kind === 'crate' || (o.kind === 'chest' && o.owner === 'them' && o.items?.length)).length;
+    if (away.length) { if (left) { g.ship.yankBoost = 60; g.log('ship', `💨 We left ${left} crate${left > 1 ? 's' : ''} of loot behind. Lighter ship: the engines run 50% hotter for a minute.`); g.fx({ t: 'text', x: (pilot || c).x, y: (pilot || c).y - 30, text: '💨 ENGINES +50%', color: '#ffe060' }); } }
+    else for (const o of [...g.objs]) if (o.kind === 'crate') g.lootCrate(pilot || c, o);
     if (g.resume) { const d = g.resume; g.resume = null; g.cleanupEnemy(); g.afterFightRecruit(); g.descent = d; g.setPhase('descent'); g.fx({ t: 'dig' }); return; }
     g.nextLevel();
   },
@@ -3216,6 +3310,13 @@ const COMMANDS2 = {
   },
   research(g, c, cmd, s) {
     if (s.researching) return;
+    if (cmd.lab) {   // the ship itself: hull, bubbles, doors, cameras (levels)
+      const L = SHIP_LAB.find((x) => x.id === cmd.lab); if (!L) return;
+      const lvl = s.lab?.[L.id] || 0; if (lvl >= L.max) return;
+      const cost = labCost(L, lvl); if (s.scrap < cost.scrap) return;
+      s.scrap -= cost.scrap; s.researching = { id: L.id, lab: true, time: cost.time, progress: 0 };
+      return;
+    }
     const r = RESEARCH.find((x) => x.id === cmd.id);
     if (!r || s.research.has(r.id) || s.scrap < r.scrap) return;
     s.scrap -= r.scrap;
@@ -3229,22 +3330,64 @@ const COMMANDS2 = {
   },
   plant(g, c, cmd, s) {
     const p = s.farm.plots[cmd.plot]; if (!p || p.stage !== 0 || s.farm.dirt <= 0) return;
-    s.farm.dirt--; p.stage = 1; p.t = 0;
+    const ok = seedsFor(gearLevel(c, 'seeds')).map((x) => x.id);
+    const pick = ok.includes(cmd.plant) ? cmd.plant : c.cls === 'farmer' && ok.includes(c.seed) ? c.seed : g.rng.pick(ok);
+    s.farm.dirt--; p.stage = 1; p.t = 0; p.plant = pick;
+    g.fx({ t: 'text', x: c.x, y: c.y - 20, text: `${plantOf(pick).icon} planted`, color: '#c8b040' });
     gainXp(g, c, 2);
   },
   harvest(g, c, cmd, s) {
     const p = s.farm.plots[cmd.plot]; if (!p || p.stage < 3) return;
     p.stage = 0; p.t = 0;
     const P = sec(c, 'pumpkin');
-    const n = 1 + (g.rng.chance(0.3) ? 1 : 0) + P;
-    s.food.crops = (s.food.crops || 0) + n;
+    const farmer = g.crew.find((x) => x.cls === 'farmer');
+    const crop = rollCrop(g, p.plant || 'corn', gearLevel(farmer, 'seeds'), P);
+    const n = crop.n; p.plant = null;
+    // a farmer player keeps what they grow (sell it, give it to the chef, send it to someone); otherwise it goes in the pantry
+    if (farmer?.human) addCrops(farmer, crop); else s.food.crops = (s.food.crops || 0) + n;
     if (P) { for (const o of g.crew) if (o.alive) o.hp = Math.min(o.maxHp, o.hp + 15 * P); g.fx({ t: 'text', x: c.x, y: c.y - 34, text: '🎃 GIANT PUMPKIN!', color: '#f09020' }); }
-    c.wallet += 4 * n;
+    c.wallet += 4 * n; tally(c, 'crops', n);
     gainXp(g, c, 6);
-    g.fx({ t: 'text', x: c.x, y: c.y - 20, text: `+${n} crop`, color: '#c8b040' });
+    g.fx({ t: 'text', x: c.x, y: c.y - 20, text: `+${cropName(crop)}`, color: crop.r >= 5 ? '#ffd84a' : '#c8b040' });
+  },
+  /** The farmer's own crops: pick a seed, sell (Farmers' Market, in port), give to the chef, send to someone's chest. */
+  pickSeed(g, c, cmd) { if (c.cls === 'farmer' && seedsFor(gearLevel(c, 'seeds')).some((x) => x.id === cmd.plant)) c.seed = cmd.plant; },
+  sellCrop(g, c, cmd) {
+    if (c.cls !== 'farmer' || g.phase !== 'port') return;
+    const bag = c.cropBag || []; const list = cmd.all ? bag.splice(0) : bag.splice(cmd.i | 0, 1);
+    const money = list.reduce((a, cr) => a + cropPrice(g, cr) * cr.n, 0); if (!money) return;
+    c.wallet += money; gainXp(g, c, list.length * 2);
+    g.log('loot', `🧺 ${c.name} sold ${list.map(cropName).join(', ')} at the Farmers' Market for ${money}.`);
+  },
+  donateCrops(g, c, cmd, s) {
+    if (c.cls !== 'farmer') return;
+    const bag = c.cropBag || []; const list = cmd.all ? bag.splice(0) : bag.splice(cmd.i | 0, 1);
+    const n = list.reduce((a, cr) => a + cr.n, 0); if (!n) return;
+    s.food.crops = (s.food.crops || 0) + n; gainXp(g, c, n);
+    const chef = g.crew.find((x) => x.cls === 'chef');
+    g.log('ship', `🥕 ${c.name} gave ${n} crops to the galley.${chef ? ` ${chef.name} is delighted.` : ''}`);
+  },
+  sendCrops(g, c, cmd) {
+    if (c.cls !== 'farmer') return;
+    const to = g.crew.find((x) => x.id === cmd.to); const bag = c.cropBag || []; const cr = bag[cmd.i | 0];
+    if (!to || !cr) return;
+    const chest = g.objs.find((o) => o.kind === 'chest' && o.locker === to.id);
+    const items = chest ? chestItems(g, chest) : null;
+    const it = cropItem(cr);
+    if (items && items.length < CHEST_MAX) items.push(it); else if (!giveItem(g, to, it)) return;
+    bag.splice(cmd.i | 0, 1);
+    g.log('ship', `📦 ${c.name} sent ${cropName(cr)} to ${to.player || to.name}${chest ? "'s chest" : ''}.`);
+  },
+  /** A box of crops from the farmer: eat them (they heal), or give them to the galley. */
+  useCrop(g, c, cmd, s) {
+    const i = (c.inv || []).findIndex((x) => x.id === cmd.item && x.kind === 'crop'); if (i < 0) return;
+    const [it] = c.inv.splice(i, 1);
+    if (cmd.how === 'eat') { const h = it.n * 8 * (1 + 0.2 * it.r); c.hp = Math.min(c.maxHp, c.hp + h); g.fx({ t: 'text', x: c.x, y: c.y - 24, text: `+${Math.round(h)} HP 😋`, color: '#7cc46a' }); }
+    else { s.food.crops = (s.food.crops || 0) + it.n; g.fx({ t: 'text', x: c.x, y: c.y - 24, text: `+${it.n} crops to the galley`, color: '#c8b040' }); }
   },
   sellCrops(g, c, cmd, s) {
     // to the chef (ship pantry) for money, or at a port
+    if (c.cls === 'farmer' && c.cropBag?.length) return COMMANDS2.sellCrop(g, c, { all: true });
     const n = s.food.crops || 0; if (!n || g.phase !== 'port') return;
     s.food.crops = 0; c.wallet += n * (8 + g.tier * 2);
   },

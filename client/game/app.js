@@ -16,6 +16,7 @@ import { tutorialSteps } from '../shared/sim/tutorial.js';
 import { roomCenter } from '../shared/sim/grid.js';
 import { drawCrew } from './sprites.js';
 import { speak, warmVoice, hasVoice } from './voice.js';
+import { gearLevel } from '../shared/sim/gear.js';
 import { vanity } from './vanity-store.js';
 import { lookFor } from '../shared/vanity.js';
 
@@ -183,7 +184,9 @@ function soloSession(g) {
 
 function onlineSession(net, playerId) {
   let g = null, grid = null, seats = {};
-  const kept = new Map();             // last copy of each part of the state (server only resends what changed)
+  const kept = new Map();
+  let lastN = null;                   // the last frame's number (each one builds on the one before)
+  let waiting = false, waitAt = 0;    // waiting for a full frame after missing one             // last copy of each part of the state (server only resends what changed)
   let fxq = [];
   let recvAt = 0, gap = 100;          // ms between the last two frames (for smoothing)
   // Interpolation buffer: the last few snapshots, stamped with the server's game clock. Everything
@@ -238,7 +241,14 @@ function onlineSession(net, playerId) {
       if (msg.grid) grid = decodeGrid(msg.grid);
       else if (grid) applyGridDiff(grid, msg);
       if (!grid) return;
+      // frames build on the last one: a gap (or a piece we never got) means asking for a full one
+      const askFull = () => { if (performance.now() - waitAt > 1500) { waitAt = performance.now(); net.send({ t: 'resync' }); } waiting = true; };
+      if (!msg.join && msg.n != null && lastN != null && msg.n !== lastN + 1) { askFull(); lastN = null; return; }
+      if (waiting && !msg.join) { askFull(); return; }
+      if (msg.join) { waiting = false; waitAt = 0; }
+      lastN = msg.n ?? null;
       const next = decodeState(unpackState(msg.s, msg.keep, kept), grid);
+      if (kept.stale) { kept.stale = false; askFull(); }
       seats = msg.seats || seats;
       const now = performance.now();
       if (g && !msg.join) gap = Math.max(40, Math.min(250, gap * 0.8 + (now - recvAt) * 0.2));
@@ -427,6 +437,8 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
       if (k === 'KeyE' && view.pilot) { session.cmd({ t: 'helm', on: false }); return; }
       if (k === 'KeyE' && ui.kind() === 'panel') { ui.closeModal(); return; }
       if (['KeyQ', 'KeyF', 'KeyR', 'KeyG', 'Space'].includes(k) && blocking()) { menuClank(); return; }
+      if (k === 'KeyG' && me.cls === 'mrclean' && gearLevel(me, 'kart') && me.alive) { if (me.kart) session.cmd({ t: 'kart', room: null }); else if (ui.kind() === 'kart') ui.closeModal(); else if (!ui.isOpen() || ui.kind() === 'panel') ui.openModal('kart'); return; }
+      if (k === 'KeyI') { if (ui.kind() === 'inventory') ui.closeModal(); else if (!ui.isOpen() || ui.kind() === 'panel') ui.openModal('inventory'); return; }
       if (k === 'KeyK' && me.cls === 'trainer') { if (ui.kind() === 'catalog') ui.closeModal(); else if (!ui.isOpen() || ui.kind() === 'panel') ui.openModal('catalog'); return; }
       if (['KeyQ', 'KeyF', 'KeyE', 'KeyR', 'KeyG', 'KeyX', 'KeyB', 'Space'].includes(k)) pressed[{ KeyQ: 'q', KeyF: 'f', KeyE: 'e', KeyR: 'r', KeyG: 'g', KeyX: 'x', KeyB: 'b', Space: 'space' }[k]] = true;
     }
@@ -625,6 +637,13 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
       case 'crunch': sfx.crunch(); break;
       case 'stomp': sfx.stomp(); break;
       case 'burrow': sfx.burrow(); break;
+      case 'teleport': sfx.nova?.(); break;
+      case 'itemget': if (e.mythic || e.kind === 'part' || (e.r || 0) >= 5) sfx.secret?.(); else if (e.crew === me.id) sfx.candy?.(); break;
+      case 'mythic': sfx.fanfare?.(); setTimeout(() => sfx.hallelujah?.(), 700); break;
+      case 'lootrun': sfx.alarm?.(); break;
+      case 'blastoff': sfx.nuke?.(); break;
+      case 'kart': sfx.dash?.(); break;
+      case 'squeak': if (Math.hypot(e.x - me.x, e.y - me.y) < 380) sfx.squeak(); break;
       case 'dirtfall': sfx.trickle(); if (e.first) sfx.burrow(); break;
       case 'grind': sfx.grind(e.k || 0); break;
       case 'thump': sfx.thump(e.k || 0); break;

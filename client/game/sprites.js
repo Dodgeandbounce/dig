@@ -544,38 +544,75 @@ function drawArm(ctx, m, r, t) {
   ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y, r * 0.18, 0, 7); ctx.fill();
 }
 /**
- * A ship's reactor core, seen from above: a big armoured drum (about half a room) round a glowing core.
- * Sealed (their hull still up): shutters closed, a steady green. Exposed: shutters open, red warning
- * light sweeping round, the core throbbing.
+ * A ship's power core: something enormous that means POWER (a giant crystal, a nuclear pile, a column of
+ * tar, reactive slime, a box of pure light, a golden ark). About half a room wide and far taller than the
+ * ship: it comes up through a hole in the floor and out through the ceiling. Wires run from it to every
+ * room (drawn by the renderer). When the ship is destroyed it overloads: flashing, shaking, the countdown.
  */
 function drawReactor(ctx, m, r, t) {
-  const R = r * 1.6, open = !m.invuln, pulse = 0.5 + 0.5 * Math.sin(t * (open ? 9 : 2.5) + m.id);
-  // glow on the floor
-  const gl = ctx.createRadialGradient(0, 0, R * 0.3, 0, 0, R * 1.9);
-  gl.addColorStop(0, open ? `rgba(255,90,60,${0.35 + 0.25 * pulse})` : `rgba(80,255,150,${0.25 + 0.1 * pulse})`); gl.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = gl; ctx.beginPath(); ctx.arc(0, 0, R * 1.9, 0, 7); ctx.fill();
-  // the drum: heavy plating in eight segments, bolted
-  ctx.fillStyle = '#4a4e56'; ctx.beginPath(); ctx.arc(0, 0, R, 0, 7); ctx.fill();
-  ctx.strokeStyle = '#2a2c32'; ctx.lineWidth = 3; ctx.stroke();
-  for (let k = 0; k < 8; k++) { const a = k / 8 * Math.PI * 2; ctx.strokeStyle = '#33363c'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(Math.cos(a) * R * 0.55, Math.sin(a) * R * 0.55); ctx.lineTo(Math.cos(a) * R, Math.sin(a) * R); ctx.stroke();
-    ctx.fillStyle = '#8a8e96'; ctx.beginPath(); ctx.arc(Math.cos(a + 0.39) * R * 0.85, Math.sin(a + 0.39) * R * 0.85, 2.2, 0, 7); ctx.fill(); }
-  // hazard stripes round the rim
-  ctx.save(); ctx.beginPath(); ctx.arc(0, 0, R * 0.98, 0, 7); ctx.arc(0, 0, R * 0.88, 0, 7, true); ctx.clip();
-  for (let k = 0; k < 24; k++) { const a = k / 24 * Math.PI * 2; ctx.fillStyle = k % 2 ? '#1a1a1a' : '#e8c030'; ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, R, a, a + Math.PI / 24 + 0.01); ctx.fill(); }
-  ctx.restore();
-  // the core
-  const cr = R * 0.5;
-  const cg = ctx.createRadialGradient(0, 0, 2, 0, 0, cr);
-  if (open) { cg.addColorStop(0, '#fffbe0'); cg.addColorStop(0.4, `rgba(255,${120 + 80 * pulse},60,1)`); cg.addColorStop(1, '#601010'); }
-  else { cg.addColorStop(0, '#e0fff0'); cg.addColorStop(0.45, '#40ff90'); cg.addColorStop(1, '#0a4020'); }
-  ctx.fillStyle = cg; ctx.beginPath(); ctx.arc(0, 0, cr * (open ? 0.9 + 0.12 * pulse : 1), 0, 7); ctx.fill();
-  // shutters (closed while their hull holds)
-  if (!open) { ctx.fillStyle = 'rgba(70,80,95,.88)'; for (let k = 0; k < 4; k++) { ctx.save(); ctx.rotate(k * Math.PI / 2 + t * 0.2); ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, cr * 1.05, 0.08, Math.PI / 2 - 0.08); ctx.fill(); ctx.restore(); } }
-  else { // the red warning light sweeping round
-    ctx.save(); ctx.rotate(t * 5); const wl = ctx.createLinearGradient(0, 0, R * 1.6, 0); wl.addColorStop(0, 'rgba(255,40,30,.55)'); wl.addColorStop(1, 'rgba(255,40,30,0)');
-    ctx.fillStyle = wl; ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, R * 1.6, -0.25, 0.25); ctx.fill(); ctx.restore();
+  const W = m.coreW || r * 2.4, H = m.coreH || r * 5, kind = m.coreKind || 'nuke';
+  const hot = !!m.overload, pulse = 0.5 + 0.5 * Math.sin(t * (hot ? 12 : 2.5) + m.id);
+  if (hot) ctx.translate((Math.random() - 0.5) * 3, (Math.random() - 0.5) * 3);
+  // the holes it comes through: torn floor at the bottom, torn ceiling at the top
+  for (const y of [H / 2, -H / 2]) {
+    ctx.fillStyle = '#07050a'; ctx.beginPath();
+    for (let k = 0; k <= 14; k++) { const a = k / 14 * Math.PI * 2, j = 1 + 0.18 * Math.sin(k * 3.7 + m.id); ctx.lineTo(Math.cos(a) * W * 0.62 * j, y + Math.sin(a) * W * 0.22 * j); }
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#6a6e78'; ctx.lineWidth = 2; ctx.stroke();
   }
-  ctx.fillStyle = '#ffffff'; ctx.font = `bold ${Math.round(R * 0.32)}px system-ui`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('☢', 0, 0);
+  // a glow all round it
+  const glowCol = { crystal: '170,120,255', nuke: '80,255,150', tar: '255,140,40', slime: '120,255,80', lightbox: '255,255,230', ark: '255,210,90' }[kind] || '80,255,150';
+  const col = hot ? `255,${Math.round(60 + 60 * pulse)},40` : glowCol;
+  const gl = ctx.createRadialGradient(0, 0, W * 0.2, 0, 0, Math.max(W, H) * 0.75);
+  gl.addColorStop(0, `rgba(${col},${0.35 + 0.25 * pulse})`); gl.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = gl; ctx.beginPath(); ctx.arc(0, 0, Math.max(W, H) * 0.75, 0, 7); ctx.fill();
+  const w = W / 2, h = H / 2;
+  switch (kind) {
+    case 'crystal': { // a huge faceted crystal spire
+      const g2 = ctx.createLinearGradient(-w, 0, w, 0); g2.addColorStop(0, '#3a1a7a'); g2.addColorStop(0.5, `rgba(${Math.round(210 + 40 * pulse)},180,255,1)`); g2.addColorStop(1, '#2a1060');
+      ctx.fillStyle = g2; ctx.beginPath(); ctx.moveTo(0, -h - W * 0.4); ctx.lineTo(w, -h + W * 0.2); ctx.lineTo(w * 0.8, h); ctx.lineTo(-w * 0.8, h); ctx.lineTo(-w, -h + W * 0.2); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,.5)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(0, -h - W * 0.4); ctx.lineTo(0, h); ctx.moveTo(-w, -h + W * 0.2); ctx.lineTo(0, -h + W * 0.6); ctx.lineTo(w, -h + W * 0.2); ctx.stroke();
+      break;
+    }
+    case 'tar': { // a column of black tar, cracked with burning orange
+      ctx.fillStyle = '#0c0a08'; ctx.beginPath(); ctx.moveTo(-w * 0.8, h); for (let y = h; y >= -h; y -= 8) ctx.lineTo(-w * 0.8 + Math.sin(y * 0.08 + t * 2) * 4, y); for (let y = -h; y <= h; y += 8) ctx.lineTo(w * 0.8 + Math.sin(y * 0.07 - t * 2) * 4, y); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = `rgba(255,${Math.round(120 + 60 * pulse)},30,.9)`; ctx.lineWidth = 2; for (let k = 0; k < 6; k++) { const y0 = -h + (k + 0.5) * H / 6; ctx.beginPath(); ctx.moveTo(-w * 0.6, y0); ctx.lineTo(-w * 0.1, y0 + 6); ctx.lineTo(w * 0.3, y0 - 4); ctx.lineTo(w * 0.6, y0 + 3); ctx.stroke(); }
+      for (let k = 0; k < 3; k++) { const by = h - ((t * 30 + k * 40) % H); ctx.fillStyle = '#1a1410'; ctx.beginPath(); ctx.arc(Math.sin(k * 2 + t) * w * 0.4, by, 5, 0, 7); ctx.fill(); }
+      break;
+    }
+    case 'slime': { // a tank of reactive slime, bubbling
+      ctx.fillStyle = 'rgba(40,60,50,.9)'; ctx.fillRect(-w, -h, W, H);
+      const g3 = ctx.createLinearGradient(0, -h, 0, h); g3.addColorStop(0, `rgba(160,255,90,${0.7 + 0.2 * pulse})`); g3.addColorStop(1, 'rgba(40,140,30,.9)');
+      ctx.fillStyle = g3; ctx.fillRect(-w * 0.85, -h * 0.9, W * 0.85, H * 0.95);
+      ctx.fillStyle = 'rgba(230,255,200,.7)'; for (let k = 0; k < 8; k++) { const by = h - ((t * 40 + k * 31) % (H * 0.9)); ctx.beginPath(); ctx.arc(-w * 0.6 + ((k * 37) % (W * 0.8)), by, 2 + (k % 3), 0, 7); ctx.fill(); }
+      ctx.strokeStyle = '#8a9098'; ctx.lineWidth = 4; ctx.strokeRect(-w, -h, W, H); for (const y of [-h * 0.5, 0, h * 0.5]) { ctx.beginPath(); ctx.moveTo(-w, y); ctx.lineTo(w, y); ctx.stroke(); }
+      break;
+    }
+    case 'lightbox': { // a plain box of pure light (don't look straight at it)
+      ctx.save(); ctx.rotate(t * 0.3); ctx.strokeStyle = `rgba(255,255,220,${0.25 + 0.2 * pulse})`; ctx.lineWidth = 3; for (let k = 0; k < 12; k++) { ctx.rotate(Math.PI / 6); ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, -Math.max(W, H) * 0.7); ctx.stroke(); } ctx.restore();
+      ctx.fillStyle = '#fffdf0'; ctx.fillRect(-w * 0.8, -h, W * 0.8, H); ctx.strokeStyle = '#c8c0a0'; ctx.lineWidth = 3; ctx.strokeRect(-w * 0.8, -h, W * 0.8, H);
+      break;
+    }
+    case 'ark': { // a towering golden ark, winged guardians on the lid, light spilling out of the seams
+      ctx.fillStyle = '#b8902a'; ctx.fillRect(-w, -h * 0.2, W, h * 1.2); ctx.fillStyle = '#e8c050'; ctx.fillRect(-w, -h * 0.28, W, h * 0.12);
+      ctx.strokeStyle = '#7a5a10'; ctx.lineWidth = 2; ctx.strokeRect(-w, -h * 0.2, W, h * 1.2);
+      ctx.fillStyle = '#e8c050'; for (const s of [-1, 1]) { ctx.beginPath(); ctx.moveTo(s * w * 0.1, -h * 0.3); ctx.quadraticCurveTo(s * w * 1.2, -h * 1.1, s * w * 0.2, -h); ctx.closePath(); ctx.fill(); }
+      ctx.fillStyle = `rgba(255,250,200,${0.5 + 0.4 * pulse})`; ctx.fillRect(-w, -h * 0.22, W, 3);
+      ctx.fillStyle = '#7a5a10'; ctx.fillRect(-w * 1.25, h * 0.2, W * 1.5, 5);   // the carrying poles
+      break;
+    }
+    default: { // nuke: a tall stack of armoured drums, glowing green windows, hazard stripes
+      for (let k = 0; k < 4; k++) {
+        const y0 = -h + k * H / 4;
+        ctx.fillStyle = k % 2 ? '#4a4e56' : '#3e4248'; ctx.fillRect(-w, y0, W, H / 4 - 2);
+        ctx.fillStyle = `rgba(80,255,150,${0.5 + 0.4 * pulse})`; ctx.fillRect(-w * 0.3, y0 + H / 16, W * 0.6, H / 12);
+        ctx.fillStyle = '#e8c030'; for (let x = -w; x < w - 6; x += 12) ctx.fillRect(x, y0 + H / 4 - 7, 6, 4);
+      }
+      ctx.strokeStyle = '#2a2c32'; ctx.lineWidth = 3; ctx.strokeRect(-w, -h, W, H);
+    }
+  }
+  if (hot) { ctx.fillStyle = `rgba(255,40,20,${0.25 * pulse})`; ctx.fillRect(-w * 1.1, -h, W * 1.1, H); }
+  ctx.fillStyle = '#ffffff'; ctx.font = `bold ${Math.round(W * 0.28)}px system-ui`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('☢', 0, 0);
 }
 /** The plasma generator (thieves' ships): a squat pylon, coils, and an orb of green-violet plasma crackling on top. */
 function drawPlasmaGen(ctx, m, r, t) {

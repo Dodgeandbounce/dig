@@ -14,12 +14,22 @@ export function speedFactor(g) {
   const s = g.ship;
   const engines = g.rooms.filter((r) => r.owner === 'us' && r.type === 'engine');
   let eng = 0;
-  engines.forEach((r, k) => { eng += (k === 0 ? 1 : 0.35) * (0.25 + 0.75 * r.sys.hp / r.sys.max); });
+  engines.forEach((r, k) => { eng += (k === 0 ? 1 : 0.35) * (0.25 + 0.75 * r.sys.hp / r.sys.max) * (1 + (r.boost || 0)); });
+  eng *= 1 + (s.yankBoost > 0 ? 0.5 : 0);   // (loot left behind on a ship we got yanked off: traded for speed)
   const p = s.power?.alloc?.engine ?? 1;
   let f = eng * (s.research.has('drillbits') ? 1.2 : 1) * [0.55, 1, 1.15, 1.3][Math.min(3, p)];
   const helm = g.rooms.find((r) => r.owner === 'us' && r.type === 'bridge');
   if (!helm || helm.sys.hp <= 0) f *= 0.4;
   return f;
+}
+
+/** Overcharged engines (the engineer's wrench) wear back down to normal, slowly. */
+export function engineTick(g, dt) {
+  for (const r of g.rooms) if (r.owner === 'us' && r.type === 'engine' && r.sys) {
+    if (r.boost > 0) r.boost = Math.max(0, r.boost - dt * 0.006);
+    if (r.sys.extra > 0) r.sys.extra = Math.max(0, r.sys.extra - dt * r.sys.max * 0.006);
+  }
+  if (g.ship.yankBoost > 0) g.ship.yankBoost -= dt;
 }
 
 export function descentTick(g, dt, pilotInput) {

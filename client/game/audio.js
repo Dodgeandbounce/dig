@@ -277,6 +277,8 @@ export const sfx = {
   crunch() { if (!throttle('crunch', 90)) return; for (let k = 0; k < 5; k++) nz({ f: 300 + R() * 2200, dur: 0.05, vol: 0.09, filter: 'bandpass', q: 2, delay: k * 0.03 }); tone({ f: 70, f2: 35, type: 'sine', dur: 0.2, vol: 0.2 }); },
   stomp() { if (!throttle('stomp', 400)) return; tone({ f: 48, f2: 25, type: 'sine', dur: 0.5, vol: 0.45 }); nz({ f: 400, f2: 60, dur: 0.5, vol: 0.15, filter: 'lowpass' }); },
   // something digging in: grit pattering out of the ceiling, teeth on the hull, knocking under the deck
+  // scrubbing: a soft rubbery squeak-squeak, high and short, a bit different each time (cute, not shrill)
+  squeak() { if (!throttle('squeak', 140)) return; const f = 1500 + R() * 500; tone({ f, f2: f * 1.35, type: 'sine', dur: 0.06, vol: 0.035, j: 0.04 }); tone({ f: f * 1.1, f2: f * 1.5, type: 'sine', dur: 0.05, vol: 0.03, delay: 0.08, j: 0.04 }); },
   trickle() { if (!throttle('trickle', 160)) return; for (let k = 0; k < 6; k++) nz({ f: 2500 + R() * 3500, dur: 0.02, vol: 0.03, filter: 'bandpass', q: 3, delay: k * 0.05 + R() * 0.03 }); nz({ f: 900, f2: 500, dur: 0.35, vol: 0.04, filter: 'lowpass' }); },
   grind(k = 0) { if (!throttle('grind', 180)) return; metal(140 + R() * 60, 0.4, 0.1 + 0.06 * k); nz({ f: 900 + R() * 400, f2: 2600, dur: 0.32, vol: 0.12 + 0.08 * k, filter: 'bandpass', q: 5 }); tone({ f: 62, f2: 74, type: 'sawtooth', dur: 0.32, vol: 0.08 + 0.05 * k, filter: 'lowpass' }); },
   thump(k = 0) { if (!throttle('thump', 200)) return; tone({ f: 58, f2: 30, type: 'sine', dur: 0.3, vol: 0.32 + 0.15 * k }); nz({ f: 500, f2: 90, dur: 0.25, vol: 0.1, filter: 'lowpass' }); metal(110, 0.25, 0.04); },
@@ -495,7 +497,7 @@ export const sfx = {
   dash() { if (!throttle('dash', 60)) return; nz({ f: 900, f2: 200, dur: 0.2, vol: 0.08, filter: 'lowpass' }); nz({ f: 600, f2: 2000, dur: 0.12, vol: 0.04, filter: 'bandpass', q: 1.5 }); },
   caw() { if (!throttle('caw', 200)) return; for (const d of [0, 0.16]) { tone({ f: 950, f2: 620, type: 'sawtooth', dur: 0.12, vol: 0.04, delay: d }); nz({ f: 1300, f2: 900, dur: 0.11, vol: 0.04, filter: 'bandpass', q: 4, delay: d }); } },
   stab() { nz({ f: 6000, f2: 3000, dur: 0.09, vol: 0.12, filter: 'highpass' }); tone({ f: 140, f2: 60, type: 'sine', dur: 0.1, vol: 0.18, delay: 0.04 }); },
-  xp() { if (throttle('xp', 400)) { const was = place; place = null; tone({ f: 1320, type: 'sine', dur: 0.12, vol: 0.025, j: 0 }); tone({ f: 1760, type: 'sine', dur: 0.16, vol: 0.02, delay: 0.06, j: 0 }); place = was; } },
+  xp() { if (throttle('xp', 400)) { const was = place; place = null; tone({ f: 1320, type: 'sine', dur: 0.12, vol: 0.04, j: 0 }); tone({ f: 1760, type: 'sine', dur: 0.16, vol: 0.035, delay: 0.06, j: 0 }); tone({ f: 2640, type: 'sine', dur: 0.2, vol: 0.02, delay: 0.12, j: 0 }); place = was; } },
   eat() { if (throttle('eat', 300)) for (let k = 0; k < 3; k++) nz({ f: 1200, f2: 500, dur: 0.05, vol: 0.06, filter: 'bandpass', q: 1.5, delay: k * 0.11 }); },
   gunfound() { metal(330, 0.5, 0.06); metal(440, 0.5, 0.05); },
   bang() { if (throttle('bang', 70)) { tone({ f: 110, f2: 60, type: 'sine', dur: 0.12, vol: 0.16 }); nz({ f: 1500, f2: 300, dur: 0.1, vol: 0.08, filter: 'lowpass' }); metal(240, 0.25, 0.03); } },

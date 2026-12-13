@@ -1,6 +1,6 @@
 # Do I Go? — every spoken line
 
-1053 spoken lines across 29 voices, plus 39 optional narration lines from Joe's notes.
+1055 spoken lines across 29 voices, plus 39 optional narration lines from Joe's notes.
 
 **How to record:** name each recording after its id, e.g. `pilot.fight.03.ogg` (ogg, mp3 or wav). One line per file. Leave a little silence at each end.
 Placeholders in `{braces}` are filled in by the game: `{name}` is a crew member's name, `{monster}` a monster's name, `{count}` a number. Record those lines with a short pause where the word goes (or skip them; the game can show text without a voice).
@@ -13,7 +13,7 @@ Placeholders in `{braces}` are filled in by the game: `{name}` is a crew member'
 - [Reeser the Urchid](#urchid) · 428 lines
 - [Keen the Guard](#guard) · 32 lines
 - [Preeda the Chef](#chef) · 45 lines
-- [Buffy the MrClean](#mrclean) · 35 lines
+- [Buffy the MrClean](#mrclean) · 36 lines
 - [Bree the Missile Technician](#missiletech) · 31 lines
 - [Sargent Stin the Commando](#commando) · 35 lines
 - [Dood the Farmer](#farmer) · 36 lines
@@ -25,7 +25,7 @@ Placeholders in `{braces}` are filled in by the game: `{name}` is a crew member'
 - [Bendin the Vaelift](#vaelift) · 30 lines
 - [013 the Agent](#agent) · 34 lines
 - [Slots the Slot Machine](#slots) · 32 lines
-- [Enemy boarders](#boarder) · 27 lines
+- [Enemy boarders](#boarder) · 28 lines
 - [Pirates](#thiefpirate) · 4 lines
 - [Thieves](#thiefthief) · 3 lines
 - [Robbers](#thiefrobber) · 3 lines
@@ -951,6 +951,10 @@ _{name} is the target's name._
 - `mrclean.deepclean.01` Spotless! ({count} messes)
 - `mrclean.deepclean.02` Already spotless.
 
+### Hops on the Speeeeedy Cleaning Kart
+
+- `mrclean.kart.01` Speeeeedy!
+
 
 ## Bree the Missile Technician
 <a id="missiletech"></a>
@@ -1700,6 +1704,10 @@ _{name} is the target's name._
 - `boarder.urchid.06` Somebody throw the urchid out the airlock. Oh wait, it can't even be bothered to die.
 - `boarder.urchid.07` I've boarded a hundred ships and never seen anything contribute LESS.
 
+### An agent's mark, hit by anyone but the agent
+
+- `boarder.mark.01` Only an agent can kill me! Hahaha!
+
 ### Wandering into the Urchid's lounge once it has the Golden Throne
 
 - `boarder.insulted.01` How DARE you!
@@ -1857,7 +1865,7 @@ _{name} is the target's name._
 
 ### At the -4444km birthday party
 
-- `partyguest.birthday.01` HAPPY BIRTHDAY, COMMANDERSTITCH!
+- `partyguest.birthday.01` HAPPY BIRTHDAY, {name}!
 - `partyguest.birthday.02` Make a wish! Then make another one!
 - `partyguest.birthday.03` Who wants the piece with the most frosting?
 - `partyguest.birthday.04` Speech! Speech! SPEECH!

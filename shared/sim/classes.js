@@ -5,11 +5,13 @@ import {
   moveActor, melee, fireBullet, spawnProj, explode, damage, stat, addBuff, healActor, roomAt,
   hostiles, popBubble, airAt, addMess, dropPickup, damageSystem, hitTile, tileOwner, extinguish, gainXp, unstick, collides, downCrew,
 } from './combat.js';
-import { clamp, norm, dist, dist2, angTo, uid, readTime } from './util.js';
+import { clamp, norm, dist, dist2, angTo, uid, readTime, tally } from './util.js';
 import { secretTick, secretShot, freeCoin, extraBullets, sec, botSecrets, jackpotRain } from './secrets.js';
 import { toggleHose, dropHose, hoseTick } from './water.js';
 import { CUBES, spawnMonster, monRec } from './monsters.js';
 import { helpingAs, patchLeak } from './hazards.js';
+import { gearLevel } from './gear.js';
+import { plotNear, plantOf, seedsFor } from './farm.js';
 import { URCHID_CLASS_LINES } from './urchid-lines.js';
 import { PARTY_FOODS, eatPartyFood } from './party.js';
 
@@ -86,12 +88,20 @@ const STAFF_W = {
   shotgun: { ...WEAPONS.shotgun, pellets: 6 },
 };
 export const MINE_TYPES = ['proximity', 'timed', 'remote', 'c4'];
+/** The farmer's shotgun upgrades (port gear): Double Barrel, Rock Salt, Corn Cannon, The Combine. */
+const FARM_GUNS = [null,
+  { ...WEAPONS.shotgun, pellets: 10 },
+  { ...WEAPONS.shotgun, pellets: 10, stun: 0.35 },
+  { ...WEAPONS.shotgun, pellets: 10, stun: 0.35, range: 360, dmg: 9, speed: 640 },
+  { ...WEAPONS.shotgun, pellets: 12, stun: 0.45, range: 380, dmg: 10, speed: 680, rate: 0.5 },
+];
 const JARS = ['poison', 'acid', 'explosive', 'buff'];
 
 export function weaponOf(c) {
   if (c.lightning > 0) return LIGHTNING;   // white candy: a lightning chain gun until it runs dry
   if (c.makeshift?.ammo > 0 && !c.makeshift.away) return MAKESHIFT;   // (X puts it away and back)
   if (c.cls === 'vaelift') return STAFF_W[c.form || 'staff'];
+  if (c.cls === 'farmer' && gearLevel(c, 'shotgun')) return FARM_GUNS[Math.min(4, gearLevel(c, 'shotgun'))];
   return WEAPONS[CLASSES[c.cls].weapon];
 }
 
@@ -107,12 +117,13 @@ export function crewSpeed(g, c, inp) {
   if (c.cls === 'farmer' && c.carrying) sp *= 1 - 0.06 * c.carrying;
   if (c.phased) sp *= 1.6;   // the empty dimension has no friction
   if (c.swimming) sp *= 0.6;  // (paddling about in the island's shallows)
+  if (c.kart) sp *= 2.8;      // (the Speeeeedy Cleaning Kart)
   return sp;
 }
 
 /** Can this crew member walk freely right now (not dashing, stunned, riding a bubble, down or at the helm)? */
 export function walksFreely(g, c) {
-  return c.alive && !(c.stunT > 0) && !(c.dashT > 0) && !c.riding && !(c.atHelm && g.phase === 'descent');
+  return c.alive && !(c.stunT > 0) && !(c.dashT > 0) && !c.riding && !c.kart && !(c.atHelm && g.phase === 'descent');
 }
 
 export function crewTick(g, c, inp, dt) {
@@ -123,6 +134,8 @@ export function crewTick(g, c, inp, dt) {
   if (c.spraying > 0) c.spraying -= dt;
   if (c.hurtT > 0) c.hurtT -= dt;
   if (c.sayT > 0) c.sayT -= dt;
+  if (c.drillSpin > 0) c.drillSpin -= dt;
+  if (c.scrubT > 0) { c.scrubT -= dt; if (c.scrubT <= 0) { c.scrubT = 0; c.scrubAt = null; } }
 
   // regen buffs, poison
   const regen = stat(c, 'regen');
@@ -145,7 +158,7 @@ export function crewTick(g, c, inp, dt) {
   const shiftDown = !!inp.shift && !c.shiftHeld;
   c.shiftHeld = !!inp.shift;
   if (c.atHelm && g.phase !== 'descent') c.atHelm = false;   // (the helm only holds you while we're digging)
-  if (shiftDown && !(c.dashT > 0) && !c.riding && !c.atHelm && (c.stam ?? 100) >= DASH_COST && c.cls !== 'urchid') {
+  if (shiftDown && !(c.dashT > 0) && !c.riding && !c.atHelm && (c.stam ?? 100) >= DASH_COST) {
     const n = norm(inp.mx || 0, inp.my || 0);
     const a = n.l ? Math.atan2(n.y, n.x) : c.facing;
     const melee = MELEE_CLASSES.has(c.cls);
@@ -362,7 +375,7 @@ export function roast(g, c, t) {
   for (let k = 0; k < 8 && recent.includes(s); k++) s = g.rng.pick(pool);
   recent.push(s); if (recent.length > 12) recent.shift();
   say(g, c, s.replaceAll('{name}', t.name), t);
-  g.stats.insults++;
+  g.stats.insults++; tally(c, 'insults');
   g.fx({ t: 'insult', x: c.x, y: c.y, crew: c.id });
 }
 export function say(g, c, text, to) {
@@ -378,6 +391,18 @@ function dashHits(g, c) {
     const kind = c.dashKind || 'melee';
     damage(g, m, c.dashDmg, { owner: c, kind });
     if (kind === 'crush') m.stunT = 1;
+    // the dog's Drill Maul: straight on to the next one
+    if (kind === 'bite' && c.mauls > 0) {
+      let next = null, bd = 220 * 220;
+      for (const o of g.mobs) if (o.alive && o.team === 'enemy' && !c.dashHit.has(o.id)) { const d = (o.x - c.x) ** 2 + (o.y - c.y) ** 2; if (d < bd && g.grid.los(c.x, c.y, o.x, o.y, g.doors)) { bd = d; next = o; } }
+      if (next) {
+        c.mauls--; c.facing = Math.atan2(next.y - c.y, next.x - c.x);
+        const L = Math.sqrt(bd) + 10, time = Math.max(0.08, L / 900);
+        c.dashT = time; c.dashV = { x: Math.cos(c.facing) * L / time, y: Math.sin(c.facing) * L / time }; c.drillSpin = 0.4;
+        g.fx({ t: 'dash', x: c.x, y: c.y, a: c.facing, crew: c.id, big: true }); g.fx({ t: 'text', x: m.x, y: m.y - 22, text: 'MAUL!', color: '#f0a030' });
+        break;
+      }
+    }
   }
 }
 
@@ -427,7 +452,7 @@ const ABILITY_FNS = {
     const before = c.repairs || 0;
     wrenchRepair(g, c, amt);
     g.fx({ t: 'swing', x: c.x, y: c.y, a: c.facing, r: w.range, cls: c.cls });
-    if ((c.repairs || 0) === before) {
+    if ((c.repairs || 0) === before && c.overAt !== g.time) {
       // nothing to fix here: it's still a wrench
       if (!melee(g, c, w, c.facing, 'crew', { mul: 0.6 })) hitThingsInFront(g, c, w.dmg * 0.6);
     }
@@ -443,7 +468,7 @@ const ABILITY_FNS = {
     const target = nearestCrew(g, c);
     if (target && URCHID_CLASS_LINES[target.cls] && g.rng.chance(0.6)) { roast(g, c, target); gainXp(g, c, 2); return; }
     say(g, c, pickInsult(g, c, true), target);
-    g.stats.insults++;
+    g.stats.insults++; tally(c, 'insults');
     gainXp(g, c, 2);   // (insulting people is the urchid's whole career)
   },
   ghost(g, c) {
@@ -509,7 +534,7 @@ const ABILITY_FNS = {
   scarecrow(g, c) {
     const lvl = c.upgrades[2];
     const mine = g.objs.filter((o) => o.kind === 'scarecrow' && o.owner === c.id);
-    if (mine.length >= 1 + Math.floor(lvl / 3)) g.objs.splice(g.objs.indexOf(mine[0]), 1);
+    if (mine.length >= 1 + Math.floor(lvl / 3) + gearLevel(c, 'scarecrows')) g.objs.splice(g.objs.indexOf(mine[0]), 1);
     const p = inFront(c, 26);
     const hp = 80 + 25 * lvl;
     g.objs.push({ id: uid(), kind: 'scarecrow', owner: c.id, x: p.x, y: p.y, hp, maxHp: hp, atkT: 0.5, lvl, a: c.facing });
@@ -522,7 +547,7 @@ const ABILITY_FNS = {
     if (!r || r.type !== 'lab') { g.fx({ t: 'text', x: c.x, y: c.y - 20, text: 'route power from the lab', color: '#ccc' }); return false; }
     g.panel(c, 'lab', r);
   },
-  pounce(g, c) { startDash(g, c, 130, 0.18, 26 * (1 + 0.2 * c.upgrades[0]), 'bite'); say(g, c, g.rng.pick(DOG_BARKS)); },
+  pounce(g, c) { startDash(g, c, 130, 0.18, 26 * (1 + 0.2 * c.upgrades[0]), 'bite'); c.mauls = 3 + c.upgrades[0]; c.drillSpin = 0.5; say(g, c, g.rng.pick(DOG_BARKS)); },
   howl(g, c) {
     for (const m of g.mobs) if (m.alive && m.team === 'enemy' && dist(m, c) < 240 && !m.boss) m.fearT = 3;
     say(g, c, 'AWOOOOOO');
@@ -805,6 +830,17 @@ export function interactTarget(g, c) {
     const s = g.ship;
     return { kind: 'hose', obj: room, label: `Grab the fire hose (💧 ${Math.round(s.water || 0)})` };
   }
+  {
+    const q = g.ship?.farm && plotNear(g, c);
+    if (q) {
+      const p = q.p, farmer = c.cls === 'farmer';
+      if (p.stage >= 3) return { kind: 'plot', obj: q, label: `Harvest the ${plantOf(p.plant).name.toLowerCase()}` };
+      if (p.stage === 0 && farmer) return { kind: 'plot', obj: q, label: g.ship.farm.dirt > 0 ? `Plant ${plantOf(c.seed).name.toLowerCase()} (seed: pick at the farm console)` : 'No dirt to plant in: scoop some up' };
+      if (p.stage > 0 && !p.wet) return { kind: 'plot', obj: q, label: 'Water it (or spray it with the fire hose)' };
+    }
+  }
+  for (const o of g.objs) if (o.kind === 'chest' && dist(o, c) < 34 && c.human) return { kind: 'chest', obj: o, label: o.locker != null ? (o.locker === c.id ? 'Open your chest' : `${o.who || 'Someone'}'s chest (locked)`) : o.owner === 'them' ? 'Open their chest' : 'Open the vault chest' };
+  for (const o of g.objs) if (o.kind === 'telepad' && dist(o, c) < 30) return { kind: 'telepad', obj: o, label: 'Teleport pad: pick where to go' };
   if (c.cls === 'chameleon') {
     for (const o of g.objs) if (o.kind === 'vent' && !o.broken && dist(o, c) < 30) return { kind: 'vent', obj: o, label: 'Crawl into the vent (pick where to come out)' };
     // or point at one (with the mouse) that's not too far
@@ -892,6 +928,21 @@ function interactPress(g, c) {
     case 'crate': g.lootCrate(c, it.obj); break;
     case 'flag': g.takeFlag(c, it.obj); break;
     case 'partyfood': eatPartyFood(g, c, it.obj); break;
+    case 'plot': {
+      const q = it.obj, p = q.p;
+      if (p.stage >= 3) g.command(c, { t: 'harvest', plot: q.k });
+      else if (p.stage === 0) g.command(c, { t: 'plant', plot: q.k, plant: c.seed });
+      else g.command(c, { t: 'water', plot: q.k });
+      break;
+    }
+    case 'chest':
+      if (it.obj.locker != null && it.obj.locker !== c.id) { g.fx({ t: 'text', x: c.x, y: c.y - 20, text: 'not yours', color: '#ccc' }); break; }
+      g.fx({ t: 'panel', crew: c.id, panel: 'chest', room: null, vent: it.obj.id });
+      break;
+    case 'telepad':
+      if (c.human) g.fx({ t: 'panel', crew: c.id, panel: 'telepads', room: null, vent: it.obj.id });
+      else { const pads = g.objs.filter((o) => o.kind === 'telepad' && o !== it.obj); if (pads.length) g.command(c, { t: 'teleport', from: it.obj.id, to: g.rng.pick(pads).id }); }
+      break;
     case 'vent':
       // players get the vent map and choose; bots just pop out somewhere
       if (c.human) g.fx({ t: 'panel', crew: c.id, panel: 'vents', room: null, vent: it.obj.id });
@@ -965,8 +1016,12 @@ function interactHold(g, c, dt) {
 function sweep(g, c, dt) {
   const janitor = c.cls === 'mrclean' || helpingAs(g, c, 'mrclean');
   for (const o of g.objs) if (o.kind === 'mess' && dist(o, c) < 34) {
+    // scrubbing: a sponge going round and round, and a cute little squeak-squeak
+    c.scrubT = 0.3; c.scrubAt = { x: o.x, y: o.y };
+    c.squeakT = (c.squeakT || 0) - dt;
+    if (c.squeakT <= 0) { c.squeakT = janitor ? 0.32 : 0.5; g.fx({ t: 'squeak', x: o.x, y: o.y, crew: c.id }); }
     o.sweep = (o.sweep || 0) + dt * (janitor ? 1.6 + 1.6 * c.upgrades[1] : 0.35) * (1 + 0.35 * (g.pw ? g.pw('closet') : 0));
-    if (o.sweep >= 1) { o.sweep = 0; o.amt--; if (janitor) c.wallet += 2; g.stats.cleaned++; gainXp(g, c, janitor ? 1.5 : 0.6); if (o.amt <= 0) g.objs.splice(g.objs.indexOf(o), 1); g.fx({ t: 'sweep', x: o.x, y: o.y }); }
+    if (o.sweep >= 1) { o.sweep = 0; o.amt--; if (janitor) c.wallet += 2; g.stats.cleaned++; tally(c, 'cleaned'); gainXp(g, c, janitor ? 1.5 : 0.6); if (o.amt <= 0) g.objs.splice(g.objs.indexOf(o), 1); g.fx({ t: 'sweep', x: o.x, y: o.y }); }
     return true;
   }
   return false;
@@ -1029,7 +1084,7 @@ export function repairTile(g, c, t, amt) {
     } else { g.grid.tiles[i] = target; g.grid.hp[i] = (TILE_HP[target] || 0) * 0.7; }
     g.grid.version++;
     g.fx({ t: 'fixed', x: (t.tx + .5) * TILE, y: (t.ty + .5) * TILE });
-    g.stats.repairs++;
+    g.stats.repairs++; tally(c, 'fixes');
     gainXp(g, c, 3);
     // anyone standing half inside the new wall gets nudged out of it
     for (const a of [...g.crew, ...g.mobs]) if (a.alive && Math.abs(a.x - (t.tx + .5) * TILE) < TILE + a.r && Math.abs(a.y - (t.ty + .5) * TILE) < TILE + a.r) unstick(g, a);
@@ -1059,6 +1114,16 @@ function kickIce(g, c, ang) {
 function wrenchRepair(g, c, amount) {
   // station in front?
   const r = g.rooms[roomAt(g, c)];
+  // a healthy engine, whacked by the engineer: OVERCHARGED (up to double health and double speed; it wears off slowly)
+  if (r && r.owner === 'us' && r.type === 'engine' && r.sys && r.sys.hp >= r.sys.max && dist(r.station, c) < 54 && (c.cls === 'engineer' || c.isJoe)) {
+    r.sys.extra = Math.min(r.sys.max, (r.sys.extra || 0) + amount * 0.8);
+    r.boost = Math.min(1, (r.boost || 0) + 0.05 * (1 + 0.25 * c.upgrades[0]));
+    c.overAt = g.time;
+    g.fx({ t: 'clang', x: r.station.x, y: r.station.y }); g.fx({ t: 'zap', x: r.station.x, y: r.station.y });
+    g.fx({ t: 'text', x: r.station.x, y: r.station.y - 30, text: `⚡ OVERCHARGE +${Math.round(r.boost * 100)}% speed · +${Math.round(100 * r.sys.extra / r.sys.max)}% HP`, color: '#ffe060' });
+    gainXp(g, c, 0.5);
+    return;
+  }
   if (r && r.owner === 'us' && r.sys && r.sys.hp < r.sys.max && dist(r.station, c) < 54) {
     repairSystem(g, c, r, 0, amount * 1.6);
     g.fx({ t: 'clang', x: r.station.x, y: r.station.y });

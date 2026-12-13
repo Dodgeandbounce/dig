@@ -1,7 +1,7 @@
 // DOM overlays: HUD, ability bar, crew list, docking duel, route picker, stories,
 // the port, station panels, upgrades, pause and the end screens.
 import {
-  CLASSES, ABILITIES, WEAPONS, CLASS_UPGRADES, UPGRADE_BASE_COST, SHIP_UPGRADES, BUYABLE_ROOMS, ROOMS, RECIPES, RESEARCH,
+  CLASSES, ABILITIES, WEAPONS, CLASS_UPGRADES, UPGRADE_BASE_COST, SHIP_UPGRADES, BUYABLE_ROOMS, ROOMS, RECIPES, RESEARCH, SHIP_LAB, labCost,
   NODE_TYPES, KM_PER_LEVEL, LEVELS, FOODS, SHIP_UP_MAX, CLASS_UP_MAX, xpCost, POWER_SYS, SHIP_GUNS, roomSize, SHIP_COLS, SHIP_ROWS,
   TILE, SLOT_W, SLOT_H, STARTER_MONSTERS, FURNITURE, FURNITURE_SPOTS, HEALTH_TREE, HEALTH_UP_MAX, HEALTH_VIT, HEALTH_THICK, HEALTH_MEND, WATER, SECRET_UPGRADES, SECRET_MAX, secretCost,
   GUN_RARITY, CHEF_FOODS, KITCHEN_GEAR, recipeGear, goldBarValue, powerMax,
@@ -16,8 +16,11 @@ import { gunPeriod, ROUTE_AFK, sellsWeapons } from '../shared/sim/game.js';
 import { drawMob, drawCrew } from './sprites.js';
 import { readTime } from '../shared/sim/util.js';
 import { removableRooms, fitsAfter, shipFull, CRITICAL_ROOMS } from '../shared/sim/roommaster.js';
+import { CLASS_GEAR, gearLevel, dirtyRooms, TELEPORT_COST, TELEPORT_ROOMS } from '../shared/sim/gear.js';
+import { PLANTS, plantOf, seedsFor, cropName, cropPrice } from '../shared/sim/farm.js';
+import { RARITIES, ELEMENTS, BASES, MYTHICS, PART_NAMES, INV_MAX, CHEST_MAX, rarityOf, canEquip, canOpen, chestItems, itemMul } from '../shared/sim/items.js';
 import { VANITY, canBuy, isGod, lookFor } from '../shared/vanity.js';
-import { CLASS_ORDER } from '../shared/sim/data.js';
+import { CLASS_ORDER, CLASS_STAT } from '../shared/sim/data.js';
 
 /** "-1548km below Sea Level" */
 export const depthText = (g) => `-${g.depthKm}km below Sea Level`;
@@ -62,7 +65,7 @@ export function createUI(root, api) {
     <div class="g-toast hidden"></div>
     <div class="g-hold hidden"></div>
     <div class="g-credits hidden"></div>
-    <div class="g-bday hidden"></div>
+    <div class="g-bday hidden"></div><div class="g-mythic hidden"></div>
     <div class="g-actions"><button class="g-ghostoff hidden">👁 Back to my own eyes</button><button class="g-store hidden">⚓ Back to the market</button><button class="g-vote hidden"></button><button class="g-trader hidden"></button><button class="g-party hidden">🎉 Call it a night</button><button class="g-roomask hidden"></button><button class="g-mission hidden"></button><button class="g-undock hidden"></button><button class="g-seal hidden"></button><button class="g-flee hidden"></button><button class="g-burn hidden" title="Redline an engine until it bursts: we tear free right now, guaranteed. Costs the engine (and sets it on fire).">🔥 Burn an engine: escape NOW</button></div>
     <div class="g-spawn hidden"></div>
     <form class="g-chat hidden"><input maxlength="200" placeholder="Say something to the crew… (Enter)"></form>
@@ -89,6 +92,7 @@ export function createUI(root, api) {
   let furnPick = null;         // a Deep City bed/jukebox waiting for its room
   let vanityTab = null;        // which class's rack the vanity shop is showing
   let previewOn = false;
+  let thievesSeen = 0;        // (the guard's thief alarm: how many we last told them about)
   let tearConfirm = null;     // a room Keen clicked to tear out that the ship leans on: asks once more
   let portLeft = false;       // walked out of the store to roam the ship (the market button brings it back)
 
@@ -133,9 +137,10 @@ export function createUI(root, api) {
     if (act.ui) { api.ui(act.ui, act); return; }
     api.cmd(act);
     if (act.t === 'route' || act.t === 'storyOk') myVote = voteKey(api.game?.() || lastG);
-    if (['route', 'storyOk', 'continue', 'vent', 'switchClass', 'pickStarter', 'disguise', 'roomSwap'].includes(act.t)) closeModal();
+    if (['route', 'storyOk', 'continue', 'vent', 'teleport', 'kart', 'switchClass', 'pickStarter', 'disguise', 'roomSwap'].includes(act.t)) closeModal();
     if (act.t === 'helm' && act.on) closeModal();
     if (act.t === 'buyRoom') roomPick = null;
+    if (['chestTake', 'chestPut', 'equip', 'dropItem', 'useCrop', 'pickSeed', 'donateCrops', 'sendCrops', 'sellCrop'].includes(act.t)) setTimeout(() => render(true), 120);
     setTimeout(() => render(true), 30);
   });
   $('.g-undock').addEventListener('click', (e) => { e.currentTarget.blur(); api.sfx?.ui(); api.cmd({ t: 'continue' }); });
@@ -318,6 +323,8 @@ export function createUI(root, api) {
     else if (view.pilot) { pr.classList.remove('hidden'); setHtml(pr, '<kbd>WASD</kbd> steer · <kbd>Shift</kbd> boost · <kbd>E</kbd> leave the helm'); }
     else pr.classList.add('hidden');
 
+    // the guard hears about thieves the moment they're aboard
+    if (me?.cls === 'guard') { const n = g.mobs.filter((m) => m.alive && m.thief && m.team === 'enemy').length; if (n > thievesSeen) { toast(`🚨 THIEVES ABOARD (${n})! Golden beams on the minimap.`); api.sfx?.alarm?.(); } thievesSeen = n; }
     // banner (level briefing)
     xpNag(me);
     const banner = $('.g-banner');
@@ -414,7 +421,7 @@ export function createUI(root, api) {
       const opts = g.rooms.map((r, i) => i).filter((i) => { const r = g.rooms[i]; return r.owner === 'us' && (r.type === 'quarters' || r.type === CLASSES[me.cls].room); });
       const cur = opts.includes(me.spawnPick) ? me.spawnPick : opts[0];
       sp.classList.remove('hidden');
-      sp.innerHTML = `<div>Back up in <b>${Math.ceil(me.downT)}s</b> at:</div><div class="row"><button data-sp="-1">◀</button><b>${esc(g.rooms[cur]?.name || '?')}${g.rooms[cur]?.type === 'quarters' && opts.filter((i) => g.rooms[i].type === 'quarters').length > 1 ? ` #${opts.filter((i) => g.rooms[i].type === 'quarters').indexOf(cur) + 1}` : ''}</b><button data-sp="1">▶</button></div><small>A / D or ← → to choose</small>`;
+      setHtml(sp, `<div>Back up in <b>${Math.ceil(me.downT)}s</b> at:</div><div class="row"><button data-sp="-1">◀</button><b>${esc(g.rooms[cur]?.name || '?')}${g.rooms[cur]?.type === 'quarters' && opts.filter((i) => g.rooms[i].type === 'quarters').length > 1 ? ` #${opts.filter((i) => g.rooms[i].type === 'quarters').indexOf(cur) + 1}` : ''}</b><button data-sp="1">▶</button></div><small>A / D or ← → to choose</small>`);
       view.spawnRoom = cur;
     } else { sp.classList.add('hidden'); view.spawnRoom = null; }
     render(false);
@@ -467,7 +474,9 @@ export function createUI(root, api) {
     if (me.cls === 'chef') slots.push(slot('RMB', 'Fish slap', me.cd.f, 9));
     if (me.cls !== 'urchid' && me.cls !== 'engineer') slots.push(slot(fixKey(me).toUpperCase(), 'Repair (hold)', 0, 1, 'Hold to fix the nearest broken system, wall, door or breach. Puts out fires too.'));
     const sm = me.stamMax || 100;
-    if (me.cls !== 'urchid') slots.push(slot('SHIFT', 'Dash', (me.stam ?? sm) < DASH_COST ? (DASH_COST - (me.stam ?? sm)) / 26 : 0, DASH_COST / 26, 'A quick dash with a puff of smoke. Uses stamina.'));
+    if (me.equip) slots.push(`<div class="slot held" title="${esc(me.equip.name)}"><kbd>I</kbd><span>${itemName(me.equip)}</span></div>`);
+    if (me.cls === 'mrclean' && gearLevel(me, 'kart')) slots.push(slot('G', me.kart ? 'Hop off the kart' : 'Cleaning Kart', 0, 1, 'Hop on the Speeeeedy Cleaning Kart and pick a dirty room.'));
+    slots.push(slot('SHIFT', 'Dash', (me.stam ?? sm) < DASH_COST ? (DASH_COST - (me.stam ?? sm)) / 26 : 0, DASH_COST / 26, 'A quick dash with a puff of smoke. Uses stamina.'));
     const buffs = (me.buffs || []).map((b) => `<span class="buff" title="${esc(JSON.stringify(b))}">${b.tag || 'buff'} ${Math.ceil(b.t)}s</span>`).join('');
     const extra = [];
     if (me.cls === 'engineer') { const n = g.objs.filter((o) => o.kind === 'turret' && o.owner === me.id).length, max = 2 + me.upgrades[1]; extra.push(`<b class="${n >= max ? 'good' : ''}">Turrets ${n}/${max}</b>`); }
@@ -611,11 +620,17 @@ export function createUI(root, api) {
     return `<div class="slot ${cd > 0 ? 'cd' : ''}" title="${esc(desc)}"><kbd>${key}</kbd><span>${esc(label)}</span>${cd > 0.05 ? `<i style="height:${(f * 100).toFixed(0)}%"></i><em>${cd.toFixed(1)}</em>` : ''}</div>`;
   }
 
+  /** The class's headline stat (kills, repairs, messes cleaned...). */
+  function statHtml(c) {
+    const S = CLASS_STAT[c.cls]; if (!S) return '';
+    const v = S[0] === 'kills' ? c.kills || 0 : c.tally?.[S[0]] || 0;
+    return `<span class="cst" title="${esc(S[2])}">${S[1]} ${v}</span>`;
+  }
   function renderCrew(g, me) {
     const el = $('.g-crew');
     setHtml(el, `<h4>Crew ${g.crew.length}/17</h4>` + g.crew.map((c) => `
       <div class="cm ${c.alive ? '' : 'down'} ${c === me ? 'me' : ''}" style="--c:${CLASSES[c.cls].color}">
-        <span class="dot"></span><span class="n">${esc(c.name)}${api.online ? (c.human ? ` <small class="pl">player</small>` : ' <small class="bot">bot</small>') : ''}</span><span class="cl">${CLASSES[c.cls].name}</span>
+        <span class="dot"></span><span class="n">${esc(c.name)}${api.online ? (c.human ? ` <small class="pl">player</small>` : ' <small class="bot">bot</small>') : ''}</span><span class="cl">${CLASSES[c.cls].name}</span>${statHtml(c)}
         <span class="mini"><i style="width:${c.cls === 'urchid' ? 100 : pct(c.hp, c.maxHp)}"></i></span>
       </div>`).join('') + (g.joe.state === 'saved' ? '<div class="cm" style="--c:#f0a030"><span class="dot"></span><span class="n">Joe</span><span class="cl">Brother · NPC</span></div>' : ''));
   }
@@ -659,6 +674,9 @@ export function createUI(root, api) {
       case 'mission': html = missionHtml(g, me); break;
       case 'trader': html = traderHtml(g, me); break;
       case 'roomask': html = roomAskHtml(g, me); break;
+      case 'kart': html = kartHtml(g, me); break;
+      case 'threat': html = g.threatT > 0 && g.phase === 'aftermath' ? `<h2>📡 Ships approaching!</h2><p>A bigger ship heard us. It gets here in <b>${Math.ceil(g.threatT)}s</b>. We should leave.</p><div class="row end"><button data-act='{"t":"continue"}'>🚀 Undock now</button><button class="ghost" data-act='{"close":1}'>Stay and risk it</button></div>` : (setTimeout(() => closeModal(), 0), ''); break;
+      case 'inventory': html = inventoryHtml(g, me); break;
       case 'starter': html = starterHtml(g, me); break;
       case 'stranded': html = `<h2>⚠ Stranded</h2><p>Out of fuel in the middle of the dirt. You can call for a fuel drop (60 money). Every ship in the area will hear it — expect company.</p><div class="row"><button data-act='{"t":"callFuel"}'>Call for fuel (60)</button></div>`; break;
     }
@@ -689,12 +707,12 @@ export function createUI(root, api) {
   function storyHtml(s, g, me) {
     if (!s) return '';
     const humans = g ? g.crew.filter((c) => c.human) : [];
-    const voting = humans.length > 1 && (['distress', 'choice', 'journal'].includes(s.kind) || s.joe);
+    const voting = humans.length > 1 && (['distress', 'choice', 'journal', 'lead'].includes(s.kind) || s.joe || s.readAll);
     const votes = s.votes || {};
     const count = (id) => Object.values(votes).filter((v) => v === id).length;
     const mine = me && votes[me.id];
     const left = humans.filter((c) => votes[c.id] == null).length;
-    const head = !voting ? '' : s.joe && !s.choices ? `<p class="votehint">📜 Everyone aboard reads Joe's notes before we go on. ${left} of ${humans.length} still reading.${mine != null ? ' Go defend the ship while you wait.' : ''}</p>`
+    const head = !voting ? '' : (s.joe || s.readAll) && !s.choices ? `<p class="votehint">📜 Everyone aboard reads ${s.readAll ? 'this' : "Joe's notes"} before we go on. ${left} of ${humans.length} still reading.${mine != null ? ' Go defend the ship while you wait.' : ''}</p>`
       : `<p class="votehint">🗳 Everyone aboard votes on this one. ${left} of ${humans.length} still to vote.${mine != null ? ' You voted: go defend the ship while you wait.' : ''}</p>`;
     const btns = s.choices ? head + s.choices.map((c) => `<button class="${mine === c.id ? 'voted' : ''}" ${mine != null ? 'disabled' : ''} data-act='${JSON.stringify({ t: 'storyOk', choice: c.id })}'>${esc(c.label)}${voting && count(c.id) ? ` · ${count(c.id)}` : ''}</button>`).join('')
       : voting ? head + `<button ${mine != null ? 'disabled' : ''} data-act='{"t":"storyOk"}'>${mine != null ? 'Waiting for the others…' : s.kind === 'journal' ? 'Close the journal' : s.joe ? "I've read it" : 'Keep digging'}</button>` : `<button data-act='{"t":"storyOk"}'>${s.kind === 'journal' ? 'Close the journal' : 'Keep digging'}</button>`;
@@ -758,7 +776,9 @@ export function createUI(root, api) {
         <div class="row"><button class="ghost" data-act='{"pickF":null}'>Cancel</button></div>`;
     } else if (portTab === 'market' || !tabs.includes(portTab)) {
       const fuelNeed = Math.ceil(s.fuelMax - s.fuel), hullNeed = Math.ceil(s.hullMax - s.hull);
-      body = `<div class="grid2">
+      const mine = CLASS_GEAR.filter((G) => G.cls === me.cls);
+      const fm = me.cls === 'farmer' ? `<h3>🧺 Farmers' Market <small class="muted">only you can see this stall</small></h3><div class="grid2">${(me.cropBag || []).map((cr, i) => `<div class="item"><b>${plantOf(cr.plant).icon} ${esc(cropName(cr))}</b><span>${cropPrice(g, cr)} each</span>${btn(`Sell (${cropPrice(g, cr) * cr.n})`, { t: 'sellCrop', i })}</div>`).join('') || '<p class="muted">Nothing to sell: grow something!</p>'}</div>${(me.cropBag || []).length > 1 ? btn('Sell everything', { t: 'sellCrop', all: true }) : ''}` : '';
+      body = `${fm}${mine.length ? `<h3>✨ Just for the ${esc(CLASSES[me.cls].name)}</h3><div class="grid2">${mine.map((G) => { const lvl = gearLevel(me, G.id), max = G.max || 1, cost = G.cost * (lvl + 1); return `<div class="item gear"><b>${G.icon} ${esc(G.name)}${max > 1 ? ` <small>Lv ${lvl}/${max}</small>` : ''}</b><span>${esc(G.desc)}</span>${lvl >= max ? '<em>OWNED</em>' : btn(`Buy (${cost})`, { t: 'buyGear', id: G.id }, me.wallet >= cost)}</div>`; }).join('')}</div>` : ''}<div class="grid2">
         ${s.goldBars ? `<div class="item gold"><b>🥇 Sell gold bars</b><span>${s.goldBars} bars × ${goldBarValue(g.tier)} (10 gems' worth each) × ${P.gemPrice} = ${Math.round(s.goldBars * goldBarValue(g.tier) * P.gemPrice)}, split between ${g.crew.length} crew</span>${btn('Sell all', { t: 'sellGold' })}</div>` : ''}
         <div class="item"><b>💎 Sell gems</b><span>${s.gems} gems × ${P.gemPrice} = ${s.gems * P.gemPrice}, split between ${g.crew.length} crew</span>${btn('Sell all', { t: 'sell' }, s.gems > 0)}</div>
         ${me.cls === 'trainer' && CUBES[(me.cube || 0) + 1] ? (() => { const k = (me.cube || 0) + 1, C = CUBES[k]; return `<div class="item"><b>🧊 ${C.name}s</b><span>Catch monsters with up to ${Math.round((0.35 + C.thr) * 100)}% health left (better with Better Cubes), thrown faster. Yours: ${CUBES[me.cube || 0].name}.</span>${btn(`Upgrade (${C.cost})`, { t: 'buyCube', grade: k }, me.wallet >= C.cost)}</div>`; })() : ''}
@@ -779,7 +799,7 @@ export function createUI(root, api) {
     } else if (portTab === 'chef') {
       body = chefMarketHtml(g, me, btn);
     } else if (portTab === 'ship') {
-      body = `<div class="grid2">${Object.entries(SHIP_UPGRADES).map(([id, u]) => { const lvl = s.up[id]; const cost = u.cost * (lvl + 1);
+      body = `${g.ourRooms.length >= TELEPORT_ROOMS || s.teleports ? `<div class="item tele"><b>🌀 Teleport Network</b><span>Pads at the top, the middle, the far right, the bottom and the far left of the ship: step on one, press E, pick where to go.</span>${s.teleports ? '<em>INSTALLED</em>' : btn(`Install (${TELEPORT_COST})`, { t: 'buyTeleports' }, me.wallet >= TELEPORT_COST)}</div>` : `<p class="muted">🌀 A Teleport Network can go in once the ship has ${TELEPORT_ROOMS} rooms (${g.ourRooms.length} now).</p>`}<div class="grid2">${Object.entries(SHIP_UPGRADES).map(([id, u]) => { const lvl = s.up[id]; const cost = u.cost * (lvl + 1);
         return `<div class="item"><b>${u.name} <small>Lv ${lvl}/${SHIP_UP_MAX}</small></b><span>${u.desc}</span>${lvl >= SHIP_UP_MAX ? '<em>MAX</em>' : btn(`Upgrade (${cost})`, { t: 'buyUpgrade', id }, me.wallet >= cost)}</div>`; }).join('')}</div>
         ${(P.guns || []).length ? `<h3>Gun dealer</h3><p class="muted">Guns go into storage. The missile technician installs them at the weapons bay; each one needs power cells (route them at the lab, or build a Power Core).</p>
         <div class="grid2">${P.guns.map((id) => { const G = SHIP_GUNS[id]; return `<div class="item"><b>${gunLabel(id)} <small>⚡${G.power}</small></b><span>${G.desc} ${G.shots > 1 ? `${G.shots} × ${G.dmg}` : G.dmg} dmg every ${G.period}s.</span>${btn(`Buy (${G.cost})`, { t: 'buyGun', id }, me.wallet >= G.cost)}</div>`; }).join('')}</div>` : ''}`;
@@ -859,7 +879,7 @@ export function createUI(root, api) {
         return `<div class="item"><b>${name} <small>${'★'.repeat(lvl)}${'✨'.repeat(B)}${'☆'.repeat(Math.max(0, CLASS_UP_MAX - lvl))}</small></b><span>${desc}</span>${lvl >= CLASS_UP_MAX ? '<em>MAX</em>' : `<button ${xp >= cost ? '' : 'disabled'} data-act='${JSON.stringify({ t: 'classUpgrade', track: k })}'>★ for ${cost} XP</button>`}</div>`; }).join('')}</div>
       ${healthTreeHtml(me, xp)}
       ${secretHtml(me, xp)}
-      <div class="row end">${api.vanity?.get().classes.length ? `<button class="hotshop" data-act='{"ui":"vanity"}'>🔥 The Hot Vanity Shop</button>` : ''}<button data-act='{"close":1}'>Done</button></div>`;
+      <div class="row end">${api.vanity?.get().classes.includes(me?.cls) ? `<button class="hotshop" data-act='{"ui":"vanity"}'>🔥 The Hot Vanity Shop</button>` : ''}<button data-act='{"close":1}'>Done</button></div>`;
   }
   // ---- THE HOT VANITY SHOP (account-wide; nothing in the game mentions it until a class's rack opens)
   const SLOT_ICON = { hat: '🎩', outfit: '👕', particle: '✨', trail: '💨', aura: '🌟' };
@@ -876,11 +896,12 @@ export function createUI(root, api) {
         <p class="muted">+200 Style to get you started. Finished runs pay more (bigger scores pay more; reaching the core pays extra).</p>
         <div class="row end"><button class="big" data-act='{"v":"enter"}'>Step inside 🔥</button></div></div>`;
     }
-    const open = CLASS_ORDER.filter((c) => a.classes.includes(c));
-    if (!open.length) return '<h2>…</h2><p class="muted">Nothing here.</p><div class="row end"><button data-act=\'{"close":1}\'>Close</button></div>';
-    if (!open.includes(vanityTab)) vanityTab = open.includes(me?.cls) ? me.cls : open[0];
+    // (only the class you're playing right now: its rack, if you've opened it)
+    const open = CLASS_ORDER.filter((c) => a.classes.includes(c) && c === me?.cls);
+    if (!open.length) return `<h2>🔒 Sealed</h2><p class="muted">The ${esc(CLASSES[me?.cls]?.name || '')}'s rack is still sealed: max every star (and every secret star) this class has to open it.</p><div class="row end"><button data-act='{"close":1}'>Close</button></div>`;
+    vanityTab = open[0];
     const cls = vanityTab, items = VANITY[cls], eq = a.equip[cls] || {};
-    const sealed = CLASS_ORDER.length - open.length;
+    const sealed = CLASS_ORDER.length - a.classes.length;
     const tiers = [1, 2, 3].map((tier) => `<h3>${TIER_NAME[tier]}</h3><div class="grid2">${items.filter((it) => it.tier === tier).map((it) => {
       const own = a.owned.includes(it.id), on = eq[it.slot] === it.id, why = own ? null : canBuy(a, it.id);
       const btn = own ? `<button class="${on ? 'on' : 'ghost'}" data-act='${JSON.stringify({ v: 'equip', cls, slot: it.slot, id: on ? null : it.id })}'>${on ? '✔ Wearing (take off)' : 'Wear it'}</button>`
@@ -1059,6 +1080,44 @@ export function createUI(root, api) {
       </div><div class="row end"><button data-act='{"close":1}'>Done</button></div>`;
   }
   /** Keen, the room master: the ship is full and somebody new wants to sign on. Which room comes out? */
+  /** An item's name in its rarity's colour (legendary is a rainbow, mythic pulses orange to red). */
+  function itemName(it) { const R = rarityOf(it); return `<span class="itn rar-${R.id}" ${R.color.startsWith('#') ? `style="color:${R.color}"` : ''}>${esc(it.name)}</span>`; }
+  function itemLine(it, me) {
+    if (it.kind === 'part') return `${itemName(it)} <small class="muted">· mythic part for the ${esc(CLASSES[it.cls]?.name || it.cls)}</small>`;
+    if (it.kind === 'crop') return `<span class="itn">${esc(it.name)}</span>`;
+    const tags = it.mythic ? CLASSES[it.cls]?.name : it.tags.map((t) => CLASSES[t]?.name || t).join(', ');
+    return `${itemName(it)} <small class="muted">· ${rarityOf(it).name} · x${itemMul(it).toFixed(2)} damage · ${it.elem === 'all' ? 'every element' : ELEMENTS[it.elem]?.desc || ''} · ${esc(tags)}${me && !canEquip(me, it) ? ' · <b class="bad">not for you</b>' : ''}</small>`;
+  }
+  /** I: what you're carrying, what you're holding, and how close you are to your class's mythic weapon. */
+  function inventoryHtml(g, me) {
+    if (!me) return '';
+    const btn = (label, act, ok = true) => `<button ${ok ? '' : 'disabled'} data-act='${JSON.stringify(act)}'>${label}</button>`;
+    const inv = me.inv || [];
+    const parts = [1, 2, 3, 4, 5, 6].map((n) => inv.some((x) => x.kind === 'part' && x.cls === me.cls && x.n === n));
+    return `<h2>🎒 Inventory <small class="muted">${inv.length}/${INV_MAX}</small></h2>
+      <p>⚔ Holding: ${me.equip ? `${itemLine(me.equip, me)} ${btn('Put away', { t: 'equip', item: null }, inv.length < INV_MAX)}` : '<span class="muted">your own class weapon</span>'}</p>
+      <div class="invlist">${inv.map((it) => `<div class="item inv"><div>${itemLine(it, me)}</div><div class="row">${it.kind === 'crop' ? btn('😋 Eat', { t: 'useCrop', item: it.id, how: 'eat' }) + btn('🍲 To the galley', { t: 'useCrop', item: it.id, how: 'galley' }) : ''}${it.kind === 'weapon' ? btn('Hold it', { t: 'equip', item: it.id }, canEquip(me, it)) : ''}${btn('Drop', { t: 'dropItem', item: it.id })}</div></div>`).join('') || '<p class="muted">Nothing yet. Boarders drop loot, and their ships have chests full of it.</p>'}</div>
+      <h3>✦ ${esc(MYTHICS[me.cls] || '')}</h3><p class="muted">Collect all six parts and it assembles itself. ${parts.map((h, k) => `<span class="${h ? 'good' : ''}">${h ? '✔' : '·'} ${PART_NAMES[k]}</span>`).join(' ')}</p>
+      <p class="muted">Your personal chest is in your own room (only you can open it). The vault chests are the whole ship's. You drop what you're carrying when you go down.</p>
+      <div class="row end"><button data-act='{"close":1}'>Done</button></div>`;
+  }
+  function chestHtml(g, me, d) {
+    const btn = (label, act, ok = true) => `<button ${ok ? '' : 'disabled'} data-act='${JSON.stringify(act)}'>${label}</button>`;
+    const o = g.objs.find((x) => x.id === d.vent && x.kind === 'chest');
+    if (!o || !me) return '<p class="muted">The chest is gone.</p><div class="row end"><button data-act=\'{"close":1}\'>Close</button></div>';
+    if (!canOpen(me, o)) return `<h2>🔒 ${esc(o.who || 'Someone')}'s chest</h2><p class="muted">Only they can open it.</p><div class="row end"><button data-act='{"close":1}'>Close</button></div>`;
+    const items = chestItems(g, o), inv = me.inv || [];
+    const title = o.locker != null ? 'Your chest' : o.owner === 'them' ? 'Their chest' : 'Vault chest (the whole ship\'s)';
+    return `<h2>🧰 ${title} <small class="muted">${items.length}/${CHEST_MAX}</small></h2>
+      <div class="cols2"><div><h3>In the chest</h3>${items.map((it) => `<div class="item inv"><div>${itemLine(it, me)}</div>${btn('Take', { t: 'chestTake', chest: o.id, item: it.id }, inv.length < INV_MAX)}</div>`).join('') || '<p class="muted">Empty.</p>'}</div>
+      <div><h3>Your inventory ${inv.length}/${INV_MAX}</h3>${inv.map((it) => `<div class="item inv"><div>${itemLine(it, me)}</div>${o.owner === 'them' ? '' : btn('Put in', { t: 'chestPut', chest: o.id, item: it.id }, items.length < CHEST_MAX)}</div>`).join('') || '<p class="muted">Nothing.</p>'}</div></div>
+      <div class="row end"><button data-act='{"close":1}'>Done</button></div>`;
+  }
+  /** The Speeeeedy Cleaning Kart: pick a dirty room and it zooms you there. */
+  function kartHtml(g, me) {
+    const list = dirtyRooms(g);
+    return `<h2>🛒 Speeeeedy Cleaning Kart</h2><p class="muted">Pick a room. The kart drives itself (hop off any time with G).</p><div class="col">${list.map((r) => `<button data-act='${JSON.stringify({ t: 'kart', room: r.room })}'>🧽 ${esc(r.name)} · ${r.mess} mess${r.mess > 1 ? 'es' : ''}</button>`).join('') || '<p class="good">✨ The whole ship is spotless.</p>'}</div><div class="row end"><button class="ghost" data-act='{"close":1}'>Walk</button></div>`;
+  }
   function roomAskHtml(g, me) {
     const ask = g.roomAsk;
     if (!ask) return '<h2>🔑 Room master</h2><p class="muted">Nobody is waiting for a room right now.</p><div class="row end"><button data-act=\'{"close":1}\'>Close</button></div>';
@@ -1124,7 +1183,7 @@ export function createUI(root, api) {
     const room = d.room != null ? g.rooms[d.room] : null;
     const s = g.ship;
     const head = (t, sub = '') => `<h2>${t}</h2>${sub ? `<p class="muted">${sub}</p>` : ''}`;
-    const sysLine = room?.sys ? `<div class="sysline">System ${Math.ceil(room.sys.hp)}/${room.sys.max} ${room.sys.hp < room.sys.max ? `· hold <kbd>${fixKey(me).toUpperCase()}</kbd> near it to repair` : '· all good'}</div>` : '';
+    const sysLine = room?.sys ? `<div class="sysline">System ${Math.ceil(room.sys.hp)}/${room.sys.max} ${room.sys.hp < room.sys.max ? `· hold <kbd>${fixKey(me).toUpperCase()}</kbd> near it to repair` : '· all good'}${room.boost > 0.005 || room.sys.extra > 0.5 ? ` · <b style="color:#ffe060">⚡ overcharged: +${Math.round((room.boost || 0) * 100)}% speed, +${Math.round(room.sys.extra || 0)} HP</b>` : room.type === 'engine' && (me.cls === 'engineer') ? ' · whack it with the wrench when it\'s healthy to overcharge it' : ''}</div>` : '';
     const owner = room ? CLASSES[ROOMS[room.type]?.cls] : null;
     const notMine = owner && me.cls !== ROOMS[room.type]?.cls;
     const close = `<div class="row end"><button data-act='{"close":1}'>Close</button></div>`;
@@ -1132,6 +1191,9 @@ export function createUI(root, api) {
     if (d.panel !== 'vents' && notMine && !['helm', 'weapons', 'vault', 'casino', 'lounge', 'lab'].includes(d.panel)) return head(room.name, `This is ${owner.name}'s station.`) + sysLine + `<p class="muted">${esc(owner.blurb)}</p>` + close;
     switch (d.panel) {
       case 'vents': return ventMapHtml(g, me, d);
+      case 'chest': return chestHtml(g, me, d);
+      case 'telepads': { const from = g.objs.find((o) => o.id === d.vent), pads = g.objs.filter((o) => o.kind === 'telepad' && o !== from);
+        return `<h2>🌀 Teleport pad</h2><p class="muted">${from ? `You're on: ${esc(from.name)}` : ''}</p><div class="col">${pads.map((p) => `<button data-act='${JSON.stringify({ t: 'teleport', from: d.vent, to: p.id })}'>🌀 ${esc(p.name)}</button>`).join('') || '<p class="muted">No other pads.</p>'}</div><div class="row end"><button class="ghost" data-act='{"close":1}'>Stay here</button></div>`; }
       case 'vat': return head('Water Vat', 'Feeds the fire hose on the wall of every room. Grab one (E), hold the mouse to spray: it knocks fires out fast, washes spilt milk away and shoves boarders back. Mind the kickback.') + sysLine
         + `<p>💧 ${Math.floor(s.water || 0)} / ${s.waterMax} · ${hoseFlow(s)} a second while spraying · reaches ${Math.round(hoseRange(s) / TILE)} tiles</p><p class="muted">Ports sell water, but only fill the vat to two-thirds. Buy a Bigger Water Vat (ship upgrades) to carry more, and a Hose Pump for a harder, longer stream.</p>` + close;
       case 'power': return head('Power Core', 'Each running Power Core adds 3 cells to the bank. The scientist routes them at the lab.') + sysLine + `<p>Cells: ${s.power.cells}</p>` + close;
@@ -1188,9 +1250,16 @@ export function createUI(root, api) {
       case 'armory': return head('Armory', 'Mash broken parts into a makeshift gun anyone can use.') + sysLine + `<div class="row">${btn('Craft makeshift gun (15 scrap)', { t: 'craftGun' }, s.scrap >= 15)}</div>` + close;
       case 'farm': {
         const f = s.farm;
-        return head('Dirt Farm', 'A big farm. Dirt leaks in through breaches and the roof. Scoop it (E), bring it here, plant, water (twice as fast), harvest.') + sysLine +
-          `<p>Dirt ${f.dirt} · Crops ${s.food.crops || 0} ${me.carrying ? `· carrying ${me.carrying} (press E at the station to drop)` : ''}</p>
-          <div class="plots">${f.plots.map((p, k) => `<div class="plot s${p.stage} ${p.wet ? 'wet' : ''}"><b>Plot ${k + 1}</b><span>${['empty', 'sprout', 'growing', 'ripe!'][p.stage]}${p.wet ? ' 💧' : ''}</span>${p.stage === 0 ? btn('Plant', { t: 'plant', plot: k }, f.dirt > 0) : p.stage >= 3 ? btn('Harvest', { t: 'harvest', plot: k }) : `${p.wet ? '' : btn('Water', { t: 'water', plot: k })}<i style="width:${pct(p.t, 20)}"></i>`}</div>`).join('')}</div>` + close;
+        const farmer = me.cls === 'farmer', bag = me.cropBag || [], seeds = seedsFor(gearLevel(me, 'seeds'));
+        const needs = RECIPES.filter((r) => (me.locked || []).includes(r.id) && r.needs.crops).length;
+        const chef = g.crew.find((c) => c.cls === 'chef');
+        const others = g.crew.filter((c) => c !== me && c.cls);
+        return head('Dirt Farm', 'Dirt leaks in through breaches and the roof. Scoop it (E), bring it here, then work the plots on the floor by hand: E to plant, water (or hose them: twice as fast), and harvest.') + sysLine +
+          `<p>Dirt ${f.dirt} · Galley pantry: ${s.food.crops || 0} crops ${me.carrying ? `· carrying ${me.carrying} (press E at the station to drop)` : ''}</p>` +
+          (farmer ? `<h3>🌱 Seed</h3><div class="row wrap">${seeds.map((p) => `<button class="${(me.seed || 'corn') === p.id ? 'on' : 'ghost'}" data-act='${JSON.stringify({ t: 'pickSeed', plant: p.id })}'>${p.icon} ${p.name}</button>`).join('')}</div>${seeds.length < PLANTS.length ? '<p class="muted">Fancier seeds (and rarer crops) with a Seed Catalogue from the port.</p>' : ''}
+          <h3>🧺 Your crops</h3>${bag.map((cr, i) => `<div class="item inv"><div><b>${plantOf(cr.plant).icon} ${esc(cropName(cr))}</b> <small class="muted">worth ${cropPrice(g, cr) * cr.n} at a Farmers' Market</small></div><div class="row wrap">${btn('🍲 To the chef', { t: 'donateCrops', i })}${others.map((o) => btn(`📦 ${esc(o.player || o.name)}`, { t: 'sendCrops', i, to: o.id })).join('')}</div></div>`).join('') || '<p class="muted">Nothing harvested yet.</p>'}${bag.length ? btn('🍲 Give it all to the chef', { t: 'donateCrops', all: true }) : ''}
+          <h3>👀 Who needs crops</h3><p class="muted">${chef ? `${esc(chef.player || chef.name)} the chef has ${s.food.crops || 0} crops in the pantry${s.food.crops < 6 ? ' (running low!)' : ''}.` : 'No chef aboard.'} ${others.filter((o) => o.human).map((o) => `${esc(o.player || o.name)}: ${(o.inv || []).filter((x) => x.kind === 'crop').reduce((a, x) => a + x.n, 0)} crops in their pack`).join(' · ')}</p>` : '') +
+          `<div class="plots">${f.plots.map((p, k) => `<div class="plot s${p.stage} ${p.wet ? 'wet' : ''}"><b>Plot ${k + 1}${p.plant ? ` ${plantOf(p.plant).icon}` : ''}</b><span>${['empty', 'sprout', 'growing', 'ripe!'][p.stage]}${p.wet ? ' 💧' : ''}</span>${p.stage === 0 ? btn('Plant', { t: 'plant', plot: k }, f.dirt > 0) : p.stage >= 3 ? btn('Harvest', { t: 'harvest', plot: k }) : `${p.wet ? '' : btn('Water', { t: 'water', plot: k })}<i style="width:${pct(p.t, 20)}"></i>`}</div>`).join('')}</div>` + close;
       }
       case 'lab': {
         const r = s.researching;
@@ -1205,7 +1274,8 @@ export function createUI(root, api) {
           <div class="power">${rows}</div>
           <p class="muted">Need more? Build a Power Core at a port (+3 cells), or buy Power Racks (ship upgrades: +1 cell a level, and bigger crew-room racks). Guns that don't get their power shut down.</p>
           <h3>🔬 Research</h3>` +
-          (r ? `<p class="good">Researching ${RESEARCH.find((x) => x.id === r.id).name}: ${Math.floor(r.progress / r.time * 100)}% (stay in the lab)</p>` : '') +
+          (r ? `<p class="good">Researching ${(r.lab ? SHIP_LAB : RESEARCH).find((x) => x.id === r.id).name}${r.lab ? ` level ${(s.lab?.[r.id] || 0) + 1}` : ''}: ${Math.floor(r.progress / r.time * 100)}% (stay in the lab)</p>` : '') +
+          `<h3>🛠 The ship itself</h3><div class="grid2">${SHIP_LAB.map((L) => { const lvl = s.lab?.[L.id] || 0, cost = labCost(L, lvl); return `<div class="item ${lvl >= L.max ? 'done' : ''}"><b>${L.name} <small>Lv ${lvl}/${L.max}</small></b><span>${L.desc}${lvl < L.max ? ` · ${cost.scrap} scrap, ${cost.time}s` : ''}</span>${lvl >= L.max ? '<em>MAX</em>' : btn('Research', { t: 'research', lab: L.id }, sci && !r && s.scrap >= cost.scrap)}</div>`; }).join('')}</div><h3>🔬 Discoveries</h3>` +
           `<div class="grid2">${RESEARCH.map((x) => `<div class="item ${s.research.has(x.id) ? 'done' : ''}"><b>${x.name}</b><span>${x.desc} · ${x.scrap} scrap, ${x.time}s</span>${s.research.has(x.id) ? '<em>DONE</em>' : btn('Research', { t: 'research', id: x.id }, sci && !r && s.scrap >= x.scrap)}</div>`).join('')}</div>` + close;
       }
       case 'kennel': return head('Kennel', 'Lie still in the dog bed to heal. Upgrade the bed (Tab) to heal faster.') + sysLine + close;
@@ -1253,7 +1323,9 @@ export function createUI(root, api) {
       case 'watch': if (me && e.crew === me.id) toast(`⌚ New mark: ${e.target}. ${e.text}`); break;
       case 'event': toast(`${e.good ? '✨' : '⚠'} ${e.name}!`); break;
       case 'mainevent': toast(`☠ THE MAIN EVENT: ${e.name}`); break;
-      case 'birthday': { const el = $('.g-bday'); el.innerHTML = '<div class="cake">🎂</div><div class="w1">HAPPY BIRTHDAY</div><div class="w2">COMMANDERSTITCH</div><div class="km">-4444km below Sea Level</div>'; el.classList.remove('hidden', 'go'); void el.offsetWidth; el.classList.add('go'); clearTimeout(el.t); el.t = setTimeout(() => el.classList.add('hidden'), 9000); break; }
+      case 'threat': if (me && e.crew === me.id) openModal('threat'); else toast('📡 Ships approaching! The pilot can undock now.'); break;
+      case 'mythic': { const el = $('.g-mythic'); el.innerHTML = `<div class="w1">✦ A MYTHIC WEAPON HAS BEEN FORGED ✦</div><div class="w2">${esc(e.name)}</div><div class="w3">${esc(e.who)} the ${esc(CLASSES[e.cls]?.name || '')}</div>`; el.classList.remove('hidden'); clearTimeout(el.t); el.t = setTimeout(() => el.classList.add('hidden'), 7000); break; }
+      case 'birthday': { const el = $('.g-bday'); el.innerHTML = `<div class="cake">🎂</div><div class="w1">HAPPY BIRTHDAY</div><div class="w2">${esc(e.name || '')}</div><div class="km">-${e.km ?? ''}km below Sea Level</div>`; el.classList.remove('hidden', 'go'); void el.offsetWidth; el.classList.add('go'); clearTimeout(el.t); el.t = setTimeout(() => el.classList.add('hidden'), 9000); break; }
       case 'unlock': toast('📡 Signal locked!'); break;
       case 'switch': if (!api.online || (me && (e.to === me.id || e.from === me.id))) toast('You switched class.'); break;
     }

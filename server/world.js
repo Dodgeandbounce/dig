@@ -374,7 +374,8 @@ export class World {
   frame() {
     const g = this.game;
     const state = encodeState(g);
-    const msg = { t: 'g', s: state, seats: this.seats, fx: this.fx.splice(0) };
+    this.frameN = (this.frameN || 0) + 1;
+    const msg = { t: 'g', s: state, seats: this.seats, fx: this.fx.splice(0), n: this.frameN };
     const base = this.base;
     let full = !base || base.game !== g;
     if (!full) {
@@ -404,7 +405,7 @@ export class World {
     if (!this.base || this.base.game !== this.game) this.base = makeBase(this.game);
     this.sent = new Map(); // so the next broadcast is complete and everyone shares one baseline again
     const state = encodeState(this.game);
-    return JSON.stringify({ t: 'g', s: state, seats: this.seats, fx: [], grid: encodeGrid(this.base), join: true });
+    return JSON.stringify({ t: 'g', s: state, seats: this.seats, fx: [], grid: encodeGrid(this.base), join: true, n: this.frameN || 0 });
   }
 
   // ---------- views ----------

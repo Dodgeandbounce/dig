@@ -90,7 +90,12 @@ export function createGameServer({ dataDir = join(ROOT, 'data'), speed = 1, rng,
     const targets = connsIn(world.id);
     if (!targets.length) return;
     const frame = world.frame();
-    for (const c of targets) if (c.synced && c.socket.buffered < BACKLOG_LIMIT) c.socket.send(frame);
+    // (frames build on each other now: someone too far behind gets a full frame once they've caught up, not a gap)
+    for (const c of targets) {
+      if (c.synced && c.socket.buffered < BACKLOG_LIMIT) c.socket.send(frame);
+      else if (c.synced) { c.synced = false; c.behind = true; }
+    }
+    for (const c of targets) if (c.behind && c.socket.buffered < BACKLOG_LIMIT / 4) { c.behind = false; sync(c, world); }
   }
 
   function save(world) { store.saveWorld(world.toJSON()); world.dirty = false; }
@@ -207,6 +212,8 @@ export function createGameServer({ dataDir = join(ROOT, 'data'), speed = 1, rng,
 
     // Controls for your crew member, ~20×/s.
     in(conn, msg) { worlds.get(conn.worldId)?.input(conn.playerId, msg.i); },
+    /** The browser missed a frame (or a piece of one): send it everything again. */
+    resync(conn) { const w = worlds.get(conn.worldId); if (w && conn.synced && Date.now() - (conn.resyncAt || 0) > 1000) { conn.resyncAt = Date.now(); sync(conn, w); } },
 
     // A UI action: route pick, shop, station panel, story button...
     cmd(conn, msg) {

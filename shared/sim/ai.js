@@ -1,7 +1,9 @@
 // AI: bot crew (each plays its class's job), boarders, defenders, creatures, allied monsters,
 // plus the gadgets lying around (turrets, traps, mines, TNT, gas clouds, ice).
 import { TILE_HP } from './data.js';
-import { T, TILE, CLASSES, ENEMY_WEAPONS, RECIPES, recipeGear, RESEARCH, WEAPONS, ENEMY_TAUNTS, URCHID_TAUNTS, THIEVES } from './data.js';
+import { T, TILE, CLASSES, ENEMY_WEAPONS, RECIPES, recipeGear, RESEARCH, SHIP_LAB, labCost, WEAPONS, ENEMY_TAUNTS, URCHID_TAUNTS, THIEVES } from './data.js';
+import { kartGoal } from './gear.js';
+import { chestItems, itemValue, rarityOf } from './items.js';
 import { idx, inMap, roomCenter, roomPoint } from './grid.js';
 import {
   moveActor, damage, explode, spawnProj, fireBullet, melee, hitTile, damageSystem, roomAt, tileOf,
@@ -45,6 +47,9 @@ export function rebuildFields(g) {
   g.fields.carveSys = g.grid.flow(sysTiles.length ? sysTiles : tilesOf(crewTargets), carveCost);
   g.fields.toVault = vault && g.ship.gems > 0 ? g.grid.flow([idx(Math.floor(vault.station.x / TILE), Math.floor(vault.station.y / TILE) + 1)], enemyCost) : g.fields.toCrew;
   g.fields.toExit = exits.length ? g.grid.flow(exits, enemyCost) : null;
+  // boarders after our loot head for whichever of our chests has something in it
+  const chests = g.objs.filter((o) => o.kind === 'chest' && o.owner === 'us' && chestItems(g, o).length);
+  g.fields.toChest = chests.length ? g.grid.flow(tilesOf(chests), enemyCost) : null;
 
   // crew-side
   const enemies = g.mobs.filter((m) => m.alive && m.team === 'enemy');
@@ -105,6 +110,54 @@ export function fieldTo(g, tileI, clear) {
 }
 
 // steer an actor toward a world point using a field; returns movement vector
+/** A boarder with an eye for loot: to one of our chests, grab the best of it, and back to their ship. */
+function lootTick(g, m, dt, spd) {
+  if (m.looter == null) m.looter = !m.officer && !m.boss && !m.hoarder && !m.event && m.reactorFor == null && g.rng.chance(0.3);
+  const go = (field) => {
+    const s = field && g.grid.stepToward(field, m.x, m.y);
+    if (!s || g.grid.solidAt(s.tx, s.ty, g.doors)) return false;   // (a shut door: the usual smashing takes over)
+    const n = norm(s.x - m.x, s.y - m.y); m.facing = Math.atan2(n.y, n.x);
+    moveActor(g, m, n.x * spd * dt, n.y * spd * dt);
+    return true;
+  };
+  if (m.carry?.length) {
+    const room = g.rooms[roomAt(g, m)];
+    if (room && room.owner === 'them') {   // home with it: into their chest
+      const es = g.enemyShips.find((s) => s.id === room.esId);
+      const chest = g.objs.find((o) => o.kind === 'chest' && o.owner === 'them' && o.esId === room.esId);
+      if (chest) (chest.items ||= []).push(...m.carry);
+      if (es) es.lootGot = (es.lootGot || 0) + m.carry.length;
+      g.log('alert', `☠ They got away with our ${m.carry.map((x) => x.name).join(' and ')}! (It's in a chest on ${es?.name || 'their ship'}.)`);
+      m.carry = []; m.looter = false;
+      return false;
+    }
+    if (m.target && m.target.alive && dist(m, m.target) < 60) return false;   // (cornered: they fight)
+    return go(g.fields.toExit);
+  }
+  if (!m.looter) return false;
+  if (m.target && m.target.alive && dist(m, m.target) < 90) return false;
+  const near = g.objs.find((o) => o.kind === 'chest' && o.owner === 'us' && dist2(o, m) < 40 * 40 && chestItems(g, o).length);
+  if (near) {
+    const items = chestItems(g, near);
+    items.sort((a, b) => itemValue(b) - itemValue(a));
+    m.carry = items.splice(0, Math.min(2, items.length));
+    g.log('alert', `🥷 A boarder grabbed the ${m.carry.map((x) => x.name).join(' and ')} out of ${near.locker != null ? `${near.who}'s chest` : 'the vault chest'}! Stop them before they get home!`);
+    g.fx({ t: 'text', x: m.x, y: m.y - 26, text: `STOLE: ${m.carry[0].name}`, color: rarityOf(m.carry[0]).color === 'rainbow' || rarityOf(m.carry[0]).color === 'mythic' ? '#ff9020' : rarityOf(m.carry[0]).color });
+    return true;
+  }
+  return !!g.fields.toChest && go(g.fields.toChest);
+}
+
+/** The janitor's cleaning kart drives itself: to the next mess in the room they picked. */
+export function kartInput(g, c, inp) {
+  const goal = kartGoal(g, c);
+  if (!goal || !g.rooms[c.kart.room] || g.rooms[c.kart.room].gone) { c.kart = null; return inp; }
+  const there = roomAt(g, c) === c.kart.room && Math.hypot(goal.x - c.x, goal.y - c.y) < 30;
+  if (there || (c.kart.t = (c.kart.t || 0) + 1 / 30) > 40) { c.kart = null; g.fx({ t: 'kart', x: c.x, y: c.y, crew: c.id, off: true }); return inp; }
+  const d = steer(g, c, fieldTo(g, idx(Math.floor(goal.x / TILE), Math.floor(goal.y / TILE)), true), goal);
+  return { ...inp, mx: d.x, my: d.y, shift: false, fire: false };
+}
+
 function steer(g, a, field, goal) {
   // straight there only if the whole body fits the way (a thin line of sight through a doorway would
   // walk a shoulder into the door frame and grind there)
@@ -460,7 +513,7 @@ function chooseGoal(g, c, home, enc, clear) {
 
   // class jobs
   if (cls === 'chef' && home && canCookSomething(g)) return { kind: 'station', room: home };
-  if (cls === 'scientist' && home && (g.ship.researching || nextResearch(g))) return { kind: 'station', room: home };
+  if (cls === 'scientist' && home && (g.ship.researching || nextResearch(g) || nextLab(g))) return { kind: 'station', room: home };
   if (cls === 'mrclean' && !enemiesAboard.length) { const m = nearestObj(g, c, (o) => o.kind === 'mess' && onOurShip(g, o)); if (m) return { kind: 'mess', o: m }; }
   if (cls === 'farmer') {
     if ((c.carrying || 0) >= 3 || ((c.carrying || 0) > 0 && !nearestObj(g, c, (o) => o.kind === 'mess' && o.sub === 'dirt'))) { const farm = sys('farm'); if (farm) return { kind: 'station', room: farm }; }
@@ -487,6 +540,8 @@ export function canCookSomething(g) {
   return RECIPES.some((r) => (g.ship.gear || { stove: true })[recipeGear(r)] && Object.entries(r.needs).every(([k, v]) => (g.ship.food[k] || 0) >= v));
 }
 function nextResearch(g) { return RESEARCH.find((r) => !g.ship.research.has(r.id) && g.ship.scrap >= r.scrap + 20); }
+/** A bot scientist works through the ship research once the discoveries are done. */
+function nextLab(g) { const s = g.ship; return SHIP_LAB.find((L) => (s.lab?.[L.id] || 0) < L.max && s.scrap >= labCost(L, s.lab?.[L.id] || 0).scrap + 30); }
 
 function useCombatAbilities(g, c, t, d, inp) {
   const r = g.rng;
@@ -529,7 +584,7 @@ function useCombatAbilities(g, c, t, d, inp) {
 function stationWork(g, c, room, inp) {
   switch (room.type) {
     case 'kitchen': if (!c.cooking) { const r = [...RECIPES].reverse().find((x) => (g.ship.gear || { stove: true })[recipeGear(x)] && g.pw('kitchen') >= x.power && Object.entries(x.needs).every(([k, v]) => (g.ship.food[k] || 0) >= v)); if (r) g.command(c, { t: 'cook', recipe: r.id }); } break;
-    case 'lab': if (!g.ship.researching) { const r = nextResearch(g); if (r) g.command(c, { t: 'research', id: r.id }); } break;   // (bot power routing: g.autoPower)
+    case 'lab': if (!g.ship.researching) { const r = nextResearch(g); if (r) g.command(c, { t: 'research', id: r.id }); else { const L = nextLab(g); if (L) g.command(c, { t: 'research', lab: L.id }); } } break;   // (bot power routing: g.autoPower)
     case 'farm': {
       const f = g.ship.farm;
       if (c.carrying) inp.pressed.e = true;
@@ -646,6 +701,8 @@ export function mobTick(g, m, dt) {
     const T_ = THIEVES.find((x) => x.id === m.thief);
     if (T_) { g.tauntAt = g.time; g.fx({ t: 'say', id: m.id, text: g.rng.pick(T_.says) }); }
   }
+  // looters: off to empty our chests, then home with it (you can see what they've got)
+  if (!m.wild && lootTick(g, m, dt, spd)) return;
   // the special ones
   if (m.hoarder) return shipEaterTick(g, m, dt, spd, w, t, room);
   if (m.walker && m.boss) return walkerTick(g, m, dt, spd, w, t);
