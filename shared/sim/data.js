@@ -91,7 +91,7 @@ export const BRIDGE_W = 6;          // the bridge is 6 tiles wide; a 4-wide hall
 export const BUYABLE_ROOMS = [
   { type: 'engine',   cost: 160, desc: 'Another engine: faster descent, more fuel burn, more for the engineers to fix.' },
   { type: 'storage',  cost: 90,  desc: '+40 vault capacity. Gems overflow without it.' },
-  { type: 'quarters', cost: 80,  desc: 'Big bunk room (2 slots). Crew respawn faster, and you can pick it as a respawn point.' },
+  { type: 'quarters', cost: 80,  max: 2, desc: 'Big bunk room (2 slots, at most 2 of them). Crew respawn faster, and you can pick it as a respawn point.' },
   { type: 'power',    cost: 150, desc: '+3 power cells for the scientist to route to engines, bubbles, guns, systems and the galley.' },
   { type: 'hall',     cost: 110, desc: 'Another auto-feeder hall. More gems, ore and food rain down.' },
 ];

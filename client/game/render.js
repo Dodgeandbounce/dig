@@ -113,10 +113,11 @@ export function createRenderer(canvas) {
         break;
       }
       case 'catapult': cam.shake = Math.min(10, cam.shake + 4); texts.push(txt(e.x, e.y - 34, 'THWANG!', '#ffd090', 1, 16)); for (let k = 0; k < 10; k++) parts.push(p(e.x, e.y, (R() - .5) * 120, -60 - R() * 100, 0.5, R() < .5 ? '#7a5630' : '#c8b080', 2.5, true)); break;
-      case 'shipram': if (e.miss) { texts.push(txt(e.x, e.y - 30, 'SWERVE!', '#9ad0ff', 1.2, 18)); cam.shake = Math.min(14, cam.shake + 5); break; }
+      case 'shipram':
         cam.shake = Math.min(30, cam.shake + (e.stance === 'ram' ? 22 : 14)); flash = 0.4; flashColor = '255,190,130';
-        texts.push(txt(e.x, e.y - 34, e.stance === 'ram' ? 'CRUNCH!' : 'WHAM!', '#ffc090', 1.2, 22));
+        texts.push(txt(e.x, e.y - 34, e.stance === 'ram' ? 'CRUNCH!' : e.stance === 'evade' ? 'SCRAPE!' : 'WHAM!', '#ffc090', 1.2, 22));
         if (e.us) texts.push(txt(e.x + 40, e.y - 10, `-${e.us} hull`, '#ff7060', 1.4, 13));
+        if (e.them) texts.push(txt(e.x - 40, e.y - 54, `them -${e.them}`, '#ffd080', 1.4, 13));
         for (let k = 0; k < 36; k++) { const a = R() * 7, s = 100 + R() * 320; parts.push(p(e.x, e.y, Math.cos(a) * s, Math.sin(a) * s, 0.8, R() < .4 ? '#ffd090' : R() < .7 ? '#8a8a90' : '#5a4030', 3 + R() * 3, true)); }
         parts.push({ ring: true, x: e.x, y: e.y, r: 6, R: 120, life: 0.35, max: 0.35, color: '255,210,160' }); break;
       case 'rammed': cam.shake = 26; flash = 0.7; flashColor = '255,200,140'; texts.push(txt(e.x, e.y - 40, '💥 RAMMED!', '#ffd0a0', 2, 24)); for (let k = 0; k < 40; k++) { const a = R() * 7, s = 80 + R() * 260; parts.push(p(e.x, e.y, Math.cos(a) * s, Math.sin(a) * s, 0.9, R() < .5 ? '#6a4a30' : '#9a9aa0', 4 + R() * 3, true)); } break;
@@ -445,7 +446,7 @@ export function createRenderer(canvas) {
       // the raised rooms (observatory lounge, bridge): a platform up a few steps, stairs at every door
       if (room.owner === 'us' && (room.type === 'lounge' || room.type === 'bridge')) drawRaised(ctxs, g, room, ri);
       // furniture: the engine's turbine, the janitor's closet, bunk beds, the urchid's palms and pool
-      if (room.owner === 'us') drawRoomDecor(ctxs, room, t, room.type === 'quarters' ? { colors: g.crew.map((c) => shade(CLASSES[c.cls].color, -25)) } : room.type === 'vat' ? { water: (g.ship.water || 0) / (g.ship.waterMax || 1), amount: g.ship.water || 0 } : {});
+      if (room.owner === 'us') drawRoomDecor(ctxs, room, t, room.type === 'quarters' ? { colors: g.crew.map((c) => shade(CLASSES[c.cls].color, -25)) } : room.type === 'vat' ? { water: (g.ship.water || 0) / (g.ship.waterMax || 1), amount: g.ship.water || 0 } : room.type === 'shield' ? { bubbles: g.ship.bubble || 0, bubbleMax: g.ship.bubbleMax || 1 } : {});
       // the fire hose reel on the wall
       if (room.owner === 'us' && room.hose && !room.gone) drawHoseReel(ctxs, room.hose, g.crew.some((c) => c.hose === ri), t, me && Math.hypot(me.x - room.hose.x, me.y - room.hose.y) < 40);
       if (room.owner === 'us' && room.type === 'bridge') drawBridgeWindow(ctxs, g, room, t);
@@ -542,6 +543,8 @@ export function createRenderer(canvas) {
         const lr = g.rooms.find((r) => r.type === 'lounge' && r.owner === 'us' && !r.gone);
         if (lr && Math.hypot(a.x - lr.station.x, a.y - lr.station.y) < 20) { const high = a.secret?.throne ? 34 + 6 * a.secret.throne : 0; drawCrew(ctxs, { ...a, x: lr.station.x - 3, y: lr.station.y + 4 - high, facing: 0 }, t, { own: a === me }); continue; }
       }
+      // in one of Sarge's makeshift tanks: a riveted scrap hull on treads round them, the barrel where they aim
+      if (a.team === 'crew' && a.cls && a.alive && a.makeshift?.up === 3 && a.makeshift.ammo > 0 && !a.makeshift.away) drawMakeshiftTank(ctxs, a, t);
       if (a.team === 'crew' && a.cls && a.resting && a.alive) {
         // asleep in a bed: tucked in, a few z's floating up
         drawCrew(ctxs, { ...a, facing: -Math.PI / 2 }, t, { own: a === me });
@@ -1540,7 +1543,9 @@ export function createRenderer(canvas) {
       case 'food': c.fillStyle = { grub: '#e0c080', shroom: '#c06080', fish: '#80b0e0', spice: '#e04020' }[pk.sub] || '#f07070'; c.beginPath(); c.arc(pk.x, y, 5, 0, 7); c.fill(); break;
       case 'coin': c.fillStyle = '#f4c542'; c.beginPath(); c.arc(pk.x, y, 4.5, 0, 7); c.fill(); c.strokeStyle = '#a07a10'; c.lineWidth = 1; c.stroke(); break;
       case 'crop': c.fillStyle = '#e0c040'; c.beginPath(); c.arc(pk.x, y, 5, 0, 7); c.fill(); break;
-      case 'gun': c.strokeStyle = '#90a050'; c.lineWidth = 4; c.beginPath(); c.moveTo(pk.x - 8, y); c.lineTo(pk.x + 8, y); c.stroke(); break;
+      case 'gun': c.strokeStyle = ['#90a050', '#a08050', '#a0a0a0', '#708060'][pk.up || 0]; c.lineWidth = 4 + 2 * (pk.up || 0); c.beginPath(); c.moveTo(pk.x - 8 - 2 * (pk.up || 0), y); c.lineTo(pk.x + 8 + 2 * (pk.up || 0), y); c.stroke();
+        if (pk.up) { c.fillStyle = '#e0e8c0'; c.font = 'bold 8px system-ui'; c.textAlign = 'center'; c.fillText(['', 'CANNON', 'MINIGUN', 'TANK'][pk.up], pk.x, y - 9); c.textAlign = 'left'; }
+        break;
       case 'candy': { // a wrapped sweet, twisted at both ends (the rainbow one cycles through every colour)
         const col = pk.sub === 'rainbow' ? `hsl(${(t * 240 + pk.id * 40) % 360},90%,60%)` : (CANDY_COL[pk.sub] || '#fff');
         c.save(); c.translate(pk.x, y); c.rotate(Math.sin(t * 2 + pk.id) * 0.3);
@@ -1554,6 +1559,23 @@ export function createRenderer(canvas) {
         break;
       }
     }
+  }
+  function drawMakeshiftTank(c, a, t) {
+    c.save(); c.translate(a.x, a.y + 4);
+    const mv = a.moving ? t * 30 : 0;
+    // treads
+    for (const s of [-1, 1]) {
+      c.fillStyle = '#2a2622'; c.fillRect(-19, s * 13 - 4, 38, 8);
+      c.fillStyle = '#5a5248'; for (let k = 0; k < 7; k++) c.fillRect(-18 + ((k * 6 + mv) % 36), s * 13 - 3, 3, 6);
+    }
+    // the hull: odd bits of scrap plate bolted together
+    c.fillStyle = '#6a6a5a'; c.fillRect(-16, -10, 32, 20);
+    c.fillStyle = '#7a5a3a'; c.fillRect(-16, -10, 12, 9); c.fillStyle = '#5a6a6a'; c.fillRect(4, 2, 12, 8);
+    c.strokeStyle = '#2a2a24'; c.lineWidth = 2; c.strokeRect(-16, -10, 32, 20);
+    c.fillStyle = '#c8c0a8'; for (const [x, y] of [[-13, -7], [13, -7], [-13, 7], [13, 7]]) { c.beginPath(); c.arc(x, y, 1.4, 0, 7); c.fill(); }
+    // the barrel
+    c.rotate(a.facing || 0); c.fillStyle = '#4a4a40'; c.fillRect(6, -3, 22, 6); c.fillStyle = '#2a2a24'; c.fillRect(26, -4, 4, 8);
+    c.restore();
   }
   const CANDY_COL = { green: '#50e060', red: '#ff4040', blue: '#4080ff', white: '#f4f4ff', yellow: '#f4d030' };
 
@@ -1693,7 +1715,9 @@ export function createRenderer(canvas) {
       // a rammer: it backs off and charges, slamming its nose into our hull
       const B = g.box, gap = es.side === 'top' ? B.y0 - (R.y0 + R.h) : R.y0 - B.y1;
       const lunge = es.ramming ? Math.max(0, Math.min(1, es.lunge || 0)) : 0, back = es.ramming ? Math.max(0, (es.ramT || 0) - 3) * 0.6 : 0;
-      const off = (1 - k) * (1 - k) * 900 * dir - dir * lunge * Math.max(0, gap - 0.4) * TILE + dir * back * TILE;
+      // (and the shoving match: winning it, they press right up against us; losing it, we drive them back)
+      const shoveOff = es.ramming ? -dir * (es.push || 0) * 1.2 * TILE : 0;
+      const off = (1 - k) * (1 - k) * 900 * dir - dir * lunge * Math.max(0, gap - 0.4) * TILE + dir * back * TILE + shoveOff;
       const x0 = R.x0 * TILE, y0 = R.y0 * TILE + off, w = R.w * TILE, h = R.h * TILE;
       c.save();
       c.globalAlpha = 0.35 + 0.55 * k;
@@ -1713,12 +1737,16 @@ export function createRenderer(canvas) {
       // dirt spraying off it
       if (Math.random() < 0.5) parts.push(p(nx + (Math.random() - .5) * 100, ny - dir * 4 * TILE, (Math.random() - .5) * 200, -dir * 120 * Math.random(), 0.6, '#4a3626', 4, true));
       c.globalAlpha = 1;
-      c.fillStyle = '#ff6a3a'; c.font = 'bold 16px system-ui'; c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillStyle = es.neutral ? '#ffe060' : es.friendly ? '#7cff8a' : '#ff6a3a'; c.font = 'bold 16px system-ui'; c.textAlign = 'center'; c.textBaseline = 'middle';
       if (es.ramming) {
         c.fillText(`💢 ${es.name} — RAMMING US`, x0 + w / 2, y0 + h / 2 - 12);
-        c.fillStyle = '#0c0907'; c.fillRect(x0 + w / 2 - 90, y0 + h / 2 + 2, 180, 10); c.fillStyle = es.hull > es.hullMax * 0.5 ? '#e0703a' : '#ff3a2a'; c.fillRect(x0 + w / 2 - 90, y0 + h / 2 + 2, 180 * Math.max(0, es.hull / es.hullMax), 10);
-        c.fillStyle = '#fff'; c.fillRect(x0 + w / 2, y0 + h / 2, 2, 14);   // (half: break it here and we're through)
-      } else c.fillText(`${es.rammer ? '💢' : '☠'} ${es.name} — ${es.rammer ? 'coming to ram us' : 'docking'} in ${Math.max(0, Math.ceil(es.approachT))}s`, x0 + w / 2, y0 + h / 2);
+        // the shoving match: the marker slides toward whoever's losing
+        const push = es.push || 0, bx = x0 + w / 2 - 90, by = y0 + h / 2 + 2;
+        const gr = c.createLinearGradient(bx, 0, bx + 180, 0); gr.addColorStop(0, '#3aa0ff'); gr.addColorStop(0.5, '#3a3430'); gr.addColorStop(1, '#ff4a2a');
+        c.fillStyle = '#0c0907'; c.fillRect(bx - 2, by - 2, 184, 14); c.fillStyle = gr; c.fillRect(bx, by, 180, 10);
+        c.fillStyle = '#fff'; c.fillRect(bx + 90 + push * 88 - 2, by - 3, 4, 16);
+        c.font = 'bold 10px system-ui'; c.fillStyle = '#cfe4ff'; c.fillText('US', bx - 14, by + 5); c.fillStyle = '#ffc0b0'; c.fillText('THEM', bx + 200, by + 5);
+      } else c.fillText(`${es.rammer ? '💢' : es.neutral ? '❔' : es.friendly ? '🤝' : '☠'} ${es.name} — ${es.rammer ? 'coming to ram us' : 'docking'} in ${Math.max(0, Math.ceil(es.approachT))}s`, x0 + w / 2, y0 + h / 2);
       c.restore();
     }
   }

@@ -19,7 +19,10 @@ import { removableRooms, fitsAfter, shipFull, CRITICAL_ROOMS } from '../shared/s
 import { CLASS_GEAR, gearLevel, dirtyRooms, TELEPORT_COST, TELEPORT_ROOMS } from '../shared/sim/gear.js';
 import { tunnelTargets, catapultTargets, catapultAt, TUNNEL_COST, CATAPULT_COST } from '../shared/sim/siege.js';
 import { PLANTS, plantOf, seedsFor, cropName, cropPrice } from '../shared/sim/farm.js';
-import { RARITIES, ELEMENTS, BASES, MYTHICS, PART_NAMES, INV_MAX, CHEST_MAX, rarityOf, canEquip, canOpen, chestItems, itemMul } from '../shared/sim/items.js';
+import { RARITIES, ELEMENTS, BASES, MYTHICS, PART_NAMES, INV_MAX, CHEST_MAX, rarityOf, canEquip, canOpen, chestItems, itemMul, itemValue } from '../shared/sim/items.js';
+import { sellable, sellPrice, sellRate, isPlainWeapon } from '../shared/sim/stash.js';
+import { MAKESHIFT_UP } from '../shared/sim/classes.js';
+import { RAM_BREAK } from '../shared/sim/rammer.js';
 import { VANITY, canBuy, isGod, lookFor } from '../shared/vanity.js';
 import { CLASS_ORDER, CLASS_STAT } from '../shared/sim/data.js';
 
@@ -289,14 +292,14 @@ export function createUI(root, api) {
         </div>`);
       setHtml(duel, `
         <div class="ships">${ships.map((es) => es.docked ? `
-        <div class="side them ${es.done ? 'beaten' : ''}"><b>${esc(es.name)}${es.surrendered ? ' 🏳' : es.destroyed ? ' 💥' : es.fled ? ' (fled)' : ''}</b>${es.spec ? `<small class="spec">${SPEC_NAMES[es.spec] || es.spec}</small>` : ''}
+        <div class="side them ${shipSide(es)} ${es.done ? 'beaten' : ''}"><b>${shipIcon(es)}${esc(es.name)}${es.surrendered ? ' 🏳' : es.destroyed ? ' 💥' : es.fled ? ' (fled)' : ''}</b>${shipNote(es)}${es.spec ? `<small class="spec">${SPEC_NAMES[es.spec] || es.spec}</small>` : ''}
           ${es.plasma > 0 ? `<div class="dbar plasma"><label>⚡ Plasma shield (board & smash it)</label><div><i style="width:${pct(es.plasma, es.plasmaMax || es.plasma)}"></i></div></div>` : ''}
           <div class="dbar hullb"><label>Hull</label><div><i style="width:${pct(es.hull, es.hullMax)}"></i></div></div>
-          ${es.done ? '' : `<div class="dbar"><label>Gun</label><div><i style="width:${pct(es.gunT, es.gunPeriod)}"></i></div></div>
+          ${es.done || es.friendly ? '' : `<div class="dbar"><label>Gun</label><div><i style="width:${pct(es.gunT, es.gunPeriod)}"></i></div></div>
           <small>bubble ${'●'.repeat(es.bubble)}${'○'.repeat(Math.max(0, es.bubbleMax - es.bubble))} · ${es.crewLeft} more boarders${es.fleeT > 6 ? ' · <b class="bad">fleeing!</b>' : ''}</small>
           ${es.guns?.length ? `<small>rack: ${es.guns.map((gn) => `<span class="${gn.on ? '' : 'off'}" style="color:${rarColor(gn.id)}">${SHIP_GUNS[gn.id]?.name || gn.id}${gn.on ? '' : ' (dark)'}</span>`).join(', ')}</small>` : ''}
           ${es.crewCls?.length ? `<small class="ecrew">crew: ${es.crewCls.map((cl) => { const up = g.mobs.some((m) => m.alive && m.officer === cl && m.esId === es.id); return `<span class="${up ? '' : 'down'}">${CLASSES[cl].name}${up ? '' : ' ✗'}</span>`; }).join(' · ')}</small>` : ''}`}
-        </div>` : `<div class="side them incoming"><b>☠ ${esc(es.name)}</b><small>${es.ramming ? `💢 ramming us · hull ${Math.round(es.hull / es.hullMax * 100)}% (breaks at 50%)` : `${es.rammer ? 'coming to ram us' : 'docking'} in ${Math.max(0, Math.ceil(es.approachT))}s`}</small></div>`).join('')}</div>`);
+        </div>` : es.ramming ? ramHtml(g, es) : `<div class="side them incoming ${shipSide(es)}"><b>${shipIcon(es) || '☠ '}${esc(es.name)}</b>${shipNote(es)}<small>${es.rammer ? 'coming to ram us' : 'docking'} in ${Math.max(0, Math.ceil(es.approachT))}s</small></div>`).join('')}</div>`);
     } else if (g.squid) {
       ours.classList.add('hidden');
       duel.classList.remove('hidden');
@@ -495,7 +498,7 @@ export function createUI(root, api) {
     if (me.cls === 'engineer') { const n = g.objs.filter((o) => o.kind === 'turret' && o.owner === me.id).length, max = 2 + me.upgrades[1]; extra.push(`<b class="${n >= max ? 'good' : ''}">Turrets ${n}/${max}</b>`); }
     if (me.cls === 'agent') extra.push(`Mission rank ${me.missionRank || 0}${me.disguise != null ? ` · <b class="good">disguised as ${esc(g.roster[me.disguise]?.name || '?')}</b>` : ''}${(me.missionRank || 0) >= 4 ? ' · laser' : ''}`);
     if (me.cls === 'slots' && me.coinWinT > 0) extra.push(`<b class="good">WINNING STREAK ×${me.coinWinMul} (${Math.ceil(me.coinWinT)}s)</b>`);
-    if (me.makeshift?.ammo > 0) extra.push(`<b class="good">Makeshift gun: ${me.makeshift.ammo} shots ${me.makeshift.away ? "(put away: X to draw it)" : "(LMB · X to swap back)"}</b>`);
+    if (me.makeshift?.ammo > 0) extra.push(`<b class="good">Makeshift ${MAKESHIFT_UP[me.makeshift.up || 0]?.name || 'gun'}: ${me.makeshift.ammo} shots ${me.makeshift.away ? "(put away: X to draw it)" : "(LMB · X to swap back)"}</b>`);
     if (me.cls === 'urchid') extra.push('Contributes nothing. Cannot die. Living the dream.');
     const ready = xpReady(me);
     el.innerHTML = `
@@ -633,6 +636,21 @@ export function createUI(root, api) {
     return `<div class="slot ${cd > 0 ? 'cd' : ''}" title="${esc(desc)}"><kbd>${key}</kbd><span>${esc(label)}</span>${cd > 0.05 ? `<i style="height:${(f * 100).toFixed(0)}%"></i><em>${cd.toFixed(1)}</em>` : ''}</div>`;
   }
 
+  /** Whose side a ship's on: ours (green), nobody's yet (yellow), or theirs (red). */
+  const shipSide = (es) => (es.neutral ? 'neutral' : es.friendly ? 'ally' : '');
+  const shipIcon = (es) => (es.neutral ? '❔ ' : es.friendly ? '🤝 ' : es.betrayed ? '🗡 ' : '');
+  const shipNote = (es) => (es.neutral ? '<small class="sidenote">neutral: watching to see who wins…</small>' : es.friendly ? '<small class="sidenote">on our side</small>' : es.betrayed ? '<small class="sidenote">betrayed us!</small>' : '');
+  /** A ship ramming us: the shoving match (who's pushing whom) and how close each hull is to being broken into. */
+  function ramHtml(g, es) {
+    const fu = (es.ramLossUs || 0) / g.ship.hullMax, ft = (es.ramLoss || 0) / es.hullMax, push = es.push || 0;
+    const st = { ram: '💥 driving into them', evade: '🛞 steering away', hold: '✋ just holding on', none: '⚠ nobody at the helm!' }[es.stance] || '';
+    return `<div class="side them incoming ramside"><b>💢 ${esc(es.name)}</b><small>ramming us · ${st}</small>
+      <div class="tug" title="Who's winning the shove"><span>us</span><div><i style="left:${(50 + push * 50).toFixed(0)}%"></i></div><span>them</span></div>
+      <small>${push > 0.15 ? '<b class="bad">They\'re shoving us about!</b>' : push < -0.15 ? '<b class="good">We\'re pushing them back!</b>' : 'Dead even…'}</small>
+      <div class="dbar hullb"><label>Our hull -${Math.round(fu * 100)}%</label><div><i style="width:${Math.min(100, fu / RAM_BREAK * 100).toFixed(0)}%"></i></div></div>
+      <div class="dbar"><label>Theirs -${Math.round(ft * 100)}%</label><div><i style="width:${Math.min(100, ft / RAM_BREAK * 100).toFixed(0)}%"></i></div></div>
+      <small>First to lose ${Math.round(RAM_BREAK * 100)}% gets broken into.</small></div>`;
+  }
   /** The class's headline stat (kills, repairs, messes cleaned...). */
   function statHtml(c) {
     const S = CLASS_STAT[c.cls]; if (!S) return '';
@@ -719,6 +737,11 @@ export function createUI(root, api) {
     if (!g.storyOpen && g.phase !== 'route') return false;
     return votes?.[me.id] != null || (myVote != null && myVote === voteKey(g));
   }
+  /** The button that closes a story beat: at a port (or a city, a depot, a dock) it takes you in. */
+  function storyGo(g) {
+    if (g?.phase !== 'port' || !g.port) return 'Keep digging';
+    return { city: 'Go into the city', port: 'Go into the port', fuel: 'Go into the fuel depot', repair: 'Go into the repair dock' }[g.port.kind] || 'Go ashore';
+  }
   function storyHtml(s, g, me) {
     if (!s) return '';
     const humans = g ? g.crew.filter((c) => c.human) : [];
@@ -730,7 +753,7 @@ export function createUI(root, api) {
     const head = !voting ? '' : (s.joe || s.readAll) && !s.choices ? `<p class="votehint">📜 Everyone aboard reads ${s.readAll ? 'this' : "Joe's notes"} before we go on. ${left} of ${humans.length} still reading.${mine != null ? ' Go defend the ship while you wait.' : ''}</p>`
       : `<p class="votehint">🗳 Everyone aboard votes on this one. ${left} of ${humans.length} still to vote.${mine != null ? ' You voted: go defend the ship while you wait.' : ''}</p>`;
     const btns = s.choices ? head + s.choices.map((c) => `<button class="${mine === c.id ? 'voted' : ''}" ${mine != null ? 'disabled' : ''} data-act='${JSON.stringify({ t: 'storyOk', choice: c.id })}'>${esc(c.label)}${voting && count(c.id) ? ` · ${count(c.id)}` : ''}</button>`).join('')
-      : voting ? head + `<button ${mine != null ? 'disabled' : ''} data-act='{"t":"storyOk"}'>${mine != null ? 'Waiting for the others…' : s.kind === 'journal' ? 'Close the journal' : s.joe ? "I've read it" : 'Keep digging'}</button>` : `<button data-act='{"t":"storyOk"}'>${s.kind === 'journal' ? 'Close the journal' : 'Keep digging'}</button>`;
+      : voting ? head + `<button ${mine != null ? 'disabled' : ''} data-act='{"t":"storyOk"}'>${mine != null ? 'Waiting for the others…' : s.kind === 'journal' ? 'Close the journal' : s.joe ? "I've read it" : storyGo(g)}</button>` : `<button data-act='{"t":"storyOk"}'>${s.kind === 'journal' ? 'Close the journal' : storyGo(g)}</button>`;
     const look = s.style || (s.joe ? 'journal' : '');
     // Joe's finds look like what they are: a torn, stained journal page in his scrawl, or words gouged into rock
     if (look === 'journal' || look === 'wall') return `<div class="story ${s.kind} ${look}"><div class="sheet"><h2>${esc(s.title)}</h2>${s.lines.map((l, i) => `<p class="${i === 0 ? 'main' : i === 1 ? 'hook' : 'aside'}">${esc(l)}</p>`).join('')}</div><div class="row">${btns}</div></div>`;
@@ -808,10 +831,12 @@ export function createUI(root, api) {
         <div class="item"><b>🍖 Groceries</b><span>1 grub, shroom, fish, spice</span>${btn('Buy (15)', { t: 'buyFood' }, me.wallet >= 15)}</div>
         ${P.kind === 'city' ? Object.entries(FURNITURE).map(([id, F]) => { const n = (s.furniture || []).filter((f) => f.type === id).length;
           return `<div class="item city"><b>${F.icon} ${F.name} <small>${n}/${F.max}</small></b><span>${F.desc} Only in the Deep Cities.</span>${btn(`Buy (${F.cost}) · pick a room`, { pickF: id }, me.wallet >= F.cost && n < F.max)}</div>`; }).join('') : ''}
-        ${s.items.map((it, i) => { const G = SHIP_GUNS[it.id]; const price = Math.max(40, Math.round((G.cost || 80) * 0.5)); return `<div class="item"><b>🔫 Sell ${G.name}</b><span>Sitting in storage, not in the rack${sellsWeapons(g, me) ? '' : ' · only the missile tech sells weapons'}</span>${btn(`Sell (${price})`, { t: 'sellGun', item: i }, sellsWeapons(g, me))}</div>`; }).join('')}
+        ${s.items.map((it, i) => { const G = SHIP_GUNS[it.id]; const price = Math.max(40, Math.round((G.cost || 80) * 0.5)); return `<div class="item"><b>🔫 Sell <span style="color:${rarColor(it.id)}">${G.name}</span> <small style="color:${rarColor(it.id)}">${G.rarity}</small></b><span>Sitting in storage, not in the rack${sellsWeapons(g, me) ? '' : ' · only the missile tech sells weapons'}</span>${btn(`Sell (${price})`, { t: 'sellGun', item: i }, sellsWeapons(g, me))}</div>`; }).join('')}
+        ${s.items.length > 1 && sellsWeapons(g, me) ? `<div class="item"><b>🔫 Sell every stored gun</b><span>${s.items.length} guns</span>${btn(`Sell all (${s.items.reduce((a, it) => a + Math.max(40, Math.round((SHIP_GUNS[it.id].cost || 80) * 0.5)), 0)})`, { t: 'sellGun', all: true })}</div>` : ''}
         ${s.food.crops ? `<div class="item"><b>🌽 Sell crops</b><span>${s.food.crops} crops</span>${btn('Sell', { t: 'sellCrops' })}</div>` : ''}
         ${me.cls === 'agent' ? `<div class="item"><b>🍸 Meet a contact</b><span>Swap "knowledge" for "information": more marked targets</span>${btn('Buy intel (40)', { t: 'buyIntel' }, me.wallet >= 40)}</div>` : ''}` : ''}
       </div>`;
+      body += lootSellHtml(g, me, btn);
     } else if (portTab === 'chef') {
       body = chefMarketHtml(g, me, btn);
     } else if (portTab === 'ship') {
@@ -827,7 +852,8 @@ export function createUI(root, api) {
         const used = g.ourRooms.reduce((a, r) => { const [w, h] = roomSize(r.type); return a + w * h; }, 0);
         const full = shipFull(g), tear = me.cls === 'guard' && full ? removableRooms(g) : [];
         body = `<p class="muted">The ship grows one room at a time. New crew bring their own room. ${used}/${SHIP_COLS * SHIP_ROWS} slots used.</p><div class="grid2">${BUYABLE_ROOMS.map((r) => { const n = g.ourRooms.filter((x) => x.type === r.type).length; const cost = Math.round(r.cost * (1 + 0.5 * n));
-          return `<div class="item"><b>${ROOMS[r.type].name} <small>×${n}</small></b><span>${r.desc}</span>${btn(`Build (${cost})`, { pick: r.type }, me.wallet >= cost && g.freeSlots(r.type).length > 0)}</div>`; }).join('')}</div>${shipMapHtml(g, null)}
+          const maxed = r.max && n >= r.max;
+          return `<div class="item"><b>${ROOMS[r.type].name} <small>×${n}${r.max ? `/${r.max}` : ''}</small></b><span>${r.desc}</span>${maxed ? '<em>MAX</em>' : btn(`Build (${cost})`, { pick: r.type }, me.wallet >= cost && g.freeSlots(r.type).length > 0)}</div>`; }).join('')}</div>${shipMapHtml(g, null)}
           ${tear.length ? `<h3>🔑 Room master</h3><p class="muted">You're Keen: tear a room out to free its slot (rooms the ship can't run without aren't listed).</p><div class="grid2">${tear.map((i) => { const r = g.ourRooms[i]; return `<div class="item"><b>${esc(ROOMS[r.type].name)}</b><span>slot ${r.sx + 1},${r.sy + 1}</span>${btn(CRITICAL_ROOMS[r.type] ? '⚠ Tear it out' : 'Tear it out', { tearAsk: { t: 'demolish', room: i } })}</div>`; }).join('')}</div>` : me.cls === 'guard' && !full ? `<h3>🔑 Room master</h3><p class="muted">You're Keen: once every slot on the ship is taken, you can tear rooms out here to make space. There's still room to build.</p>` : ''}`;
       }
     } else if (portTab === 'crew') {
@@ -1080,6 +1106,16 @@ export function createUI(root, api) {
       <p>An arrow on your watch points the way. Shooting gives away a disguise.</p>
       <div class="row"><button data-act='${JSON.stringify(disguised ? { t: 'disguise', off: true } : { t: 'disguise' })}'>${disguised ? 'Take the disguise off' : `Put on the ${esc(M.name)} uniform (disguise)`}</button><button class="ghost" data-act='{"close":1}'>Burn after reading</button></div></div>`;
   }
+  /** Your own loot stall: what's in your inventory and your own chest (nobody else sees it). */
+  function lootSellHtml(g, me, btn) {
+    if (!sellRate(g)) return '';
+    const { inv, box, all } = sellable(g, me);
+    const weapons = all.filter(isPlainWeapon);
+    const row = (it, where) => `<div class="item inv sell"><div>${itemName(it)} <small class="muted">· ${rarityOf(it).name}${it.kind === 'part' ? ' · mythic part' : ''} · ${where}</small></div>${btn(`Sell (${sellPrice(g, it)})`, { t: 'sellItem', item: it.id })}</div>`;
+    return `<h3>🗡 Sell your loot <small class="muted">only you can see this stall · your inventory and your own chest${g.port?.kind === 'city' ? ' · the Deep City pays 10% more' : g.trader ? ' · the trader pays 90%' : ''}</small></h3>
+      ${all.length ? `<div class="invlist">${inv.map((it) => row(it, 'carrying')).join('')}${box.map((it) => row(it, 'in your chest')).join('')}</div>
+      ${weapons.length > 1 ? `<div class="row">${btn(`💰 Sell all weapons (${weapons.length} for ${weapons.reduce((a, it) => a + sellPrice(g, it), 0)})`, { t: 'sellItem', all: 'weapons' })}</div>` : ''}` : '<p class="muted">Nothing to sell. (Loot from boarders and their ships\' chests ends up here: your pockets and your own chest.)</p>'}`;
+  }
   /** A trader alongside (random event): missiles and scrap both ways, plus guns you can't get anywhere else. */
   function traderHtml(g, me) {
     const T_ = g.trader; if (!T_) return '';
@@ -1094,7 +1130,7 @@ export function createUI(root, api) {
         <div class="item"><b>Buy 20 scrap</b><span>${T_.scrapPrice}</span>${btn(`Buy (${T_.scrapPrice})`, { t: 'trade', what: 'buyScrap' }, me.wallet >= T_.scrapPrice)}</div>
         ${s.goldBars ? `<div class="item gold"><b>🥇 Sell gold</b><span>${s.goldBars} bars · they pay ${Math.round(goldBarValue(g.tier) * (T_.gold ? 1.1 : 1))} a bar${T_.gold ? ' (they came for it: a little extra)' : ''}, split between the crew</span><div class="row">${btn('Sell 1', { t: 'trade', what: 'sellGold' })}${btn('Sell all', { t: 'trade', what: 'sellGold', all: true })}</div></div>` : ''}
         ${T_.guns.map((id, i) => { const G = SHIP_GUNS[id]; return `<div class="item"><b>${gunLabel(id)} <small>⚡${G.power}</small>${G.trader ? ' <small class="good">trader only</small>' : ''}</b><span>${G.desc}</span>${btn(`Buy (${G.cost})`, { t: 'trade', what: 'buyGun', i }, me.wallet >= G.cost)}</div>`; }).join('')}
-      </div><div class="row end"><button data-act='{"close":1}'>Done</button></div>`;
+      </div>${lootSellHtml(g, me, btn)}<div class="row end"><button data-act='{"close":1}'>Done</button></div>`;
   }
   /** Keen, the room master: the ship is full and somebody new wants to sign on. Which room comes out? */
   /** An item's name in its rarity's colour (legendary is a rainbow, mythic pulses orange to red). */
@@ -1115,8 +1151,23 @@ export function createUI(root, api) {
       <p>⚔ Holding: ${me.equip ? `${itemLine(me.equip, me)} ${btn('Put away', { t: 'equip', item: null }, inv.length < INV_MAX)}` : '<span class="muted">your own class weapon</span>'}</p>
       <div class="invlist">${inv.map((it) => `<div class="item inv"><div>${itemLine(it, me)}</div><div class="row">${it.kind === 'crop' ? btn('😋 Eat', { t: 'useCrop', item: it.id, how: 'eat' }) + btn('🍲 To the galley', { t: 'useCrop', item: it.id, how: 'galley' }) : ''}${it.kind === 'weapon' ? btn('Hold it', { t: 'equip', item: it.id }, canEquip(me, it)) : ''}${btn('Drop', { t: 'dropItem', item: it.id })}</div></div>`).join('') || '<p class="muted">Nothing yet. Boarders drop loot, and their ships have chests full of it.</p>'}</div>
       <h3>✦ ${esc(MYTHICS[me.cls] || '')}</h3><p class="muted">Collect all six parts and it assembles itself. ${parts.map((h, k) => `<span class="${h ? 'good' : ''}">${h ? '✔' : '·'} ${PART_NAMES[k]}</span>`).join(' ')}</p>
-      <p class="muted">Your personal chest is in your own room (only you can open it). The vault chests are the whole ship's. You drop what you're carrying when you go down.</p>
+      <p class="muted">Your personal chest is in your own room (only you can open it). The vault chests are the whole ship's. You drop what you're carrying when you go down. Drop something and you can't pick it back up for 15 seconds. Sell loot at ports, Deep Cities and traders.</p>
+      ${weaponChartHtml(me)}
       <div class="row end"><button data-act='{"close":1}'>Done</button></div>`;
+  }
+  /** Every kind of weapon there is: the rarities (how hard each hits, what it sells for), the elements, and who can hold what. */
+  function weaponChartHtml(me) {
+    const sw = (c) => (c.startsWith('#') ? `style="color:${c}"` : '');
+    return `<details class="wchart" open><summary>📊 Weapon chart</summary><div class="wcols">
+      <table><thead><tr><th>Rarity</th><th>Damage</th><th>Sells for</th></tr></thead><tbody>
+        ${RARITIES.map((R, i) => `<tr><td><span class="itn rar-${R.id}" ${sw(R.color)}>${R.name}</span></td><td>x${(1 + 0.12 * i).toFixed(2)}</td><td>${Math.round(itemValue({ kind: 'weapon', r: i }))}</td></tr>`).join('')}
+        <tr><td><span class="itn rar-mythic">Mythic</span></td><td>x3.00 + ½ damage taken</td><td>${itemValue({ kind: 'weapon', mythic: true })}</td></tr>
+        <tr><td><span class="itn rar-mythic">Mythic part</span></td><td>6 make one</td><td>${itemValue({ kind: 'part' })}</td></tr></tbody></table>
+      <table><thead><tr><th>Element</th><th>What it does</th></tr></thead><tbody>
+        ${Object.values(ELEMENTS).map((E) => `<tr><td style="color:${E.color}">${E.name}</td><td>${esc(E.desc)}</td></tr>`).join('')}</tbody></table>
+      <table><thead><tr><th>Weapon</th><th>Who can hold it</th></tr></thead><tbody>
+        ${BASES.map((B) => `<tr class="${B.tags.includes(me.cls) ? 'mine' : ''}"><td>${B.name}</td><td>${B.tags.map((t) => esc(CLASSES[t]?.name || t)).join(', ')}</td></tr>`).join('')}</tbody></table>
+    </div></details>`;
   }
   function chestHtml(g, me, d) {
     const btn = (label, act, ok = true) => `<button ${ok ? '' : 'disabled'} data-act='${JSON.stringify(act)}'>${label}</button>`;
@@ -1271,7 +1322,10 @@ export function createUI(root, api) {
             return `<div class="item ${powered ? '' : 'off'}"><b>${(me.locked || []).includes(r.id) ? '🔒 ' : ''}${r.name} <small>+${heal} HP${r.power ? ` · ⚡${r.power}` : ''} · ${KITCHEN_GEAR[recipeGear(r)].icon}</small></b><span>${Object.entries(r.needs).map(([k, v]) => `${v} ${CHEF_FOODS[k]?.name || k} (${s.food[k] || 0})`).join(', ')} → ${r.text}</span>${btn(!geared ? `Needs a ${KITCHEN_GEAR[recipeGear(r)].name}` : powered ? 'Cook' : `Needs ⚡${r.power}`, { t: 'cook', recipe: r.id, target: tsel }, ok && !me.cooking && powered)}</div>`; }).join('')}</div>` + close;
       }
       case 'closet': return head('Janitor Closet', 'Hold E on messes to sweep (2 money each). A clean ship is a fast ship.') + sysLine + `<p>Messes aboard: ${g.messCount || 0} ${g.cleanBuff ? '· ✨ clean-ship bonus active' : ''}</p>` + close;
-      case 'armory': return head('Armory', 'Mash broken parts into a makeshift gun anyone can use.') + sysLine + `<div class="row">${btn('Craft makeshift gun (15 scrap)', { t: 'craftGun' }, s.scrap >= 15)}</div>` + close;
+      case 'armory': { const up = s.makeshiftUp || 0, U = MAKESHIFT_UP[up], N = MAKESHIFT_UP[up + 1];
+        return head('Armory', `Mash broken parts into a makeshift ${U.name} anyone can use.`) + sysLine + `<div class="row">${btn(`Craft makeshift ${U.name} (15 scrap)`, { t: 'craftGun' }, s.scrap >= 15)}</div>
+          <p class="muted">Makeshift guns: ${MAKESHIFT_UP.map((x, i) => `<span class="${i <= up ? 'good' : ''}">${i <= up ? '✔' : '·'} ${x.name}</span>`).join(' → ')}</p>
+          ${N ? (me.cls === 'commando' ? `<div class="item"><b>🔧 Next: the makeshift ${N.name}</b><span>${esc(N.desc)}</span>${btn(`Work it out (${N.cost} scrap)`, { t: 'upMakeshift' }, s.scrap >= N.cost)}</div>` : `<p class="muted">Sarge (the commando) can work out how to build a makeshift ${N.name} here.</p>`) : '<p class="good">Sarge builds makeshift TANKS now. There is nothing bigger.</p>'}` + close; }
       case 'farm': {
         const f = s.farm;
         const farmer = me.cls === 'farmer', bag = me.cropBag || [], seeds = seedsFor(gearLevel(me, 'seeds'));
@@ -1332,6 +1386,7 @@ export function createUI(root, api) {
     switch (e.t) {
       case 'log': logItems.push({ kind: e.kind, text: e.text, at: performance.now() }); if (logItems.length > 40) logItems.shift(); break;
       case 'panel': if (me && e.crew === me.id) { if (e.panel === 'helm' && g.phase === 'descent' && me.cls === 'pilot') { api.cmd({ t: 'helm', on: true }); } else openModal('panel', { panel: e.panel, room: e.room, vent: e.vent, sel: 0 }); } break;
+      case 'sided': toast(e.help ? `🤝 ${e.name} picked a side: OURS!` : `🗡 ${e.name} BETRAYED US! They're attacking!`); break;
       case 'gunfound': toast(`🔫 Found a ${SHIP_GUNS[e.id]?.name || 'gun'}! The missile tech can install it at the weapons bay.`); break;
       case 'roomask': if (me && e.crew === me.id) openModal('roomask'); break;
       case 'recruit': toast(`🦊 ${e.name} the ${CLASSES[e.cls].name} joined the crew!`); arrival(e); break;

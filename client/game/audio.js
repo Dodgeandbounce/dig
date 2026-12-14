@@ -24,9 +24,18 @@ function levelOf(buf) {
   const rms = Math.sqrt(sum / Math.max(1, n)) || 0.05;
   return Math.max(0.15, Math.min(1.4, 0.09 / rms, 0.9 / (peak || 1)));
 }
-const MAX_VOICES = 64;
-const voiceDone = () => { voices = Math.max(0, voices - 1); };
-const roomFor = (n = 1) => voices + n <= MAX_VOICES;   // which bus the sound being played right now goes to (null: the effects bus)
+const MAX_VOICES = 56;
+// Voices are counted by when they END (not by the browser's "ended" event: while the tab sleeps those
+// never come, the count used to climb to the cap, and then every new sound was skipped: the sound
+// "cutting out" for good). A big burst of sounds at once also gets quieter, so they don't clip.
+const ends = [];   // end times (audio clock) of the voices playing now
+const starts = []; // when recent voices started (performance.now), for the burst limiter
+function prune() { if (!ac) return; const now = ac.currentTime; let w = 0; for (let i = 0; i < ends.length; i++) if (ends[i] > now) ends[w++] = ends[i]; ends.length = w; voices = w; }
+const voiceDone = () => {};
+function addVoice(end) { ends.push(end); voices = ends.length; starts.push(performance.now()); if (starts.length > 64) starts.splice(0, starts.length - 64); }
+/** How much to turn down a sound that starts in the middle of a burst of others (1: not at all). */
+function burstGain() { const now = performance.now(); let n = 0; for (let i = starts.length - 1; i >= 0 && now - starts[i] < 60; i--) n++; return n <= 6 ? 1 : Math.sqrt(6 / n); }
+const roomFor = (n = 1) => { prune(); return voices + n <= MAX_VOICES; };   // which bus the sound being played right now goes to (null: the effects bus)
 export const getVolumes = () => ({ ...vol });
 export function setVolume(kind, v) {
   if (!(kind in vol)) return;
@@ -55,9 +64,13 @@ export function initAudio() {
   if (ac) { if (ac.state === 'suspended') ac.resume(); return; }
   try {
     ac = new (window.AudioContext || window.webkitAudioContext)();
-    master = ac.createGain(); master.gain.value = muted ? 0 : MASTER * vol.master; master.connect(ac.destination);
-    // a gentle compressor so explosions don't flatten everything else
-    const comp = ac.createDynamicsCompressor(); comp.threshold.value = -16; comp.ratio.value = 4; comp.attack.value = 0.003; comp.release.value = 0.2;
+    // the very last thing before the speakers: a brick-wall limiter, so nothing ever clips
+    const limiter = ac.createDynamicsCompressor(); limiter.threshold.value = -3; limiter.knee.value = 0; limiter.ratio.value = 20; limiter.attack.value = 0.001; limiter.release.value = 0.12;
+    limiter.connect(ac.destination);
+    master = ac.createGain(); master.gain.value = muted ? 0 : MASTER * vol.master; master.connect(limiter);
+    // a gentle compressor so explosions don't flatten everything else (soft knee, quick to let go: a big
+    // bang used to duck everything else for a moment, which sounded like the sound cutting out)
+    const comp = ac.createDynamicsCompressor(); comp.threshold.value = -18; comp.knee.value = 12; comp.ratio.value = 3; comp.attack.value = 0.004; comp.release.value = 0.12;
     sfxGain = ac.createGain(); sfxGain.gain.value = vol.sfx; sfxGain.connect(comp); comp.connect(master);
     ambGain = ac.createGain(); ambGain.gain.value = vol.amb; ambGain.connect(comp);
     voiceGain = ac.createGain(); voiceGain.gain.value = vol.voice; voiceGain.connect(master);   // (the crew's recorded voices: their own slider, past the compressor)
@@ -81,7 +94,8 @@ export function playSample(url, vol = 0.8, { voice = false, onEnd = null, muffle
     else src.connect(g);
     const bus = voice ? voiceGain : curOut || sfxGain;
     if (p?.pan && ac.createStereoPanner) { const sp = ac.createStereoPanner(); sp.pan.value = p.pan; g.connect(sp); sp.connect(bus); } else g.connect(bus);
-    voices++; src.onended = () => { voiceDone(); onEnd?.(); };
+    addVoice(ac.currentTime + buf.duration / src.playbackRate.value + 0.05); src.onended = () => { voiceDone(); onEnd?.(); };
+    if (!voice) g.gain.value *= burstGain();
     src.start();
   };
   const b = bufs.get(url);
@@ -144,7 +158,7 @@ function noise() {
 function tone({ f = 440, f2, type = 'square', dur = 0.1, vol = 0.2, attack = 0.004, noise: isNoise = false, q, filter, j = 0.06, delay = 0, out, pan }) {
   if (!ac || muted || !roomFor()) return;
   const t = ac.currentTime + delay;
-  dur = jit(dur, j * 0.8); vol = Math.min(VOICE_MAX, jit(vol, 0.15)) * (place ? place.vol : 1);
+  dur = jit(dur, j * 0.8); vol = Math.min(VOICE_MAX, jit(vol, 0.15)) * (place ? place.vol : 1) * burstGain();
   const k = 1 + (R() - 0.5) * 2 * j;
   const g = ac.createGain();
   g.gain.setValueAtTime(0, t);
@@ -163,7 +177,7 @@ function tone({ f = 440, f2, type = 'square', dur = 0.1, vol = 0.2, attack = 0.0
   const bus = out || curOut || sfxGain;
   if (p && ac.createStereoPanner) { const sp = ac.createStereoPanner(); sp.pan.value = p; g.connect(sp); sp.connect(bus); }
   else g.connect(bus);
-  voices++; src.onended = voiceDone;
+  addVoice(t + dur + 0.02);
   src.start(t, isNoise ? R() * 1.5 : 0); src.stop(t + dur + 0.02);
 }
 const nz = (o) => tone({ ...o, noise: true });
@@ -219,7 +233,7 @@ function yell({ f0 = 300, slide = 0.6, dur = 0.6, vowel = 'a', vib = 6, vibDepth
   const p = place?.pan ?? 0;
   const bus = curOut || sfxGain;
   if (p && ac.createStereoPanner) { const sp = ac.createStereoPanner(); sp.pan.value = p; g.connect(sp); sp.connect(bus); } else g.connect(bus);
-  voices++; osc.onended = voiceDone; osc.start(t); lfo.start(t); osc.stop(t + dur + 0.05); lfo.stop(t + dur + 0.05);
+  addVoice(t + dur + 0.05); osc.start(t); lfo.start(t); osc.stop(t + dur + 0.05); lfo.stop(t + dur + 0.05);
   if (breath) nz({ f: f2, dur: dur * 0.8, vol: vol * breath, filter: 'bandpass', q: 1.5, delay });
 }
 /** One singer in the ship's choir: a steady note with a little vibrato, on a vowel. */
@@ -232,7 +246,7 @@ function sing(f, dur, vowel = 'a', vol = 0.06, delay = 0) {
   const [f1, f2] = VOWELS[vowel] || VOWELS.a;
   for (const [ff, q, k] of [[f1, 6, 1], [f2, 8, 0.5]]) { const bq = ac.createBiquadFilter(); bq.type = 'bandpass'; bq.frequency.value = ff; bq.Q.value = q; const gg = ac.createGain(); gg.gain.value = k * 3; osc.connect(bq); bq.connect(gg); gg.connect(g); }
   g.connect(curOut || sfxGain);
-  voices++; osc.onended = voiceDone; osc.start(t); lfo.start(t); osc.stop(t + dur + 0.05); lfo.stop(t + dur + 0.05);
+  addVoice(t + dur + 0.05); osc.start(t); lfo.start(t); osc.stop(t + dur + 0.05); lfo.stop(t + dur + 0.05);
 }
 /** The whole choir on one syllable: a chord (semitones over the root), with an octave below. */
 function choir(root, chord, dur, vowel, vol, delay) {
@@ -601,17 +615,29 @@ function startMusic() {
         if (section === 3 && step % 4 === 2 && R() < 0.4) mtone(hz(root * 8, scale[(R() * scale.length) | 0]), 0.15, 'triangle', 0.04);
       }
     }
-    beatTimer = setTimeout(tick, jukebox && SONGS[jukebox] ? (jukebox === 3 ? 150 : jukebox === 2 ? 118 : 135) : intensity > 0.5 ? 140 - depth * 6 : 260 - depth * 10);
+    return (jukebox && SONGS[jukebox] ? (jukebox === 3 ? 150 : jukebox === 2 ? 118 : 135) : intensity > 0.5 ? 140 - depth * 6 : 260 - depth * 10) / 1000;
   };
-  tick();
+  // (each step is played at its exact time on the audio clock, scheduled up to a quarter second ahead: a
+  // slow frame or a busy moment used to make the beat stumble and drop out)
+  let next = ac.currentTime + 0.1;
+  const pump = () => {
+    if (ac.state === 'running') {
+      if (next < ac.currentTime - 0.5) next = ac.currentTime + 0.05;   // (woke up after a long sleep: start fresh)
+      while (next < ac.currentTime + 0.25) { mWhen = next; next += tick(); }
+      mWhen = null;
+    }
+    beatTimer = setTimeout(pump, 60);
+  };
+  pump();
 }
+let mWhen = null;   // (the audio-clock time of the music step being played)
 function mtone(f, dur, type, vol, isNoise) {
   if (voices > MAX_VOICES + 24) return;
-  const t = ac.currentTime; const g = ac.createGain();
+  const t = mWhen ?? ac.currentTime; const g = ac.createGain();
   g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
   let src, node;
   if (isNoise) { src = noise(); const hp = ac.createBiquadFilter(); hp.type = f > 2000 ? 'highpass' : 'bandpass'; hp.frequency.value = f; src.connect(hp); node = hp; }
   else { src = ac.createOscillator(); src.type = type; src.frequency.value = f; node = src; }
-  voices++; src.onended = voiceDone;
+  addVoice(t + dur + 0.02);
   node.connect(g); g.connect(musicGain); src.start(t, isNoise ? R() : 0); src.stop(t + dur + 0.02);
 }

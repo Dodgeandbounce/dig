@@ -38,8 +38,10 @@ import { askRoomMaster, ROOM_COMMANDS } from './roommaster.js';
 import { rammerTick, RAM_CHANCE, canSteer } from './rammer.js';
 import { digTunnel, buildCatapult, launch, placeCatapults, catapultTick } from './siege.js';
 import { queueDigIn, digInTick, digging } from './digin.js';
-import { partyLayout, allyLayout, setupParty, birthday, partyTick, endParty, maybeHail, allyShipTick, allyBoard } from './party.js';
+import { partyLayout, allyLayout, setupParty, birthday, partyTick, endParty, maybeHail, allyShipTick, allyBoard, NEUTRAL_CHANCE, NEUTRAL_NAMES } from './party.js';
 import { CUBES, MON_STATS, MON_STAT_MAX, monRec, monTrainCost } from './monsters.js';
+import { sellItems, sellable, isPlainWeapon, botSellTick, assembleOwn, lockerOf, DROP_LOCK } from './stash.js';
+import { MAKESHIFT_UP } from './classes.js';
 
 const START_LAYOUT = [
   { type: 'engine', sx: 3, sy: 2 },
@@ -579,6 +581,7 @@ export class Game {
     digInTick(this, dt);
     engineTick(this, dt);
     updatePickups(this, dt);
+    botSellTick(this, dt);
     this.shipTick(dt);
 
     const P = PHASES[this.phase];
@@ -1174,6 +1177,12 @@ export class Game {
     }
     if (noHumans && kind !== 'derelict' && kind !== 'pod' && kind !== 'party') this.sealDoors(true);
     if (kind === 'party') this.log('loot', `🎉 ${this.enemyShips[0]?.name || 'A ship'} pulls up alongside, music blasting. Friendlies! They're docking for a party.`);
+    // now and then a ship pulls up that hasn't picked a side: it'll help us, or turn on us
+    if (kind === 'ship' && !opts.raid && !opts.rammed && !opts.rammer && !opts.swarm && !this.storyMode && (opts.neutral || (this.level >= 2 && rng.chance(NEUTRAL_CHANCE))) && this.enemyShips.length < MAX_DOCKED && !this.enemyShips.some((e) => e.rammer)) {
+      const base = enemyLayout('ship', tier, rng, this.ship.name, 0, this.level);
+      const es = this.planEnemyShip({ ...base, name: rng.pick(NEUTRAL_NAMES), neutral: true }, 'ship', delay + 2);
+      if (es) { es.friendly = true; es.neutral = true; es.decideT = rng.range(14, 24); this.log('ship', `❔ ${es.name} is pulling alongside too. Nobody knows whose side they're on...`); }
+    }
     if (kind === 'ship' && !opts.swarm) maybeHail(this, opts);
     if ((kind === 'ship' || kind === 'boss') && this.enemyShips.some((es) => !es.friendly)) this.fx({ t: 'dockmarch' });   // (dun dun dun dun, dee dun dun, dee DUN)
     if (kind === 'ship') {
@@ -2279,7 +2288,9 @@ const PHASES = {
       // ships still breaking up or running off when the fight ended finish going (they used to hang about, docked)
       for (const es of g.enemyShips || []) { if (!es.gone) reactorTick(g, es, dt); if (!es.gone && es.detachT !== undefined) { es.detachT -= dt; if (es.detachT <= 0) g.detachShip(es); } }
       const pilot = g.crew.find((c) => c.cls === 'pilot');
-      if (!g.crew.some((c) => c.human) && g.phaseT > 3) { COMMANDS.continue(g, pilot || g.crew[0], { force: true }); return; }
+      // (an all-bot crew goes on quickly, once they've emptied the chests on the wreck)
+      const looting = g.crew.some((c) => c.bot?.goal?.kind === 'lootChest') && g.phaseT < 30;
+      if (!g.crew.some((c) => c.human) && g.phaseT > 3 && !looting) { COMMANDS.continue(g, pilot || g.crew[0], { force: true }); return; }
       // a bot pilot leaves the call to the captain (the host); only if nobody calls it for ages does it go on its own
       if (pilot && !pilot.human) {
         if (g.phaseT > 140 && !g.departSoon) { g.departSoon = true; say(g, pilot, 'Undocking in 12 seconds! Everybody back aboard!'); g.log('ship', `${pilot.name}: "Nobody's calling it, so: undocking in 12 seconds!"`); }
@@ -2450,6 +2461,7 @@ function ourWeapons(g, fighting, dt) {
       } else {
         es.hull -= dmg / (1 + 0.5 * ((es.armor || 1) - 1)); g.fx({ t: 'dfire', who: 'us', w: 'gun', gun: gun.id, dmg, room: s.missileTarget, delay, mi });
         if (es.crippled) hitReactor(g, es, dmg * 0.25);
+        else if (target?.type === 'reactor') hitReactor(g, es, dmg * 0.8);
         if (target) damageSystem(g, target, dmg * 0.6 * (G.sysMul || 1));
         if (G.bubbleDmg && es.bubble > 0) es.bubble = Math.max(0, es.bubble - G.bubbleDmg);
         // the trader's fire gun: their room goes up in flames and they have to put it out
@@ -2664,6 +2676,7 @@ function missileImpact(g, es, m) {
   if (X.extra) for (const o of g.rng.shuffle(g.rooms.filter((x) => x.owner === 'them' && x.esId === es.id && x !== r && !x.gone)).slice(0, X.extra)) missileImpact(g, es, { room: g.rooms.indexOf(o), split: true });
   es.hull -= (22 + 7 * s.up.dmissile) / (es.armor || 1);
   if (es.crippled) hitReactor(g, es, dmg * 0.5);
+  else if (r.type === 'reactor') hitReactor(g, es, dmg * 1.2);   // (straight into the reactor room: once it's exposed, that's the core)
   if (tech) gainXp(g, tech, 16);
   const p = roomCenter(r);
   g.fx({ t: 'boom', x: p.x, y: p.y, r: 70 });
@@ -2826,7 +2839,9 @@ const COMMANDS = {
     if (!o || !canOpen(c, o) || Math.hypot(o.x - c.x, o.y - c.y) > 60) return;
     const items = chestItems(g, o); if (items.length >= CHEST_MAX) return;
     const i = (c.inv || []).findIndex((x) => x.id === cmd.item); if (i < 0) return;
-    items.push(c.inv.splice(i, 1)[0]);
+    const it = c.inv.splice(i, 1)[0];
+    items.push(it);
+    if (it.kind === 'part' && o.locker === c.id) assembleOwn(g, c);   // (all six in your own chest: it's put together)
   },
   /** Hold a weapon from your inventory (the one you had goes back in), or put it away. */
   equip(g, c, cmd) {
@@ -2838,7 +2853,14 @@ const COMMANDS = {
   },
   dropItem(g, c, cmd) {
     const i = (c.inv || []).findIndex((x) => x.id === cmd.item); if (i < 0) return;
-    dropItems(g, c.x, c.y, c.inv.splice(i, 1));
+    dropItems(g, c.x, c.y, c.inv.splice(i, 1), c.id, DROP_LOCK);   // (no grabbing it straight back: 15 seconds)
+  },
+  /** Sell loot from your inventory or your own chest (at a port, a Deep City, or a trader). all: 'weapons' sells every plain weapon. */
+  sellItem(g, c, cmd) {
+    const { all } = sellable(g, c);
+    const ids = cmd.all === 'weapons' ? all.filter(isPlainWeapon).map((it) => it.id) : [cmd.item];
+    const [n] = sellItems(g, c, ids);
+    if (!n) return { error: 'Nothing sold (you can sell at a port, a Deep City or a trader)' };
   },
   /** The janitor's kart: hop on and pick a room (it drives), or hop off (room: null). */
   kart(g, c, cmd) {
@@ -3167,6 +3189,13 @@ const COMMANDS2 = {
   sellGun(g, c, cmd, s) {
     if (g.phase !== 'port') return;
     if (!sellsWeapons(g, c)) return { error: 'Only the missile technician sells weapons' };
+    if (cmd.all) {   // every gun sitting in storage
+      if (!s.items.length) return;
+      const n = s.items.length, total = s.items.reduce((a, it) => a + gunPrice(it.id), 0);
+      s.items.length = 0; c.wallet += total;
+      g.log('loot', `💰 ${c.name} sold all ${n} stored gun${n > 1 ? 's' : ''} for ${total}.`);
+      return;
+    }
     const item = s.items[cmd.item]; if (!item) return;
     const price = gunPrice(item.id);
     s.items.splice(cmd.item, 1);
@@ -3313,6 +3342,7 @@ const COMMANDS2 = {
     if (g.phase !== 'port' || !g.port.rooms) return;
     const def = BUYABLE_ROOMS.find((r) => r.type === cmd.type); if (!def) return;
     const n = g.ourRooms.filter((r) => r.type === cmd.type).length;
+    if (def.max && n >= def.max) return { error: `A ship can only have ${def.max} ${ROOMS[cmd.type].name}s` };
     const cost = Math.round(def.cost * (1 + 0.5 * n));
     if (c.wallet < cost) return;
     const free = g.freeSlots(cmd.type);
@@ -3457,6 +3487,16 @@ const COMMANDS2 = {
     const n = s.food.crops || 0; if (!n || g.phase !== 'port') return;
     s.food.crops = 0; c.wallet += n * (8 + g.tier * 2);
   },
+  /** Sarge's makeshift guns get bigger: a cannon, then a minigun, then a whole (makeshift) tank. */
+  upMakeshift(g, c, cmd, s) {
+    if (c.cls !== 'commando') return;
+    const lvl = s.makeshiftUp || 0, U = MAKESHIFT_UP[lvl + 1]; if (!U) return;
+    if (s.scrap < U.cost) return { error: `Needs ${U.cost} scrap` };
+    s.scrap -= U.cost; s.makeshiftUp = lvl + 1;
+    gainXp(g, c, 20);
+    g.log('ship', `🔧 ${c.name} figured out how to mash scrap into a MAKESHIFT ${U.name.toUpperCase()}! Every one he makes from now on is one.`);
+    g.fx({ t: 'text', x: c.x, y: c.y - 26, text: `🔧 makeshift ${U.name}!`, color: '#c0e070' });
+  },
   craftGun(g, c, cmd, s) {
     if (c.cls !== 'commando' || s.scrap < 15) return;
     // one per crew member: guns already made (held, or lying around) count
@@ -3465,9 +3505,11 @@ const COMMANDS2 = {
     s.scrap -= 15;
     const armory = g.rooms.find((r) => r.owner === 'us' && r.type === 'armory') || g.rooms.find((r) => r.owner === 'us');
     // anyone can pick it up and fire it; when it's empty it falls apart into 1 scrap
-    dropPickup(g, armory.station.x + 30, armory.station.y + 40, 'gun', 1, c.upgrades[2]);
+    const p = dropPickup(g, armory.station.x + 30, armory.station.y + 40, 'gun', 1, c.upgrades[2]);
+    p.up = s.makeshiftUp || 0;
     gainXp(g, c, 8);
-    g.log('ship', `${c.name} mashed broken parts into a makeshift gun. Anyone can grab it from the ${armory.name}.`);
+    const U = MAKESHIFT_UP[p.up];
+    g.log('ship', `${c.name} mashed broken parts into a makeshift ${U.name}. Anyone can grab it from the ${armory.name}.`);
   },
   spin(g, c) { if (c.cls === 'slots' && c.cd.f <= 0) { if (spinSlots(g, c) !== false) c.cd.f = 1.2; } },
   buyIntel(g, c) { if (c.cls === 'agent' && g.phase === 'port' && c.wallet >= 40) { c.wallet -= 40; c.missionRank = (c.missionRank || 0) + 1; g.log('loot', `${c.name} swapped "knowledge" with a contact at the bar. More targets next fight.`); g.markedBonus = (g.markedBonus || 0) + 1; } },

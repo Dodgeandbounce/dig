@@ -46,7 +46,9 @@ button.big { width: 100%; padding: .8rem; margin-top: .8rem; font-size: 1rem; }
 }
 .world-list .name { font-weight: 700; }
 .world-list .meta { font-size: .82rem; color: var(--muted); }
-.world-list button { grid-row: span 2; align-self: center; }
+.world-list .btns { grid-row: span 2; align-self: center; display: flex; gap: .4rem; }
+.world-list .btns .rm { font-size: .8rem; }
+.world-list .btns .rm:hover { color: #ff9a8a; border-color: #8a4a3a; }
 .pill { display: inline-block; font-size: .72rem; padding: .1rem .45rem; border-radius: 999px; margin-left: .4rem; vertical-align: 1px; border: 1px solid var(--line); color: var(--muted); }
 .pill.live { color: var(--good); border-color: var(--good); }
 .pill.won { color: var(--accent); border-color: var(--accent); }

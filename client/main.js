@@ -361,14 +361,17 @@ net.on('lobby', ({ worlds }) => {
       : `<span class="pill">${w.online ? 'waiting for host' : 'saved'}</span>`;
     li.innerHTML = `
       <div class="name"></div>
-      <button>${mine ? 'Resume' : 'Board'}</button>
+      <div class="btns"><button class="go">${mine ? 'Resume' : 'Board'}</button>${mine ? '<button class="rm ghost" title="Delete this ship for good">🗑 Remove</button>' : ''}</div>
       <div class="meta"></div>`;
     li.querySelector('.name').textContent = w.name;
     li.querySelector('.name').insertAdjacentHTML('beforeend', pill + (mine ? '<span class="pill">your ship</span>' : ''));
     li.querySelector('.meta').textContent =
       `Host ${w.hostName}${w.hostOnline ? ' (aboard)' : ''} · ${w.online}/${w.maxPlayers} aboard · ` +
-      `Run #${w.run.number} · level ${w.run.level || 1}, ${w.run.depthKm.toLocaleString()} km${PHASE[w.run.phase] ? `, ${PHASE[w.run.phase]}` : ''} · hull ${w.run.hull}% · ${ago(w.lastPlayedAt)}`;
-    const btn = li.querySelector('button');
+      `Run #${w.run.number} · level ${w.run.level || 1}, ${w.run.depthKm.toLocaleString()} km${PHASE[w.run.phase] ? `, ${PHASE[w.run.phase]}` : ''} · hull ${w.run.hull}% · ${ago(w.lastPlayedAt)}` +
+      (w.expiresAt && !w.online && w.expiresAt - Date.now() < 7 * 864e5 ? ` · ⏳ deleted in ${Math.max(1, Math.ceil((w.expiresAt - Date.now()) / 864e5))} day(s) unless someone boards` : '');
+    const btn = li.querySelector('button.go');
+    const rm = li.querySelector('button.rm');
+    if (rm) rm.onclick = () => { if (confirm(`Remove ${w.name} from the lobby for good? The save is deleted${w.online ? ' and everyone aboard is sent back to the lobby' : ''}.`)) net.send({ t: 'removeShip', worldId: w.id }); };
     btn.disabled = w.online >= w.maxPlayers;
     if (w.locked && !mine) li.querySelector('.name').insertAdjacentHTML('beforeend', '<span class="pill" title="This ship needs a password">🔒 password</span>');
     // (a locked ship asks for its password: the server says so, unless you're already crew)

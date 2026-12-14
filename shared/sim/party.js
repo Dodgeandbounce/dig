@@ -125,8 +125,38 @@ export function maybeHail(g, opts) {
   g.story({ title: '📡 Incoming hail', kind: 'hail', hailName: name, lines: [`${name} is hailing the pilot: "We've been tracking that lot for a while. They're bad news. Want to team up? We'll dock alongside and bring our guns."`],
     choices: [{ id: 'yes', label: 'Team up!' }, { id: 'no', label: 'We can handle it' }] });
 }
+// ---- neutral ships: they pull up alongside and watch. Then they pick a side.
+export const NEUTRAL_CHANCE = 0.07;
+export const NEUTRAL_HELP = 0.55;   // (how often they help; otherwise they turn on us)
+export const NEUTRAL_NAMES = ['The Fence-Sitter', 'The Maybe', 'The Coin Toss', 'The Wait-And-See', 'The Grey Mole', 'The Undecided'];
+/** Make up your mind: help (they're allies from now on) or betray us (they're enemies, guns and all). */
+export function neutralDecides(g, es, help = g.rng.chance(NEUTRAL_HELP)) {
+  es.neutral = false;
+  if (help) {
+    es.sided = 'us';
+    allyBoard(g, es);
+    g.log('ship', `🤝 ${es.name} has picked a side: OURS! Their guns swing round onto the enemy.`);
+    g.fx({ t: 'sided', es: es.id, help: true, name: es.name });
+    return;
+  }
+  es.sided = 'them'; es.friendly = false; es.betrayed = true;
+  es.crewLeft = Math.max(2, es.layout.boarders || 0); es.spawnT = 2;
+  const core = g.mobs.find((m) => m.alive && m.reactorFor === es.id); if (core) core.dormant = false;
+  for (const d of g.doors) if (d.owner === 'them' && (es.rooms.includes(d.a) || es.rooms.includes(d.b))) d.friendly = false;
+  g.crewEnemyShip(es, es.rooms.map((i) => g.rooms[i]).filter(Boolean));
+  g.log('alert', `☠ ${es.name} BETRAYS US! Their guns swing round onto OUR hull, and their crew is coming aboard!`);
+  g.fx({ t: 'sided', es: es.id, help: false, name: es.name });
+}
 /** The ally alongside: its guns pound the enemy ships, and its crew came aboard to help. */
 export function allyShipTick(g, es, dt) {
+  if (es.neutral) {
+    if (!es.docked) return;
+    // the fight's over before they made up their minds: they just dig off
+    if (!g.enemyShips.some((s) => !s.friendly && !s.done && !s.gone)) { es.neutral = false; es.done = true; es.detachT = 1; g.log('ship', `❔ ${es.name} never did pick a side. They dig off.`); return; }
+    es.decideT -= dt;
+    if (es.decideT <= 0) neutralDecides(g, es);
+    return;
+  }
   // (wait for the ones still on their way in: an ally that docks first used to see nobody to fight and leave)
   const coming = g.enemyShips.filter((s) => !s.friendly && !s.done && !s.gone);
   const enemies = coming.filter((s) => s.docked);

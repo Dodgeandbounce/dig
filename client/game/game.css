@@ -66,7 +66,7 @@
   text-shadow: 0 1px 2px #000, 0 0 4px #000; }
 .g-ours { left: 8px; top: 214px; }
 .g-ours.nomap { top: 3.3rem; }
-.g-theirs { right: calc(200px + 1.5rem); top: 3rem; flex-direction: column; animation: slideRight .5s cubic-bezier(.2,.9,.3,1.1); }
+.g-theirs { right: calc(236px + 1.7rem); top: 3rem; flex-direction: column; animation: slideRight .5s cubic-bezier(.2,.9,.3,1.1); }
 .g-theirs .ships { flex-direction: column; max-width: none; max-height: calc(100vh - 16rem); overflow: hidden; }
 @keyframes slideRight { from { transform: translateX(140%); opacity: 0; } to { transform: none; opacity: 1; } }
 .g-duel .side { width: 210px; display: flex; flex-direction: column; gap: .22rem; }
@@ -516,3 +516,24 @@
 .g-stats span { color: #9a8a76; }
 .g-stats b { color: #ffe0a0; font-weight: 600; }
 .g-actions button.on { outline: 2px solid #ffd070; background: #5a3a1a; }
+
+/* round 20: whose side a ship is on, the ramming shove, the party exit, the downed crew, the weapon chart */
+.g-duel .side.ally b { color: #7cff8a; } .g-duel .side.neutral b { color: #ffe060; }
+.g-duel .side .sidenote { color: inherit; opacity: .8; font-style: italic; }
+.g-duel .side.ally .sidenote { color: #9fe8a8; } .g-duel .side.neutral .sidenote { color: #f0dc80; }
+.g-duel .tug { display: grid; grid-template-columns: auto 1fr auto; gap: .3rem; align-items: center; font-size: .64rem; color: var(--muted); }
+.g-duel .tug div { position: relative; height: 8px; border-radius: 4px; background: linear-gradient(90deg, #3aa0ff, #3a3430 50%, #ff4a2a); }
+.g-duel .tug i { position: absolute; top: -3px; width: 4px; height: 14px; margin-left: -2px; background: #fff; border-radius: 2px; box-shadow: 0 0 4px #000; transition: left .2s; }
+.g-actions .g-party { background: #2f4a2a; border-color: #5a8a4a; font-weight: 700; color: #d8ffd0; }
+.g-actions .g-party:hover { background: #3a5a32; }
+.g-crew .cm.down { opacity: .85; } .g-crew .cm.down .n, .g-crew .cm.down .cl, .g-crew .cm.down .cst { color: #6e6862; }
+.g-crew .cm.down .dot { background: #3a3632; } .g-crew .cm.down .mini i { background: #3a3632; }
+.g-crew .cm.down .n::after { content: ' ✝ down'; font-size: .6rem; color: #a0524a; }
+.g-duel .ramside .dbar { grid-template-columns: 96px 1fr; }
+.wchart { margin: .6rem 0; } .wchart summary { cursor: pointer; font-weight: 700; color: var(--accent); }
+.wchart .wcols { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .8rem; margin-top: .4rem; }
+.wchart table { border-collapse: collapse; font-size: .74rem; }
+.wchart th { text-align: left; color: var(--muted); font-weight: 600; padding: 0 .5rem .2rem 0; }
+.wchart td { padding: .1rem .5rem .1rem 0; border-top: 1px solid rgba(255,255,255,.06); }
+.wchart tr.mine td { color: var(--accent); font-weight: 700; }
+.item.inv.sell { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }

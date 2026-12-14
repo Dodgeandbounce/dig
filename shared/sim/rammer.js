@@ -5,14 +5,19 @@
 //  - DRIVE INTO THEM: hull against hull. The stronger hull (what's left of it, and how thick) takes less
 //    and gives more.
 // Nobody steering (no pilot, or the bridge is wrecked) and we just sit there and take it.
-// Whichever ship loses HALF its hull to the ramming first is broken into: the other one's nose punches
-// through and the ships are joined, so it turns into a boarding fight (both ways).
+// It's a shoving match: their engines push one way, ours push back (driving into them pushes hardest),
+// and whoever's winning the shove takes less from every crunch. Every crunch hurts BOTH hulls, and
+// throws everything aboard (crew, boarders, loot on the floor) the way the shove is going.
+// Whichever ship loses a QUARTER of its hull to the ramming first is broken into: the other one's nose
+// punches through and the ships are joined, so it turns into a boarding fight (both ways).
 import { TILE, T } from './data.js';
-import { hitTile } from './combat.js';
+import { hitTile, moveActor } from './combat.js';
 import { sec } from './secrets.js';
 import { clamp } from './util.js';
 
 export const RAM_CHANCE = 0.2;   // (a fighting ship from level 3 on is a rammer this often)
+export const RAM_BREAK = 0.25;   // (lose this much of your hull to the ramming and you're broken into)
+export const RAM_HIT = 0.055;    // (each crunch, as a share of the hull)
 
 /** How hard each side hits: what's left of its hull, times how thick it is. Above 1: we're stronger. */
 export function ramRatio(g, es) {
@@ -32,36 +37,67 @@ export function canSteer(g) {
 /** A bot pilot rams anything weaker and steers clear of anything stronger. */
 export function botStance(g, es) { return ramRatio(g, es) >= 0.9 ? 'ram' : 'evade'; }
 
+/** What we're doing about it: 'ram', 'evade', 'hold' (a human pilot who hasn't picked), or 'none' (nobody can steer). */
+export function ramStanceNow(g, es) {
+  if (!canSteer(g)) return 'none';
+  const pilot = g.crew.find((c) => c.cls === 'pilot' && c.alive);
+  return pilot.human ? g.ship.ramStance || 'hold' : botStance(g, es);
+}
+/** How hard each side's engines shove right now. */
+export function ramForces(g, es, stance = ramStanceNow(g, es)) {
+  const engines = g.rooms.filter((r) => r.owner === 'us' && !r.gone && r.type === 'engine' && r.sys?.hp > 0).length;
+  const ours = { ram: 1.3, evade: 0.75, hold: 0.45, none: 0.15 }[stance] * clamp(0.6 + 0.25 * engines, 0.4, 1.5) * clamp(Math.sqrt(ramRatio(g, es)), 0.6, 1.6);
+  const theirs = 0.6 + 0.6 * Math.max(0, es.hull) / (es.hullMax || 1);
+  return { ours, theirs };
+}
+
 /** It's in range and charging (called every frame for a ramming ship). */
 export function rammerTick(g, es, dt) {
   const s = g.ship;
   es.lunge = Math.max(0, (es.lunge || 0) - dt * 1.4);
+  const stance = ramStanceNow(g, es);
+  // the shoving match: + they're pushing us about, - we're pushing them
+  const F = ramForces(g, es, stance);
+  es.push = clamp((es.push || 0) + (F.theirs - F.ours) * dt * 0.3, -1, 1);
+  es.stance = stance;
   es.ramT -= dt;
   if (es.ramT > 0) return;
   es.ramT = g.rng.range(4.5, 6.5);
-  const pilot = g.crew.find((c) => c.cls === 'pilot' && c.alive);
-  let stance = 'hold';
-  if (canSteer(g)) stance = pilot.human ? s.ramStance || 'hold' : botStance(g, es);
-  const q = clamp(Math.sqrt(ramRatio(g, es)), 0.5, 2);
-  let toUs, toThem, miss = false;
-  if (stance === 'evade') {
-    if (g.rng.chance(0.45)) { miss = true; toUs = 0; toThem = 0; }
-    else { toUs = s.hullMax * 0.03; toThem = es.hullMax * 0.02; }
-  } else if (stance === 'ram') { toUs = s.hullMax * 0.08 / q; toThem = es.hullMax * 0.12 * q; }
-  else { toUs = s.hullMax * 0.08; toThem = es.hullMax * 0.03; }
+  // a crunch: it hurts both hulls. Whoever's winning the shove gets the better of it.
+  const q = clamp(Math.sqrt(ramRatio(g, es)), 0.6, 1.7), w = es.push;
+  const glance = stance === 'evade' ? 0.55 : 1;
+  let toUs = s.hullMax * RAM_HIT * (1 + 0.5 * w) / q * glance * (stance === 'none' ? 1.25 : 1);
+  let toThem = es.hullMax * RAM_HIT * (1 - 0.5 * w) * q * glance * (stance === 'ram' ? 1.2 : 1);
   if (g.storyMode) toUs = 0;
   s.hull = Math.max(0, s.hull - toUs);
   es.hull = Math.max(0, es.hull - toThem);
   es.ramLossUs = (es.ramLossUs || 0) + toUs;
+  es.ramLoss = (es.ramLoss || 0) + toThem;
   es.lunge = stance === 'ram' ? 1.4 : 1;
   // where they hit: a hull tile on their side of us (dented, now and then holed)
   const at = hullFacing(g, es);
-  if (at && !miss && toUs > 0) hitTile(g, at.x, at.y, toUs > s.hullMax * 0.05 && g.rng.chance(0.3) ? 9999 : 160, { hull: true });
-  g.fx({ t: 'shipram', es: es.id, x: at ? (at.x + 0.5) * TILE : 0, y: at ? (at.y + 0.5) * TILE : 0, stance, miss, us: Math.round(toUs), them: Math.round(toThem) });
-  if (miss) g.log('ship', `🛞 We swerve and ${es.name} grinds past!`);
-  // half a hull gone: broken into
-  if (es.hull <= es.hullMax * 0.5) breakThrough(g, es, 'us');
-  else if (es.ramLossUs >= s.hullMax * 0.5 || s.hull <= 0) breakThrough(g, es, 'them');
+  if (at && toUs > 0) hitTile(g, at.x, at.y, toUs > s.hullMax * 0.06 && g.rng.chance(0.3) ? 9999 : 160, { hull: true });
+  shove(g, es, stance);
+  g.fx({ t: 'shipram', es: es.id, x: at ? (at.x + 0.5) * TILE : 0, y: at ? (at.y + 0.5) * TILE : 0, stance, push: w, us: Math.round(toUs), them: Math.round(toThem) });
+  g.fx({ t: 'shake', amt: 10 + 8 * Math.abs(w) });
+  // the first to lose a quarter of its hull to it is broken into
+  const fu = es.ramLossUs / s.hullMax, ft = es.ramLoss / es.hullMax;
+  if (s.hull <= 0) breakThrough(g, es, 'them');
+  else if (fu >= RAM_BREAK || ft >= RAM_BREAK) breakThrough(g, es, ft >= fu ? 'us' : 'them');
+}
+
+/** The crunch throws everything aboard the way the shove is going (and sideways, if we're swerving). */
+function shove(g, es, stance) {
+  const into = es.side === 'top' ? 1 : -1;               // (their nose is coming in from above: down; from below: up)
+  const dir = (es.push || 0) >= 0 ? into : -into;         // (we're winning the shove: we're the ones driving in)
+  const k = 240 * (0.6 + Math.abs(es.push || 0));
+  const side = stance === 'evade' ? (g.rng.chance(0.5) ? 1 : -1) * k * 0.6 : 0;
+  const B = g.box;
+  const aboard = (a) => B && a.x >= B.x0 * TILE && a.x <= (B.x1 + 1) * TILE && a.y >= B.y0 * TILE && a.y <= (B.y1 + 1) * TILE;
+  for (const c of g.crew) if (c.alive && !c.atHelm && aboard(c)) { c.kx = (c.kx || 0) + side; c.ky = (c.ky || 0) + dir * k; }
+  for (const m of g.mobs) if (m.alive && !m.boss && m.speed !== 0 && aboard(m)) { m.kx = (m.kx || 0) + side; m.ky = (m.ky || 0) + dir * k; }
+  // loose loot skids across the floor
+  for (const p of g.pickups) if (p.z === 0 && aboard(p)) { const a = { x: p.x, y: p.y, r: 4 }; for (let s = 0; s < 4; s++) moveActor(g, a, side * 0.03, dir * k * 0.03); p.x = a.x; p.y = a.y; }
 }
 
 function hullFacing(g, es) {

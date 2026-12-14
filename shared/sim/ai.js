@@ -3,7 +3,8 @@
 import { TILE_HP } from './data.js';
 import { T, TILE, CLASSES, ENEMY_WEAPONS, RECIPES, recipeGear, RESEARCH, SHIP_LAB, labCost, WEAPONS, ENEMY_TAUNTS, URCHID_TAUNTS, THIEVES } from './data.js';
 import { kartGoal } from './gear.js';
-import { chestItems, itemValue, rarityOf } from './items.js';
+import { chestItems, itemValue, rarityOf, INV_MAX } from './items.js';
+import { stashTarget, botStash, botLootChest, botHasStash } from './stash.js';
 import { idx, inMap, roomCenter, roomPoint } from './grid.js';
 import {
   moveActor, damage, explode, spawnProj, fireBullet, melee, hitTile, damageSystem, roomAt, tileOf,
@@ -244,6 +245,20 @@ export function botInput(g, c, dt) {
       break;
     }
     case 'pickup': point = goal.p; field = fieldTo(g, idx(Math.floor(goal.p.x / TILE), Math.floor(goal.p.y / TILE)), clear); break;
+    case 'lootChest': {   // a chest on a beaten ship: empty it into our pockets
+      const o = goal.o;
+      if (!g.objs.includes(o) || !chestItems(g, o).length) { b.t = 0; break; }
+      if (dist(c, o) < 34) { point = null; botLootChest(g, c, o); b.t = 0; }
+      else { point = o; field = fieldTo(g, idx(Math.floor(o.x / TILE), Math.floor(o.y / TILE)), true); }
+      break;
+    }
+    case 'stash': {       // carrying it home: own chest, the vault, a new vault chest, or the floor of their room
+      const o = goal.o, p = o || goal.p;
+      if (o && !g.objs.includes(o)) { b.t = 0; break; }
+      if (dist(c, p) < (o ? 34 : 22)) { point = null; botStash(g, c, goal); b.t = 0; }
+      else { point = p; field = fieldTo(g, idx(Math.floor(p.x / TILE), Math.floor(p.y / TILE)), clear); }
+      break;
+    }
     case 'hunt': { // walk all the way to it, then let rip
       const t = goal.target;
       if (!t?.alive) { b.t = 0; break; }
@@ -460,6 +475,17 @@ function chooseGoal(g, c, home, enc, clear) {
     const crate = nearestObj(g, c, (o) => o.kind === 'crate', g.objs, 80 * TILE);
     if (crate && (BOARDERS.has(cls) || BRAWLERS.has(cls))) return { kind: 'crate', o: crate };
   }
+  // the chests on their ship: everybody but the pilot goes and empties them (as much as their pockets hold)
+  const full = (c.inv?.length || 0) >= INV_MAX;
+  if (g.phase === 'aftermath' && cls !== 'pilot' && cls !== 'urchid' && !full && (!near || dist(c, near) > 160)) {
+    const chest = nearestObj(g, c, (o) => o.kind === 'chest' && o.owner === 'them' && chestItems(g, o).length && !g.crew.some((x) => x !== c && x.bot?.goal?.kind === 'lootChest' && x.bot.goal.o === o), g.objs, 80 * TILE);
+    if (chest) return { kind: 'lootChest', o: chest };
+  }
+  // pockets full (or it's quiet and they're carrying something): put it away
+  if (botHasStash(c) && !enemiesAboard.length && (!near || dist(c, near) > 160) && (full || (!enc && g.phase !== 'aftermath') || (g.phase === 'aftermath' && (c.inv?.length || 0) >= 6))) {
+    const st = stashTarget(g, c);
+    if (st) return st;
+  }
   // a makeshift gun lying around? anyone with a melee weapon (or nothing better) takes it
   if (!c.makeshift && cls !== 'urchid' && (!near || dist(c, near) > 160)) {
     const gun = nearestObj(g, c, (o) => o.kind === 'gun' && o.z === 0, g.pickups, 14 * TILE);
@@ -529,7 +555,7 @@ function chooseGoal(g, c, home, enc, clear) {
   if (cls === 'trainer' && home && c.monsters.some((m) => m.reviveT > 0)) return { kind: 'station', room: home };
   // grab pickups
   if (!enc && g.pickups.length) {
-    const p = nearestObj(g, c, (o) => o.z === 0 && (o.kind !== 'gun' || (!c.makeshift && cls !== 'urchid')), g.pickups, 9 * TILE);
+    const p = nearestObj(g, c, (o) => o.z === 0 && (o.kind !== 'gun' || (!c.makeshift && cls !== 'urchid')) && (o.kind !== 'item' || (!full && !o.botSkip && !(o.noPickId === c.id && g.time < o.noPickT))), g.pickups, 9 * TILE);
     if (p) return { kind: 'pickup', p };
   }
   if (cls === 'missiletech') { const bay = sys('weapons'); if (bay) return { kind: 'station', room: bay }; }

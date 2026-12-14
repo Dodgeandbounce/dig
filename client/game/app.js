@@ -5,7 +5,7 @@ import { Game } from '../shared/sim/game.js';
 import { CLASSES, CLASS_ORDER, STARTER_CLASSES, SPLASH } from '../shared/sim/data.js';
 import { decodeState, decodeGrid, applyGridDiff, unpackState } from '../shared/sim/netcode.js';
 import { speedFactor } from '../shared/sim/pilot.js';
-import { crewSpeed, walksFreely } from '../shared/sim/classes.js';
+import { crewSpeed, walksFreely, interactTarget } from '../shared/sim/classes.js';
 import { moveActor, roomAt } from '../shared/sim/combat.js';
 import { norm, readTime } from '../shared/sim/util.js';
 import { createRenderer } from './render.js';
@@ -450,7 +450,14 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
       if (k === 'KeyM') { renderer.cam.minimap = renderer.cam.minimap === false; view.minimapOff = renderer.cam.minimap === false; return; }   // (the minimap: no more whole-ship overview)
       if (k === 'KeyL' && !ui.isOpen()) { session.cmd({ t: 'seal' }); return; }
       if (k === 'KeyE' && view.pilot) { session.cmd({ t: 'helm', on: false }); return; }
-      if (k === 'KeyE' && ui.kind() === 'panel') { ui.closeModal(); return; }
+      // E with a menu open: it closes, and if you're standing at something else (a console, another chest)
+      // that opens instead (the old menu used to hang around in front of the new one)
+      if (k === 'KeyE' && ui.kind() === 'panel') {
+        const g = session.game(), d = ui.data(), tgt = g && interactTarget(g, me);
+        const same = !tgt || tgt.kind === 'none' || (d && ((d.vent != null && tgt.obj?.id === d.vent) || (d.room != null && tgt.obj === g.rooms[d.room])));
+        ui.closeModal();
+        if (same) return;
+      } else if (k === 'KeyE' && ['inventory', 'upgrades', 'crew', 'catalog', 'kart', 'tunnel', 'help', 'vanity'].includes(ui.kind())) { ui.closeModal(); session.setPaused(false); }
       if (['KeyQ', 'KeyF', 'KeyR', 'KeyG', 'Space'].includes(k) && blocking()) { menuClank(); return; }
       if (k === 'KeyT' && me.cls === 'commando' && me.alive) { if (ui.kind() === 'tunnel') ui.closeModal(); else if (!ui.isOpen() || ui.kind() === 'panel') ui.openModal('tunnel'); return; }
       if (k === 'KeyG' && me.cls === 'mrclean' && gearLevel(me, 'kart') && me.alive) { if (me.kart) session.cmd({ t: 'kart', room: null }); else if (ui.kind() === 'kart') ui.closeModal(); else if (!ui.isOpen() || ui.kind() === 'panel') ui.openModal('kart'); return; }
@@ -467,7 +474,9 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
   const mm = (e) => { const r = cv.getBoundingClientRect(); mouse.x = e.clientX - r.left; mouse.y = e.clientY - r.top; };
   // (a quick tap that starts and ends between two frames still counts as one shot / one swing)
   let tapL = false, tapR = false;
-  const md = (e) => { initAudio(); if (blocking()) { menuClank(); return; } if (e.button === 0) { mouse.l = true; tapL = true; } if (e.button === 2) { mouse.r = true; tapR = true; pressed.rmb = true; } };
+  // (clicking out in the world closes a menu that's just in the way: the inventory, a console, the upgrades...)
+  const CLICK_CLOSES = ['panel', 'inventory', 'upgrades', 'crew', 'catalog', 'kart', 'tunnel', 'help'];
+  const md = (e) => { initAudio(); if (e.button === 0 && ui.isOpen() && CLICK_CLOSES.includes(ui.kind())) { ui.closeModal(); session.setPaused(false); return; } if (blocking()) { menuClank(); return; } if (e.button === 0) { mouse.l = true; tapL = true; } if (e.button === 2) { mouse.r = true; tapR = true; pressed.rmb = true; } };
   const mu = (e) => { if (e.button === 0) mouse.l = false; if (e.button === 2) mouse.r = false; };
   cv.addEventListener('mousemove', mm); cv.addEventListener('mousedown', md); addEventListener('mouseup', mu);
   cv.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -620,7 +629,8 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
       case 'dockmarch': sfx.dockMarch?.(); break;
       case 'catapult': sfx.whip?.(); sfx.clang?.(); break;
       case 'ramming': sfx.alarm?.(); break;
-      case 'shipram': if (e.miss) sfx.crunch?.(); else sfx.shipRam?.(e.stance === 'ram'); break;
+      case 'shipram': sfx.shipRam?.(e.stance === 'ram'); break;
+      case 'sided': if (e.help) sfx.fanfare?.(); else sfx.alarm?.(); break;
       case 'hazard': if (e.id === 'dirtstorm') sfx.wave?.(); else if (e.id === 'leak') sfx.hiss?.(); else if (e.id === 'rockfall') sfx.stomp?.(); break;
       case 'blessing': sfx.chorus(); break;
       case 'giggle': sfx.giggle(); break;

@@ -17,6 +17,15 @@ const ONLINE_STARTERS = ['pilot', 'engineer', 'urchid'];
 const BLOCKED = new Set(['pause']);
 const PRESS_KEYS = ['q', 'f', 'e', 'r', 'g', 'x', 'space', 'rmb', 'b'];   // (b: a borrowed power, when someone calls for help)
 
+/** Ships nobody boards for this long are taken out of the lobby (and deleted). */
+export const STALE_MS = 30 * 24 * 60 * 60 * 1000;
+/** The last time anyone was aboard (or it was played, or made). */
+export function lastBoarded(w) {
+  let t = Math.max(w.createdAt || 0, w.lastPlayedAt || 0);
+  for (const m of Object.values(w.members || {})) t = Math.max(t, m.lastSeenAt || 0);
+  return t;
+}
+
 function newRun(number, lobby = false) {
   return {
     number, status: lobby ? RUN_STATUS.LOBBY : RUN_STATUS.ACTIVE, level: 1, depthKm: 0, hull: 100, phase: 'briefing',
@@ -435,6 +444,7 @@ export class World {
         depthKm: Math.round(this.run.depthKm), hull: Math.round(this.run.hull),
       },
       lastPlayedAt: this.lastPlayedAt,
+      expiresAt: lastBoarded(this) + STALE_MS,
     };
   }
 

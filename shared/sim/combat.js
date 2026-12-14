@@ -8,6 +8,7 @@ import { spillMilk } from './water.js';
 import { CUBES, MON_MAX, monRec, monGainXp, recOf } from './monsters.js';
 import { helpingAs } from './hazards.js';
 import { itemMul, lootDrop, dropItems, giveItem, chestItems, CHEST_MAX, INV_MAX } from './items.js';
+import { MAKESHIFT_UP } from './classes.js';
 
 // ---------------------------------------------------------------------------
 // experience: doing your job earns XP (blue "+xp" pops up now and then so you know it counted)
@@ -106,8 +107,10 @@ export const roomAt = (g, p) => { const t = tileOf(p); return inMap(t.x, t.y) ? 
 // ---------------------------------------------------------------------------
 // who can be hit. Three sides: our crew (and the trainer's monsters), the boarders, and the wild things
 // that crawl in through holes in the hull. The wild ones go for everybody, and the boarders fight back.
+/** Something our side can hit: a boarder (or a wild thing), or a ship's power core once it's exposed. */
+export const crewTarget = (m) => m.team === 'enemy' || (m.team === 'core' && !m.invuln && !m.dormant);
 export function hostiles(g, team) {
-  if (team === 'crew') return g.mobs.filter((m) => m.alive && m.team === 'enemy');
+  if (team === 'crew') return g.mobs.filter((m) => m.alive && crewTarget(m));
   const out = [];
   for (const c of g.crew) if (c.alive && !c.phased && !c.invuln) out.push(c);
   for (const m of g.mobs) if (m.alive && (m.team === 'crew' || (m.team === 'enemy' && (team === 'wild' ? !m.wild : m.wild)))) out.push(m);
@@ -153,6 +156,7 @@ export function damage(g, t, amt, src = {}) {
   if (t.armor) mul -= t.armor;
   if (t.reinforced) mul -= 0.5;
   if (t.equip?.mythic) mul -= 0.4;   // (a mythic weapon's holder shrugs off almost half of every hit)
+  if (t.makeshift?.up === 3 && t.makeshift.ammo > 0 && !t.makeshift.away) mul -= 0.5;   // (inside a makeshift tank)
   if (t.tough?.[1]) mul -= HEALTH_THICK * t.tough[1];   // (the health tree's Thick Skin)
   amt *= Math.max(0.1, mul);
   amt = Math.min(amt, Math.max(1, t.hp + 1));   // (overkill doesn't need a billion on the damage number)
@@ -373,7 +377,7 @@ export function fireBullet(g, a, ang, w, team, extra = {}) {
 export function explode(g, x, y, radius, dmg, team, owner, opts = {}) {
   g.fx({ t: 'boom', x, y, r: radius });
   if (team === 'crew') onExplode(g, x, y, radius, dmg, owner, opts.kind);
-  const targets = team === 'crew' ? g.mobs.filter((m) => m.alive && m.team === 'enemy') : hostiles(g, team);
+  const targets = team === 'crew' ? g.mobs.filter((m) => m.alive && crewTarget(m)) : hostiles(g, team);
   for (const t of targets) {
     const d = Math.hypot(t.x - x, t.y - y);
     if (d < radius + t.r) damage(g, t, dmg * (1 - 0.5 * d / (radius + t.r)), { owner, kind: opts.kind || 'boom', team });
@@ -555,7 +559,7 @@ export function updateProjectiles(g, dt) {
       // actor hits
       const targets = p.team === 'crew' ? g.mobs : hostiles(g, p.team);
       for (const t of targets) {
-        if (!t.alive || t === p.owner || (p.team === 'crew' && t.team !== 'enemy')) continue;
+        if (!t.alive || t === p.owner || (p.team === 'crew' && !crewTarget(t))) continue;
         if (p.hit && p.hit.has(t.id)) continue;
         if ((t.x - p.x) ** 2 + (t.y - p.y) ** 2 > (t.r + p.r) ** 2) continue;
         // the jorbal riding a bubble: untouchable, and whatever hits the bubble goes straight back at whoever shot it
@@ -599,7 +603,7 @@ function landLob(g, p) {
 // ---------------------------------------------------------------------------
 // melee
 export function melee(g, a, w, ang, team, opts = {}) {
-  const targets = team === 'crew' ? g.mobs.filter((m) => m.alive && m.team === 'enemy') : hostiles(g, team).filter((t) => t !== a);
+  const targets = team === 'crew' ? g.mobs.filter((m) => m.alive && crewTarget(m)) : hostiles(g, team).filter((t) => t !== a);
   let hits = 0;
   const range = (w.range || 36) * (opts.rangeMul || 1);
   for (const t of targets) {
@@ -844,6 +848,9 @@ export function updatePickups(g, dt) {
       if (!c.alive || c.phased) continue;
       const reach = c.cls === 'dog' && p.kind === 'food' ? 24 : 18;
       if ((c.x - p.x) ** 2 + (c.y - p.y) ** 2 > (c.r + reach) ** 2) continue;
+      // (you can't snatch back what you just dropped; and bots leave alone what they had to leave on the floor)
+      if (p.noPickId === c.id && g.time < p.noPickT) continue;
+      if (p.botSkip && !c.human) continue;
       if (collect(g, c, p)) { taken = true; break; }
     }
     if (!taken) keep.push(p);
@@ -893,8 +900,10 @@ function collect(g, c, p) {
     case 'coin': c.wallet += Math.round(p.amt * mul); g.fx({ t: 'text', x: p.x, y: p.y - 10, text: `+${Math.round(p.amt * mul)}$`, color: '#f4c542' }); break;
     case 'gun':
       if (c.makeshift?.ammo > 0 || c.cls === 'urchid') return false;
-      c.makeshift = { ammo: 8 + 2 * (p.sub || 0), lvl: p.sub || 0 };
-      g.fx({ t: 'text', x: p.x, y: p.y - 10, text: 'makeshift gun! (LMB)', color: '#90a050' }); break;
+      { const U = MAKESHIFT_UP[p.up || 0] || MAKESHIFT_UP[0];
+        c.makeshift = { ammo: U.ammo + 2 * (p.sub || 0) * (U.ammo > 20 ? 4 : 1), lvl: p.sub || 0, up: p.up || 0 };
+        g.fx({ t: 'text', x: p.x, y: p.y - 10, text: `makeshift ${U.name}! (LMB)`, color: '#90a050' }); }
+      break;
     case 'candy': {
       if (c.cls === 'urchid') return false;
       const C = CANDY[p.sub] || CANDY.green;

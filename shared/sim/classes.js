@@ -62,7 +62,17 @@ function healthPick(c) {
 }
 
 /** The scrap gun anyone can carry: a few heavy shots, then it falls apart into 1 scrap. */
-export const MAKESHIFT = { kind: 'bullet', dmg: 24, rate: 0.42, speed: 600, spread: 0.06, range: 480 };
+export const MAKESHIFT = { kind: 'bullet', dmg: 24, rate: 0.42, speed: 600, spread: 0.06, range: 480, makeshift: 0 };
+/** Sarge's makeshift guns, as he learns to build bigger ones (the armory): a gun, a cannon, a minigun, a tank. */
+export const MAKESHIFT_UP = [
+  { name: 'gun',     cost: 0,   ammo: 8,  w: MAKESHIFT },
+  { name: 'cannon',  cost: 45,  ammo: 7,  w: { kind: 'rocket', dmg: 50, rate: 1.0, speed: 430, radius: 64, range: 520, makeshift: 1 }, desc: 'Lobs a fat explosive shell.' },
+  { name: 'minigun', cost: 80,  ammo: 80, w: { kind: 'bullet', dmg: 9, rate: 0.075, speed: 720, spread: 0.16, range: 440, makeshift: 2 }, desc: 'BRRRRT. Eighty rounds, all at once.' },
+  { name: 'tank',    cost: 130, ammo: 26, w: { kind: 'rocket', dmg: 64, rate: 0.85, speed: 470, radius: 80, range: 560, makeshift: 3 }, desc: 'You climb inside it. Shells, a machine gun, armour plate (half damage), slow.' },
+];
+const makeshiftW = (c) => (MAKESHIFT_UP[c.makeshift?.up || 0] || MAKESHIFT_UP[0]).w;
+/** Inside a makeshift tank? */
+export const inTank = (c) => c.makeshift?.ammo > 0 && !c.makeshift.away && c.makeshift.up === 3;
 
 /**
  * Say something in character. kind: idle | fight | kill | hurt | dock | fire. Each crew member has a
@@ -100,7 +110,7 @@ const JARS = ['poison', 'acid', 'explosive', 'buff'];
 
 export function weaponOf(c) {
   if (c.lightning > 0) return LIGHTNING;   // white candy: a lightning chain gun until it runs dry
-  if (c.makeshift?.ammo > 0 && !c.makeshift.away) return MAKESHIFT;   // (X puts it away and back)
+  if (c.makeshift?.ammo > 0 && !c.makeshift.away) return makeshiftW(c);   // (X puts it away and back)
   if (c.cls === 'vaelift') return STAFF_W[c.form || 'staff'];
   if (c.cls === 'farmer' && gearLevel(c, 'shotgun')) return FARM_GUNS[Math.min(4, gearLevel(c, 'shotgun'))];
   return WEAPONS[CLASSES[c.cls].weapon];
@@ -119,6 +129,7 @@ export function crewSpeed(g, c, inp) {
   if (c.phased) sp *= 1.6;   // the empty dimension has no friction
   if (c.swimming) sp *= 0.6;  // (paddling about in the island's shallows)
   if (c.kart) sp *= 2.8;      // (the Speeeeedy Cleaning Kart)
+  if (inTank(c)) sp *= 0.72;  // (a makeshift tank is heavy)
   return sp;
 }
 
@@ -241,10 +252,17 @@ function primary(g, c, w, inp) {
   // shooting from inside a disguise gives the game away
   if (c.disguise != null && w.kind !== 'heckle') { c.disguise = null; g.fx({ t: 'text', x: c.x, y: c.y - 22, text: 'cover blown!', color: '#ff8080' }); }
   if (w === LIGHTNING) { chainLightning(g, c, ang, mul); return; }
-  if (w === MAKESHIFT) {
-    const lvl = c.makeshift.lvl || 0;
-    fireBullet(g, c, ang, w, 'crew', { mul: mul * (1 + 0.2 * lvl), kind: 'scrap', pierce: true });
-    g.fx({ t: 'shot', crew: c.id, x: c.x, y: c.y, a: ang, w: 'scrap' });
+  if (w.makeshift != null) {
+    const lvl = c.makeshift.lvl || 0, m2 = mul * (1 + 0.2 * lvl);
+    if (w.kind === 'rocket') {   // the cannon (and the tank's main gun): an explosive shell
+      spawnProj(g, { kind: 'rocket', shell: true, x: c.x + Math.cos(ang) * 16, y: c.y + Math.sin(ang) * 16, vx: Math.cos(ang) * w.speed, vy: Math.sin(ang) * w.speed,
+        dmg: w.dmg * m2, radius: w.radius, team: 'crew', owner: c, life: w.range / w.speed, r: 6 });
+      if (w.makeshift === 3) for (const k of [-1, 1]) fireBullet(g, c, ang + k * 0.08, MAKESHIFT_UP[2].w, 'crew', { mul: m2, kind: 'scrap' });   // (and its machine gun)
+      g.fx({ t: 'shot', crew: c.id, x: c.x, y: c.y, a: ang, w: 'rocket' });
+    } else {
+      fireBullet(g, c, ang, w, 'crew', { mul: m2, kind: 'scrap', pierce: w.makeshift === 0 });
+      g.fx({ t: 'shot', crew: c.id, x: c.x, y: c.y, a: ang, w: 'scrap' });
+    }
     if (--c.makeshift.ammo <= 0) {
       c.makeshift = null; g.ship.scrap += 1;
       g.fx({ t: 'text', x: c.x, y: c.y - 20, text: 'gun fell apart: +1 scrap', color: '#c0c0c0' });

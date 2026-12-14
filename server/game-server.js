@@ -7,7 +7,7 @@ import { join, normalize, extname, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { attachWebSocket } from './ws.js';
 import { Store } from './store.js';
-import { World } from './world.js';
+import { World, lastBoarded, STALE_MS } from './world.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const STATIC_DIRS = { '/shared/': join(ROOT, 'shared'), '/': join(ROOT, 'client') };
@@ -282,6 +282,19 @@ export function createGameServer({ dataDir = join(ROOT, 'data'), speed = 1, rng,
       broadcastLobby(true);
     },
 
+    // From the lobby: the ship's owner takes their ship off the list for good (anyone aboard is sent back).
+    removeShip(conn, msg) {
+      const world = worlds.get(msg.worldId);
+      if (!world) return conn.socket.send({ t: 'error', message: 'That ship no longer exists' });
+      if (world.hostId !== conn.playerId) return conn.socket.send({ t: 'error', message: 'Only the ship\'s owner can remove it' });
+      if (conn.worldId === world.id) leaveWorld(conn);
+      evacuate(world, `${conn.name} removed the ship from the lobby. It is gone for good.`);
+      worlds.delete(world.id);
+      store.deleteWorld(world.id);
+      lastLobbyJson = '';
+      broadcastLobby(true);
+    },
+
     // Host: "Exit & destroy ship" — delete the save entirely.
     destroy(conn) {
       const world = requireHost(conn); if (!world) return;
@@ -332,6 +345,18 @@ export function createGameServer({ dataDir = join(ROOT, 'data'), speed = 1, rng,
     }
   }
   pruneWon();
+  /** Nobody has boarded it in 30 days: it's gone from the lobby (and the disk). */
+  function pruneStale() {
+    const now = Date.now();
+    for (const w of [...worlds.values()]) {
+      if (w.online.size || now - lastBoarded(w) < STALE_MS) continue;
+      console.log(`[server] ${w.name} (${w.id}): nobody aboard in 30 days, removed`);
+      worlds.delete(w.id);
+      store.deleteWorld(w.id);
+      lastLobbyJson = '';
+    }
+  }
+  pruneStale();
 
   // ---------- loops ----------
   let last = Date.now();
@@ -355,6 +380,7 @@ export function createGameServer({ dataDir = join(ROOT, 'data'), speed = 1, rng,
       for (const w of worlds.values()) if (w.online.size && metaKey(w) !== w.lastMeta) broadcastWorld(w);
     }), META_MS),
     setInterval(guard('lobby', () => { pruneWon(); broadcastLobby(); }), LOBBY_MS),
+    setInterval(guard('stale', () => pruneStale()), 60 * 60 * 1000),
     // a connection that has said nothing (not even a heartbeat) for 30s is dead: free its seat
     setInterval(guard('heartbeat', () => { const now = Date.now(); for (const c of conns) if (now - (c.socket.lastSeen || now) > 30000) c.socket.close(1001, 'timeout'); }), 5000),
     setInterval(guard('save', () => saveAll()), SAVE_MS),

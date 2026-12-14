@@ -167,7 +167,7 @@ export function placeChests(g) {
     g.objs.push({ id: uid(), kind: 'chest', owner: 'us', locker: c.id, who: c.name, ...chestSpot(g, home, k) });
   }
   const vault = ours.find((r) => r.type === 'vault');
-  if (vault) for (let k = 0; k < 4; k++) g.objs.push({ id: uid(), kind: 'chest', owner: 'us', vault: k, x: (vault.x0 + 1.5 + k * 1.1) * TILE, y: (vault.y0 + rh(vault) - 1.5) * TILE });
+  if (vault) { const n = Math.min(g.ship.vaultBoxes || VAULT_BOXES, vaultBoxMax(vault)); for (let k = 0; k < n; k++) g.objs.push({ id: uid(), kind: 'chest', owner: 'us', vault: k, ...vaultChestSpot(vault, k) }); }
 }
 /** An enemy ship's chests: one per room, more in their vault, with loot in them (and whatever they stole). */
 export function fillEnemyChests(g, es) {
@@ -184,8 +184,15 @@ export function fillEnemyChests(g, es) {
   }
 }
 
-/** Drop items on the floor (someone went down, a boarder died). */
-export function dropItems(g, x, y, items) {
-  for (const it of items) g.pickups.push({ id: uid(), kind: 'item', item: it, amt: 1, x: x + g.rng.range(-18, 18), y: y + g.rng.range(-18, 18), z: 30, vz: 120, t: 0, ttl: 1e9 });
+/** Drop items on the floor (someone went down, a boarder died). by: whoever dropped them can't pick them back up for a while. */
+export function dropItems(g, x, y, items, by = null, lock = 0) {
+  for (const it of items) g.pickups.push({ id: uid(), kind: 'item', item: it, amt: 1, x: x + g.rng.range(-18, 18), y: y + g.rng.range(-18, 18), z: 30, vz: 120, t: 0, ttl: 1e9, ...(by != null ? { noPickId: by, noPickT: g.time + lock } : {}) });
+}
+// the vault's chests: four to start with, more as the bots build them (two rows along the bottom)
+export const VAULT_BOXES = 4;
+export function vaultBoxMax(vault) { return vault ? Math.max(VAULT_BOXES, Math.floor((rw(vault) - 2.4) / 1.1) * 2) : 0; }
+export function vaultChestSpot(vault, k) {
+  const per = Math.max(1, Math.floor((rw(vault) - 2.4) / 1.1));
+  return { x: (vault.x0 + 1.5 + (k % per) * 1.1) * TILE, y: (vault.y0 + rh(vault) - 1.5 - Math.floor(k / per) * 1.2) * TILE };
 }
 export { ROOMS };

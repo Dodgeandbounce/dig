@@ -849,6 +849,7 @@ export function drawRoomDecor(ctx, room, t, opts = {}) {
     case 'closet': closetDecor(ctx, X, Y, W, H, t); break;
     case 'quarters': bunksDecor(ctx, X, Y, W, H, opts.colors || []); break;
     case 'lounge': loungeDecor(ctx, X, Y, W, H, t); break;
+    case 'shield': bubbleGenDecor(ctx, X, Y, W, H, t, broken, opts.bubbles ?? 1, opts.bubbleMax ?? 1); break;
   }
   ctx.restore();
 }
@@ -873,6 +874,58 @@ export function drawFurniture(c, f, t, song) {
     if (on) { c.fillStyle = `hsla(${hue},90%,70%,.9)`; c.font = 'bold 11px system-ui'; c.textAlign = 'center'; c.fillText('♪', Math.sin(t * 3) * 10, -26 - ((t * 20) % 12)); c.fillText('♫', -Math.sin(t * 2.4) * 12, -30 - ((t * 16 + 6) % 12)); }
   }
   c.restore();
+}
+
+/**
+ * The bubble shield generator: a big machine in the corner. A riveted base, a ring of emitter coils
+ * spinning round a glass dome, and inside it a swirling ball of shield. One little bubble per charge
+ * floats round it; it goes dark and sparks when it's wrecked.
+ */
+function bubbleGenDecor(c, X, Y, W, H, t, broken, n, max) {
+  const cx = X + W - 2.5 * DT, cy = Y + H - 2.3 * DT, R = Math.min(1.7 * DT, H * 0.3);
+  const on = !broken, spin = on ? t * 1.6 : 0, full = max ? n / max : 0;
+  // cables off along the floor to the wall (power in)
+  c.strokeStyle = '#2a3a44'; c.lineWidth = 5; c.beginPath(); c.moveTo(cx - R, cy + R * 0.9); c.quadraticCurveTo(cx - R * 2, cy + R * 1.2, X + W * 0.35, Y + H - 4); c.stroke();
+  c.strokeStyle = on ? 'rgba(120,220,255,.5)' : '#3a4a54'; c.lineWidth = 1.5; c.stroke();
+  // the base
+  c.fillStyle = 'rgba(0,0,0,.35)'; c.beginPath(); c.ellipse(cx + 5, cy + R * 1.05, R * 1.25, R * 0.32, 0, 0, 7); c.fill();
+  c.fillStyle = '#4a5e6a'; c.beginPath(); c.moveTo(cx - R * 1.15, cy + R * 0.95); c.lineTo(cx - R * 0.8, cy + R * 0.35); c.lineTo(cx + R * 0.8, cy + R * 0.35); c.lineTo(cx + R * 1.15, cy + R * 0.95); c.closePath(); c.fill();
+  c.strokeStyle = '#1a242a'; c.lineWidth = 2; c.stroke();
+  c.fillStyle = '#9ab0c0'; for (let k = 0; k < 5; k++) { c.beginPath(); c.arc(cx - R * 0.8 + k * R * 0.4, cy + R * 0.75, 1.6, 0, 7); c.fill(); }
+  // status lights on the base: one per charge
+  for (let k = 0; k < Math.max(1, max); k++) { c.fillStyle = k < n && on ? '#7ae8ff' : '#2a3a40'; c.fillRect(cx - (max * 7) / 2 + k * 7, cy + R * 0.5, 5, 4); }
+  // the glow and the swirling shield inside the dome
+  if (on) {
+    const gr = c.createRadialGradient(cx, cy - R * 0.2, 2, cx, cy - R * 0.2, R * 1.6);
+    gr.addColorStop(0, `rgba(140,230,255,${0.35 + 0.25 * full})`); gr.addColorStop(1, 'rgba(60,160,220,0)');
+    c.fillStyle = gr; c.beginPath(); c.arc(cx, cy - R * 0.2, R * 1.6, 0, 7); c.fill();
+  }
+  c.save(); c.beginPath(); c.arc(cx, cy - R * 0.2, R * 0.72, 0, 7); c.clip();
+  c.fillStyle = on ? '#123a4e' : '#1a2228'; c.fillRect(cx - R, cy - R, R * 2, R * 2);
+  if (on) for (let k = 0; k < 3; k++) {
+    c.strokeStyle = `rgba(150,235,255,${0.35 + 0.15 * k})`; c.lineWidth = 2.5 - k * 0.5;
+    c.beginPath(); c.ellipse(cx, cy - R * 0.2, R * (0.62 - k * 0.12), R * (0.25 + 0.1 * k), spin * (1 + k * 0.6) + k, 0, 7); c.stroke();
+  }
+  c.restore();
+  // the glass dome
+  c.strokeStyle = on ? 'rgba(200,245,255,.8)' : '#55666e'; c.lineWidth = 2; c.beginPath(); c.arc(cx, cy - R * 0.2, R * 0.72, 0, 7); c.stroke();
+  c.fillStyle = 'rgba(255,255,255,.25)'; c.beginPath(); c.ellipse(cx - R * 0.28, cy - R * 0.5, R * 0.16, R * 0.08, -0.6, 0, 7); c.fill();
+  // the emitter ring: coils that orbit the dome
+  for (let k = 0; k < 4; k++) {
+    const a = spin + k * Math.PI / 2, ex = cx + Math.cos(a) * R * 0.98, ey = cy - R * 0.2 + Math.sin(a) * R * 0.34, front = Math.sin(a) > 0;
+    c.fillStyle = front ? '#6a8494' : '#3a4c58'; c.fillRect(ex - 4, ey - 6, 8, 12);
+    c.fillStyle = on ? (front ? '#a8f0ff' : '#4a90a8') : '#30383c'; c.fillRect(ex - 2, ey - 3, 4, 6);
+  }
+  // charges: little bubbles drifting round it
+  if (on) for (let k = 0; k < n; k++) {
+    const a = t * 0.9 + k * (Math.PI * 2 / Math.max(1, n)), bx = cx + Math.cos(a) * R * 1.25, by = cy - R * 0.55 + Math.sin(a * 1.3) * R * 0.5;
+    c.strokeStyle = 'rgba(170,235,255,.85)'; c.lineWidth = 1.2; c.beginPath(); c.arc(bx, by, 5 + Math.sin(t * 3 + k) * 0.8, 0, 7); c.stroke();
+    c.fillStyle = 'rgba(255,255,255,.6)'; c.beginPath(); c.arc(bx - 1.5, by - 1.5, 1.2, 0, 7); c.fill();
+  }
+  // wrecked: sparks
+  if (broken && Math.sin(t * 13) > 0.85) { c.strokeStyle = '#fff8a0'; c.lineWidth = 1.5; c.beginPath(); c.moveTo(cx - 6, cy - R * 0.9); c.lineTo(cx + 2, cy - R * 0.7); c.lineTo(cx - 3, cy - R * 0.5); c.stroke(); }
+  c.fillStyle = broken ? '#ff6a50' : '#bfefff'; c.font = 'bold 9px system-ui'; c.textAlign = 'center'; c.textBaseline = 'alphabetic';
+  c.fillText(broken ? 'GENERATOR DOWN' : `🫧 ${n}/${max}`, cx, cy + R * 1.35);
 }
 
 /** A turbine in the far corner, pipes along the wall, a flywheel and a bank of pumping pistons. */
