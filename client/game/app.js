@@ -165,6 +165,7 @@ const runSummary = (g, extra) => g.runSummary(extra);
 
 function soloSession(g) {
   let acc = 0;
+  const net = { simMs: 0 };
   return {
     online: false,
     game: () => g,
@@ -175,16 +176,20 @@ function soloSession(g) {
       g.setInput(g.player.id, inp);
       acc += dt;
       let steps = 0;
+      const t0 = performance.now();
       while (acc >= STEP && steps < 5) { g.update(STEP); acc -= STEP; steps++; }
+      if (steps) net.simMs = net.simMs * 0.9 + (performance.now() - t0) / steps * 0.1;
       if (steps >= 5) acc = 0;
     },
     drainFx: () => g.drainFx(),
+    stats: () => ({ 'sim tick': `${net.simMs.toFixed(2)} ms` }),
   };
 }
 
 function onlineSession(net, playerId) {
   let g = null, grid = null, seats = {};
   const kept = new Map();
+  const NS = { frames: 0, bytes: 0, resyncs: 0, on: false, at: performance.now(), fps: 0, kbs: 0 };   // (for the stats overlay)
   let lastN = null;                   // the last frame's number (each one builds on the one before)
   let waiting = false, waitAt = 0;    // waiting for a full frame after missing one             // last copy of each part of the state (server only resends what changed)
   let fxq = [];
@@ -207,7 +212,7 @@ function onlineSession(net, playerId) {
   // Doors that would open for you count as open while predicting: the server opens them a moment after it
   // sees you coming, and waiting for that (a round trip late) bounced you off every doorway.
   let passG = null, passFor = null;
-  const passable = (d) => !d.broken && ((d.owner === 'us' && !d.sealed && d.hold !== 'closed') || d.hold === 'open' || (d.owner === 'them' && d.friendly));
+  const passable = (d) => !d.broken && ((d.owner === 'us' && d.hold !== 'closed') || d.hold === 'open' || (d.owner === 'them' && d.friendly));
   const walkWorld = (gg) => {
     if (passFor !== gg) { passFor = gg; passG = { grid: gg.grid, doors: gg.doors.map((d) => (passable(d) && d.open < 1 ? { ...d, open: 1 } : d)) }; }
     return passG;
@@ -242,7 +247,8 @@ function onlineSession(net, playerId) {
       else if (grid) applyGridDiff(grid, msg);
       if (!grid) return;
       // frames build on the last one: a gap (or a piece we never got) means asking for a full one
-      const askFull = () => { if (performance.now() - waitAt > 1500) { waitAt = performance.now(); net.send({ t: 'resync' }); } waiting = true; };
+      const askFull = () => { if (performance.now() - waitAt > 1500) { waitAt = performance.now(); net.send({ t: 'resync' }); NS.resyncs++; } waiting = true; };
+      NS.frames++; if (NS.on) NS.bytes += JSON.stringify(msg).length;
       if (!msg.join && msg.n != null && lastN != null && msg.n !== lastN + 1) { askFull(); lastN = null; return; }
       if (waiting && !msg.join) { askFull(); return; }
       if (msg.join) { waiting = false; waitAt = 0; }
@@ -349,6 +355,12 @@ function onlineSession(net, playerId) {
       }
     },
     drainFx: () => { const q = fxq; fxq = []; return q; },
+    stats: () => {
+      NS.on = true;
+      const now = performance.now(), s = (now - NS.at) / 1000;
+      if (s >= 1) { NS.fps = NS.frames / s; NS.kbs = NS.bytes / 1024 / s; NS.frames = 0; NS.bytes = 0; NS.at = now; }
+      return { 'server frames': `${NS.fps.toFixed(1)}/s`, 'frame gap': `${Math.round(gap)} ms`, 'download': `${NS.kbs.toFixed(1)} KB/s`, 'resyncs': NS.resyncs, 'snapshots held': snaps.length };
+    },
   };
   return S;
 }
@@ -365,7 +377,8 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
   if (online) wrap.append(wait);
   let me = null;
   let running = true;
-  const view = { pilot: false, aim: null, focus: null, noShake: (() => { try { return localStorage.getItem('doigo.noshake') === '1'; } catch { return false; } })() };
+  const flag = (k) => { try { return localStorage.getItem(k) === '1'; } catch { return false; } };
+  const view = { stats: flag('doigo.stats'), autoDig: flag('doigo.autodig'), pilot: false, aim: null, focus: null, noShake: (() => { try { return localStorage.getItem('doigo.noshake') === '1'; } catch { return false; } })() };
 
   const ui = createUI(uiRoot, {
     game: () => session.game(), me: () => me,
@@ -379,6 +392,8 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
       if (what === 'help') ui.openModal('help');
       if (what === 'vanity') ui.openModal('vanity', {});
       if (what === 'mute') ui.toast(toggleMute() ? 'Sound off' : 'Sound on');
+      if (what === 'stats') { view.stats = !view.stats; try { localStorage.setItem('doigo.stats', view.stats ? '1' : '0'); } catch {} statsEl.classList.toggle('hidden', !view.stats); ui.render(true); }
+      if (what === 'autodig') { view.autoDig = !view.autoDig; try { localStorage.setItem('doigo.autodig', view.autoDig ? '1' : '0'); } catch {} ui.toast(view.autoDig ? '⛏ Auto-dig on: the ship undocks and keeps digging on its own after a fight' : 'Auto-dig off'); ui.render(true); }
       if (what === 'shake') { view.noShake = !view.noShake; try { localStorage.setItem('doigo.noshake', view.noShake ? '1' : '0'); } catch {} ui.toast(view.noShake ? 'Screen shake off' : 'Screen shake on'); ui.render(true); }
       if (what === 'target') ui.panelTarget(act.target);
       if (what === 'release') { session.cmd({ t: 'release', type: act.type }); setTimeout(() => ui.render(true), 150); }
@@ -437,6 +452,7 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
       if (k === 'KeyE' && view.pilot) { session.cmd({ t: 'helm', on: false }); return; }
       if (k === 'KeyE' && ui.kind() === 'panel') { ui.closeModal(); return; }
       if (['KeyQ', 'KeyF', 'KeyR', 'KeyG', 'Space'].includes(k) && blocking()) { menuClank(); return; }
+      if (k === 'KeyT' && me.cls === 'commando' && me.alive) { if (ui.kind() === 'tunnel') ui.closeModal(); else if (!ui.isOpen() || ui.kind() === 'panel') ui.openModal('tunnel'); return; }
       if (k === 'KeyG' && me.cls === 'mrclean' && gearLevel(me, 'kart') && me.alive) { if (me.kart) session.cmd({ t: 'kart', room: null }); else if (ui.kind() === 'kart') ui.closeModal(); else if (!ui.isOpen() || ui.kind() === 'panel') ui.openModal('kart'); return; }
       if (k === 'KeyI') { if (ui.kind() === 'inventory') ui.closeModal(); else if (!ui.isOpen() || ui.kind() === 'panel') ui.openModal('inventory'); return; }
       if (k === 'KeyK' && me.cls === 'trainer') { if (ui.kind() === 'catalog') ui.closeModal(); else if (!ui.isOpen() || ui.kind() === 'panel') ui.openModal('catalog'); return; }
@@ -491,6 +507,9 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
 
   // ---- loop
   let lastT = performance.now(), uiT = 0, lastHp = null, lastMeId = null;
+  const perf = { n: 0, ms: 0, worst: 0, acc: 0 };
+  let autoDigAt = 0;
+  const statsEl = document.createElement('div'); statsEl.className = 'g-stats' + (view.stats ? '' : ' hidden'); wrap.appendChild(statsEl);
   function loop(now) {
     if (!running) return;
     requestAnimationFrame(loop);
@@ -519,7 +538,18 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
     // camera focus: urchid ghost mode, or (while you're down) the room you'll get back up in
     view.focus = me.cls === 'urchid' && me.ghost ? cur.crew.find((c) => c.id === me.ghost) : null;
     if (!me.alive && view.spawnRoom != null && cur.rooms[view.spawnRoom]) view.focus = roomCenter(cur.rooms[view.spawnRoom]);
+    const r0 = performance.now();
     renderer.frame(cur, me, dt, view);
+    perf.n++; perf.ms += performance.now() - r0; perf.worst = Math.max(perf.worst, dt * 1000); perf.acc += dt;
+    if (view.stats && perf.acc >= 0.5) {
+      const S = { fps: (perf.n / perf.acc).toFixed(0), 'draw': `${(perf.ms / perf.n).toFixed(1)} ms`, 'worst frame': `${perf.worst.toFixed(0)} ms`, ...(session.stats?.() || {}),
+        phase: `${cur.phase} · level ${cur.level} · ${cur.depthKm} km`, crew: cur.crew.length, 'enemies': cur.mobs.filter((m) => m.alive && m.team === 'enemy').length, 'mobs': cur.mobs.length,
+        'shots': cur.projs.length, 'pickups': cur.pickups.length, 'objects': cur.objs.length, 'rooms': cur.rooms.length, 'ships': (cur.enemyShips || []).filter((s) => !s.gone).length };
+      statsEl.innerHTML = Object.entries(S).map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
+      perf.n = 0; perf.ms = 0; perf.worst = 0; perf.acc = 0;
+    } else if (!view.stats && perf.acc >= 0.5) { perf.n = 0; perf.ms = 0; perf.worst = 0; perf.acc = 0; }
+    // auto-dig (solo): once a fight's over, undock and keep digging without being asked
+    if (view.autoDig && !online && cur.phase === 'aftermath' && cur.phaseT > 4 && !(autoDigAt > performance.now() - 3000)) { autoDigAt = performance.now(); session.cmd({ t: 'continue' }); }
     uiT -= dt;
     if (uiT <= 0) { uiT = 0.1; ui.update(cur, me, view); }
     setIntensity(cur.phase === 'encounter' || cur.mobs.some((m) => m.alive && m.team === 'enemy') ? 1 : 0, cur.tier);
@@ -587,6 +617,10 @@ function runSession(wrap, session, { online, isHost = () => false, actions = {},
       case 'help': sfx.helpcall?.(); break;
       case 'rammed': sfx.boom?.(120); sfx.crunch?.(); break;
       case 'shipahead': sfx.alarm?.(); break;
+      case 'dockmarch': sfx.dockMarch?.(); break;
+      case 'catapult': sfx.whip?.(); sfx.clang?.(); break;
+      case 'ramming': sfx.alarm?.(); break;
+      case 'shipram': if (e.miss) sfx.crunch?.(); else sfx.shipRam?.(e.stance === 'ram'); break;
       case 'hazard': if (e.id === 'dirtstorm') sfx.wave?.(); else if (e.id === 'leak') sfx.hiss?.(); else if (e.id === 'rockfall') sfx.stomp?.(); break;
       case 'blessing': sfx.chorus(); break;
       case 'giggle': sfx.giggle(); break;

@@ -11,6 +11,7 @@ import { toggleHose, dropHose, hoseTick } from './water.js';
 import { CUBES, spawnMonster, monRec } from './monsters.js';
 import { helpingAs, patchLeak } from './hazards.js';
 import { gearLevel } from './gear.js';
+import { catapultTargets } from './siege.js';
 import { plotNear, plantOf, seedsFor } from './farm.js';
 import { URCHID_CLASS_LINES } from './urchid-lines.js';
 import { PARTY_FOODS, eatPartyFood } from './party.js';
@@ -840,6 +841,7 @@ export function interactTarget(g, c) {
     }
   }
   for (const o of g.objs) if (o.kind === 'chest' && dist(o, c) < 34 && c.human) return { kind: 'chest', obj: o, label: o.locker != null ? (o.locker === c.id ? 'Open your chest' : `${o.who || 'Someone'}'s chest (locked)`) : o.owner === 'them' ? 'Open their chest' : 'Open the vault chest' };
+  for (const o of g.objs) if (o.kind === 'catapult' && dist(o, c) < 34) return { kind: 'catapult', obj: o, label: 'Catapult: get thrown into their ship' };
   for (const o of g.objs) if (o.kind === 'telepad' && dist(o, c) < 30) return { kind: 'telepad', obj: o, label: 'Teleport pad: pick where to go' };
   if (c.cls === 'chameleon') {
     for (const o of g.objs) if (o.kind === 'vent' && !o.broken && dist(o, c) < 30) return { kind: 'vent', obj: o, label: 'Crawl into the vent (pick where to come out)' };
@@ -859,7 +861,7 @@ export function interactTarget(g, c) {
   const d = nearDoor(g, c);
   if (d) {
     const what = d.blast ? 'blast door' : 'door';
-    return { kind: 'door', obj: d, label: d.sealed ? (CLASSES[c.cls].clearance ? `Unseal ${what} (clearance)` : 'Sealed: needs clearance')
+    return { kind: 'door', obj: d, label: d.sealed ? (c.cls === 'pilot' ? `Unseal the ${what}` : `Sealed: it lets the crew by (boarders smash through)`)
       : d.hold === 'closed' ? `Prop the ${what} open` : d.hold === 'open' ? `Shut the ${what}` : `Shut the ${what}` };
   }
   return null;
@@ -939,6 +941,10 @@ function interactPress(g, c) {
       if (it.obj.locker != null && it.obj.locker !== c.id) { g.fx({ t: 'text', x: c.x, y: c.y - 20, text: 'not yours', color: '#ccc' }); break; }
       g.fx({ t: 'panel', crew: c.id, panel: 'chest', room: null, vent: it.obj.id });
       break;
+    case 'catapult':
+      if (c.human) g.fx({ t: 'panel', crew: c.id, panel: 'catapult', room: null, vent: it.obj.id });
+      else { const ts = catapultTargets(g); if (ts.length) g.command(c, { t: 'catapult', cat: it.obj.id, room: g.rng.pick(ts).room }); }
+      break;
     case 'telepad':
       if (c.human) g.fx({ t: 'panel', crew: c.id, panel: 'telepads', room: null, vent: it.obj.id });
       else { const pads = g.objs.filter((o) => o.kind === 'telepad' && o !== it.obj); if (pads.length) g.command(c, { t: 'teleport', from: it.obj.id, to: g.rng.pick(pads).id }); }
@@ -958,7 +964,7 @@ function interactPress(g, c) {
       break;
     case 'door': {
       const d = it.obj;
-      if (d.sealed) { if (CLASSES[c.cls].clearance || c.isJoe) { d.sealed = false; d.hold = null; g.fx({ t: 'door', x: d.x, y: d.y, unseal: true }); } else g.fx({ t: 'text', x: c.x, y: c.y - 20, text: 'no clearance', color: '#ff8080' }); }
+      if (d.sealed) { if (c.cls === 'pilot' || c.isJoe) { d.sealed = false; d.hold = null; g.fx({ t: 'door', x: d.x, y: d.y, unseal: true }); } }
       else {
         // toggle: shut it (boarders have to smash through) or prop it open (anyone can pass, them too).
         // A blast door is several tiles across the walkway; they all go together.

@@ -309,6 +309,24 @@ export const sfx = {
   nova() { for (let k = 0; k < 8; k++) tone({ f: 1800 + R() * 2400, type: 'sine', dur: 0.12, vol: 0.05, delay: k * 0.025 }); nz({ f: 5000, dur: 0.3, vol: 0.08, filter: 'highpass' }); },
   nuke() { explosion(200); tone({ f: 60, f2: 25, type: 'sine', dur: 1.6, vol: 0.3 }); nz({ f: 300, f2: 60, dur: 2, vol: 0.18, filter: 'lowpass', delay: 0.2 }); },
   coconut() { if (throttle('coco', 80)) { tone({ f: 420, f2: 300, type: 'triangle', dur: 0.06, vol: 0.12 }); nz({ f: 1200, dur: 0.05, vol: 0.08, filter: 'bandpass', q: 3 }); } },
+  /** A ship coming in to dock: a military march on brass and snare. Dun dun dun dun, dee dun dun, dee DUN. */
+  dockMarch() {
+    if (!throttle('march', 4000)) return;
+    const was = place; place = null;
+    const lo = 196, hi = 294;
+    const notes = [[lo, 0, 0.14], [lo, 0.16, 0.14], [lo, 0.32, 0.14], [lo, 0.48, 0.2], [hi, 0.72, 0.22], [lo, 0.96, 0.14], [lo, 1.12, 0.2], [hi, 1.36, 0.22], [lo, 1.6, 0.7]];
+    for (const [f, d, len] of notes) {
+      tone({ f, type: 'sawtooth', dur: len, vol: 0.08, delay: d, filter: 'lowpass', q: 1.5, j: 0, attack: 0.01 });
+      tone({ f: f / 2, type: 'square', dur: len, vol: 0.04, delay: d, filter: 'lowpass', j: 0, attack: 0.01 });
+      tone({ f: f * 1.5, type: 'triangle', dur: len * 0.9, vol: 0.025, delay: d, j: 0 });
+      nz({ f: 1800, dur: 0.09, vol: 0.06, filter: 'bandpass', q: 0.8, delay: d });   // (the snare)
+    }
+    for (let k = 0; k < 10; k++) nz({ f: 2200, dur: 0.05, vol: 0.03 + k * 0.003, filter: 'bandpass', q: 1, delay: 1.6 - 0.5 + k * 0.05 });   // (a roll into the last note)
+    for (const d of [0, 0.72, 1.36, 1.6]) tone({ f: 82, f2: 48, type: 'sine', dur: 0.4, vol: 0.18, delay: d, j: 0 });   // (timpani)
+    place = was;
+  },
+  /** Two ships slamming together: a deep crunch of metal and a boom. */
+  shipRam(hard) { explosion(hard ? 90 : 60); for (let k = 0; k < 8; k++) nz({ f: 200 + R() * 1600, dur: 0.12, vol: 0.1, filter: 'bandpass', q: 3, delay: k * 0.035 }); tone({ f: 55, f2: 28, type: 'sine', dur: 0.6, vol: 0.3 }); tone({ f: 180, f2: 90, type: 'sawtooth', dur: 0.5, vol: 0.05, filter: 'lowpass' }); },
   /** A vein of riches: a brass fanfare. */
   fanfare() { const was = place; place = null; [[523, 0], [659, 0.12], [784, 0.24], [1047, 0.36], [784, 0.52], [1047, 0.64]].forEach(([f, d]) => { tone({ f, type: 'sawtooth', dur: 0.22, vol: 0.06, delay: d, filter: 'lowpass', j: 0 }); tone({ f: f * 2, type: 'triangle', dur: 0.2, vol: 0.03, delay: d, j: 0 }); }); for (let k = 0; k < 10; k++) tone({ f: 2400 + R() * 2400, type: 'sine', dur: 0.12, vol: 0.03, delay: 0.7 + k * 0.04, j: 0 }); place = was; },
   /** Happy Birthday (the traditional tune, public domain), on a bright square lead with a little harmony. */

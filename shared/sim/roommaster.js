@@ -24,7 +24,7 @@ export const shipFull = (g) => g.freeSlots('corridor').length === 0;
 
 /** Rooms can't go if the ship can't run without them: the bridge, the last engine, any crew member's only room. */
 export function removableRooms(g) {
-  const keep = new Set(['bridge']);
+  const keep = new Set(['bridge', 'reactor']);
   const count = (t) => g.ourRooms.filter((r) => r.type === t).length;
   return g.ourRooms.map((r, i) => i).filter((i) => {
     const r = g.ourRooms[i];

@@ -143,6 +143,17 @@ export const CHEST_MAX = 16;
 export const canOpen = (c, o) => o.locker == null || o.locker === c.id;
 
 /** Our chests: a personal one in each crew member's own room, and a row of them in the vault. */
+/** Somewhere along the back wall for the k-th chest in a room: clear of the fire hose, the console and the teleport pad. */
+function chestSpot(g, r, k) {
+  const busy = [r.hose, r.station, ...g.objs.filter((o) => o.kind === 'telepad' || (o.kind === 'chest' && o.owner === 'us'))].filter(Boolean);
+  const free = (p) => busy.every((b) => Math.hypot(b.x - p.x, b.y - p.y) > TILE * 1.4);
+  for (let i = 0; i < 16; i++) {
+    const left = i % 2 === 0, n = (i >> 1) + k;
+    const p = { x: (left ? r.x0 + 1.6 + n * 0.9 : r.x0 + rw(r) - 1.6 - n * 0.9) * TILE, y: (r.y0 + 1.6) * TILE };
+    if (p.x > r.x0 * TILE + TILE && p.x < (r.x0 + rw(r)) * TILE - TILE && free(p)) return p;
+  }
+  return { x: (r.x0 + 1.6) * TILE, y: (r.y0 + rh(r) - 1.6) * TILE };
+}
 export function placeChests(g) {
   g.objs = g.objs.filter((o) => !(o.kind === 'chest' && o.owner === 'us'));
   const ours = g.rooms.filter((r) => r.owner === 'us' && !r.gone);
@@ -153,7 +164,7 @@ export function placeChests(g) {
     const home = ours.find((r) => r.type === CLASSES[c.cls]?.room) || quarters[0] || ours[0];
     if (!home) continue;
     const k = per.get(home) || 0; per.set(home, k + 1);
-    g.objs.push({ id: uid(), kind: 'chest', owner: 'us', locker: c.id, who: c.name, x: (home.x0 + rw(home) - 1.6 - k * 0.9) * TILE, y: (home.y0 + 1.6) * TILE });
+    g.objs.push({ id: uid(), kind: 'chest', owner: 'us', locker: c.id, who: c.name, ...chestSpot(g, home, k) });
   }
   const vault = ours.find((r) => r.type === 'vault');
   if (vault) for (let k = 0; k < 4; k++) g.objs.push({ id: uid(), kind: 'chest', owner: 'us', vault: k, x: (vault.x0 + 1.5 + k * 1.1) * TILE, y: (vault.y0 + rh(vault) - 1.5) * TILE });

@@ -38,6 +38,7 @@ export function digSite(g, room) {
  */
 export function queueDigIn(g, spawn, { room, msg, alarm = true, warn = DIG_WARN, boom = 0, tag } = {}) {
   const s = digSite(g, room);
+  if (s.side === 'top') warn *= 1.8;   // (from above: sand streams out of the ceiling for a good while first)
   const dig = { ...s, t: warn, max: warn, spawn, msg, alarm, boom, tag, fxT: 0 };
   (g.digIns ||= []).push(dig);
   // the first sign of it

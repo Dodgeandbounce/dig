@@ -14,17 +14,31 @@ import { clamp, uid } from './util.js';
 /** What anyone says, landing from a reactor blast as a pile of burning bones. */
 export const BONES_LINES = ['...ow.', '*rattle*', 'I can see my own ribs!', 'Not again.'];
 
-/** Put a reactor in a ship that just docked (fighting ships only). */
+/** Is every other console of that ship down (ours: owner 'us'; theirs: its esId)? Only then can its core be hurt. */
+export function coreExposed(g, owner, esId) {
+  return !g.rooms.some((r) => !r.gone && r.sys && r.type !== 'reactor' && r.sys.hp > 0 && (owner === 'us' ? r.owner === 'us' : r.esId === esId));
+}
+
+/** Put a reactor in a ship that just docked: in a room of its own near the bottom (fighting ships and wrecks). */
 export function addReactor(g, es, rooms) {
   const ti = g.roster.findIndex((x) => x.event === 'reactor');
   if (ti < 0 || !rooms.length) return;
-  const room = rooms.find((r) => r.type === 'engine' && !r.thin) || rooms.find((r) => r.type === 'power' && !r.thin) || rooms.find((r) => !r.thin && r.type !== 'bridge') || rooms[0];
+  const A = es.airlock;
+  const hasAirlock = (r) => A && A.x >= r.x0 - 1 && A.x <= r.x0 + rw(r) && A.y >= r.y0 - 1 && A.y <= r.y0 + rh(r);
+  const spare = es.kind === 'party' ? [] : rooms.filter((r) => !r.thin && !hasAirlock(r) && !['bridge', 'weapons', 'engine', 'shield', 'display', 'vault', 'core'].includes(r.type))
+    .sort((a, b) => (b.r + b.rh) - (a.r + a.rh) || a.cw - b.cw);
+  let room = spare[0];
+  if (room) { room.type = 'reactor'; room.name = 'Reactor Room'; room.sys = null; }   // (the core is the room: nothing else in it)
+  else room = rooms.find((r) => r.type === 'engine' && !r.thin) || rooms.find((r) => r.type === 'power' && !r.thin) || rooms.find((r) => !r.thin && r.type !== 'bridge') || rooms[0];
   const c = roomCenter(room);
-  const m = g.spawnMob(ti, c.x, c.y, { defender: true, esId: es.id, markable: false });
+  // it sits in a pit cut through the deck near the bottom of its room, a walkway round it
+  const m = g.spawnMob(ti, c.x, c.y + rh(room) * TILE * 0.12, { defender: true, esId: es.id, markable: false });
   if (!m) return;
   m.reactorFor = es.id; m.invuln = true; m.speed = 0; m.r = 34; m.team = 'core';   // (nobody fights it, and it doesn't keep a fight going)
-  // huge: half the room wide, and taller than the ship (through a hole in the floor and out of the ceiling)
-  m.coreKind = g.rng.pick(CORE_KINDS); m.coreW = Math.round(rw(room) * TILE * 0.5); m.coreH = Math.round(rh(room) * TILE * 1.9);
+  m.coreRoom = g.rooms.indexOf(room);
+  // huge, and every one different: its kind, its shape, how fast it turns
+  m.coreKind = g.rng.pick(CORE_KINDS); m.seed = g.rng.int(1, 999999);
+  m.coreW = Math.round(Math.min(rw(room), 12) * TILE * 0.34); m.coreH = Math.round(rh(room) * TILE * 0.62);
   m.dormant = !!(es.friendly || es.kind === 'party' || es.kind === 'derelict');   // (friends' and dead ships' cores never blow)
   m.hp = m.maxHp = Math.round((320 + 160 * g.tier) * (es.armor || 1));
   es.reactor = m.id;
@@ -62,8 +76,18 @@ export function reactorDown(g, m) {
   if (!m.alive) g.objs.push({ id: uid(), kind: 'corewreck', x: m.x, y: m.y, esId: es.id, owner: 'them' });
 }
 
-/** Ticking down (called every frame for every ship). */
+/** Ticking down (called every frame for every ship). Once every console of theirs is down, the core can be hurt. */
 export function reactorTick(g, es, dt) {
+  es.coreChk = (es.coreChk || 0) - dt;
+  if (es.coreChk <= 0 && es.reactor != null && !es.gone && !es.destroyed) {
+    es.coreChk = 0.5;
+    const m = g.mobs.find((x) => x.id === es.reactor);
+    if (m?.alive && m.invuln && !m.dormant && !m.overload && coreExposed(g, 'them', es.id)) {
+      m.invuln = false;
+      g.log('alert', `⚡ Every console on ${es.name} is down: its POWER CORE is exposed! Smash it and the whole ship goes up (get clear first).`);
+      g.fx({ t: 'text', x: m.x, y: m.y - 70, text: '⚡ CORE EXPOSED', color: '#ffe070' });
+    }
+  }
   if (es.coreT == null || es.gone) return;
   const before = Math.ceil(es.coreT);
   es.coreT -= dt;
@@ -75,6 +99,33 @@ export function reactorTick(g, es, dt) {
   for (const m of g.mobs) if (m.alive && (m.team === 'enemy' || m.reactorFor === es.id) && !m.hoarder && g.onEnemyShip(es, m)) { m.alive = false; m.hp = 0; }
   es.done = false;   // (so it can be destroyed: the big one)
   g.destroyEnemyShip(es, { reactor: true });
+}
+
+// Our own main reactor (the Main Reactor room). Boarders can only hurt it once every other console of
+// ours is down. If it's wrecked, it goes critical: 30 seconds to patch it back above a quarter (hold R on
+// it), or the whole ship goes up.
+export const OUR_CORE_T = 30;
+export function ourCoreDown(g, room) {
+  if (g.storyMode || g.ship.coreT != null) return;
+  g.ship.coreT = g.ship.coreMax = OUR_CORE_T;
+  g.log('alert', `☢☢ OUR MAIN REACTOR IS BREACHED! ${OUR_CORE_T} seconds: patch it up (hold R on the core) or the whole ship goes up!`);
+  g.fx({ t: 'reactorbreach', x: room.station.x, y: room.station.y, t2: OUR_CORE_T, ours: true });
+  g.fx({ t: 'boom', x: room.station.x, y: room.station.y, r: 70 });
+}
+export function ourCoreTick(g, dt) {
+  const s = g.ship;
+  if (s.coreT == null) return;
+  const room = g.rooms.find((r) => r.owner === 'us' && r.type === 'reactor');
+  if (!room || room.sys.hp >= room.sys.max * 0.25) { s.coreT = null; g.log('loot', '☢ The main reactor is stable again. Breathe.'); return; }
+  const before = Math.ceil(s.coreT);
+  s.coreT -= dt;
+  if (Math.ceil(s.coreT) !== before && s.coreT > 0) g.fx({ t: 'alarm' });
+  if (s.coreT > 0) return;
+  s.coreT = null;
+  const pts = g.rooms.filter((r) => r.owner === 'us' && !r.gone).map((r) => roomCenter(r));
+  const B = g.box;
+  g.fx({ t: 'shipdie', x: room.station.x, y: room.station.y, cx: room.station.x, cy: room.station.y, w: (B.x1 - B.x0) * TILE, h: (B.y1 - B.y0) * TILE, pts, ours: true });
+  g.gameOver('The main reactor went critical and took the whole ship with it.');
 }
 
 /** Up and over: a tumbling arc from where they are to a random room of ours. */
@@ -98,6 +149,7 @@ export function flingTick(g, c, dt) {
   c.moving = false;
   if (k < 1) return;
   c.fling = null;
+  if (F.soft) { g.fx({ t: 'crashland', id: c.id, x: c.x, y: c.y, soft: true }); return; }   // (thrown by a catapult: a roll and you're up)
   // the landing: on fire, the floor round them too
   const tx = Math.floor(c.x / TILE), ty = Math.floor(c.y / TILE);
   for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) if (g.rng.chance(dx || dy ? 0.5 : 1)) ignite(g, tx + dx, ty + dy, 0.35);

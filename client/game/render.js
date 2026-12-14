@@ -3,7 +3,7 @@
 import { T, TILE, MAP_W, MAP_H, ROOMS, SLOT_W, SLOT_H, CLASSES, GEMS, TILE_HP, SHIP_GUNS, GUN_RARITY } from '../shared/sim/data.js';
 import { idx, rw, rh, roomCenter } from '../shared/sim/grid.js';
 import { isBehind } from '../shared/sim/combat.js';
-import { drawCrew, drawMob, drawStation, drawRoomDecor, drawFurniture, shade, roundRect, drawFlames } from './sprites.js';
+import { drawCrew, drawMob, drawStation, drawRoomDecor, drawFurniture, shade, roundRect, drawFlames, drawCore, CORE_GLOW } from './sprites.js';
 import { furniturePlaces } from '../shared/sim/classes.js';
 import { drawDisplayRoom, drawFlag } from './themes.js';
 import { ourMounts, theirMounts, mountFor } from '../shared/sim/turrets.js';
@@ -13,7 +13,7 @@ import { emitLook, drawLookParticle, nameStyle } from './looks.js';
 import { gearLevel, fixTargets } from '../shared/sim/gear.js';
 import { rarityOf, chestItems } from '../shared/sim/items.js';
 import { farmPlots, plantOf } from '../shared/sim/farm.js';
-import { createPilotFx } from './pilotfx.js';
+import { createPilotFx, helmShip } from './pilotfx.js';
 // (T.SAND is the island's beach)
 
 // the minimap's symbol for each kind of room
@@ -49,6 +49,7 @@ export function createRenderer(canvas) {
   const scroll = { x: 0, y: 0 };
   let heading = Math.PI / 4;   // the dirt streams past diagonally: we're digging down and to the right
   const debris = createDebris();
+  let winScroll = 0;
   const pilotFx = createPilotFx();   // (the helm view: dirt flying at you, ships in the dark, like the title screen)   // chunks of earth swirling past, grit bouncing off the hull, boulders coming in
 
   function resize() {
@@ -111,6 +112,13 @@ export function createRenderer(canvas) {
         texts.push(txt(e.x, e.y - 30, 'CRASH!', '#ffd0e0', 1.3, 16));
         break;
       }
+      case 'catapult': cam.shake = Math.min(10, cam.shake + 4); texts.push(txt(e.x, e.y - 34, 'THWANG!', '#ffd090', 1, 16)); for (let k = 0; k < 10; k++) parts.push(p(e.x, e.y, (R() - .5) * 120, -60 - R() * 100, 0.5, R() < .5 ? '#7a5630' : '#c8b080', 2.5, true)); break;
+      case 'shipram': if (e.miss) { texts.push(txt(e.x, e.y - 30, 'SWERVE!', '#9ad0ff', 1.2, 18)); cam.shake = Math.min(14, cam.shake + 5); break; }
+        cam.shake = Math.min(30, cam.shake + (e.stance === 'ram' ? 22 : 14)); flash = 0.4; flashColor = '255,190,130';
+        texts.push(txt(e.x, e.y - 34, e.stance === 'ram' ? 'CRUNCH!' : 'WHAM!', '#ffc090', 1.2, 22));
+        if (e.us) texts.push(txt(e.x + 40, e.y - 10, `-${e.us} hull`, '#ff7060', 1.4, 13));
+        for (let k = 0; k < 36; k++) { const a = R() * 7, s = 100 + R() * 320; parts.push(p(e.x, e.y, Math.cos(a) * s, Math.sin(a) * s, 0.8, R() < .4 ? '#ffd090' : R() < .7 ? '#8a8a90' : '#5a4030', 3 + R() * 3, true)); }
+        parts.push({ ring: true, x: e.x, y: e.y, r: 6, R: 120, life: 0.35, max: 0.35, color: '255,210,160' }); break;
       case 'rammed': cam.shake = 26; flash = 0.7; flashColor = '255,200,140'; texts.push(txt(e.x, e.y - 40, '💥 RAMMED!', '#ffd0a0', 2, 24)); for (let k = 0; k < 40; k++) { const a = R() * 7, s = 80 + R() * 260; parts.push(p(e.x, e.y, Math.cos(a) * s, Math.sin(a) * s, 0.9, R() < .5 ? '#6a4a30' : '#9a9aa0', 4 + R() * 3, true)); } break;
       case 'motherload': flash = 0.4; flashColor = '255,230,140'; break;
       case 'help': parts.push({ ring: true, x: e.x, y: e.y, r: 10, R: 120, life: 0.8, max: 0.8, color: '255,80,80' }); texts.push(txt(e.x, e.y - 40, '🆘 HELP!', '#ff8080', 1.6, 18)); break;
@@ -159,15 +167,28 @@ export function createRenderer(canvas) {
       case 'sweep': parts.push(p(e.x, e.y, (R() - .5) * 60, -40, 0.4, '#b0a080', 3)); break;
       case 'impact': flash = 0.5; flashColor = '255,80,40'; cam.shake = Math.min(16, cam.shake + 8); break;
       case 'dfire': tracers.push({ who: e.who, w: e.w, gun: e.gun, from: e.from, blocked: e.blocked, plasma: e.plasma, mi: e.mi, miss: e.miss, room: e.room, delay: e.delay || 0, life: e.w === 'missile' ? 1.2 : 0.8, max: e.w === 'missile' ? 1.2 : 0.8 }); if (e.who === 'them' && !e.blocked && !e.miss) { flash = 0.25; cam.shake += 4; } break;
-      case 'shipdie': { // a chain of explosions across the whole ship, debris flying, then one huge blast
+      case 'shipdie': { // it starts at the core and ripples outward room by room, shockwaves rolling out, then one huge blast
         cam.shake = 24; flash = 0.6; flashColor = '255,200,120';
         const pts = e.pts?.length ? e.pts : [{ x: e.x, y: e.y }];
-        for (let k = 0; k < 14; k++) setTimeout(() => {
-          const q = pts[(R() * pts.length) | 0], x = q.x + (R() - .5) * 220, y = q.y + (R() - .5) * 140;
-          onFx({ t: 'boom', x, y, r: 50 + R() * 70 }, g);
-          for (let n = 0; n < 8; n++) { const a = R() * 7, s = 120 + R() * 360; parts.push(p(x, y, Math.cos(a) * s, Math.sin(a) * s, 1 + R(), R() < .4 ? '#3a3632' : R() < .6 ? '#8a5a3a' : '#ffb040', 3 + R() * 5, true)); }
-          cam.shake = Math.min(26, cam.shake + 4);
-        }, 120 + k * 150 + R() * 80);
+        const cx = e.cx ?? e.x, cy = e.cy ?? e.y;
+        // the core goes first: a white-hot flash and a ring tearing out through the hull
+        light(cx, cy, 500, 1, '255,240,200', 1.2);
+        for (let n = 0; n < 3; n++) parts.push({ ring: true, x: cx, y: cy, r: 10 + n * 20, R: 260 + n * 160, life: 0.7 + n * 0.25, max: 0.7 + n * 0.25, color: n ? '255,170,80' : '255,250,220' });
+        for (let n = 0; n < 40; n++) { const a = R() * 7, s = 260 + R() * 520; parts.push(p(cx, cy, Math.cos(a) * s, Math.sin(a) * s, 0.5 + R() * 0.6, R() < .5 ? '#fff6d0' : '#ffb040', 2 + R() * 3)); }
+        // then everything else, nearest first: each room blows a beat after the one before it
+        const order = pts.map((q) => ({ q, d: Math.hypot(q.x - cx, q.y - cy) })).sort((a, b) => a.d - b.d);
+        const far = order.length ? order[order.length - 1].d || 1 : 1;
+        order.forEach(({ q, d }, k) => {
+          const at = 150 + (d / far) * 1900 + R() * 120;
+          for (let rep = 0; rep < 2; rep++) setTimeout(() => {
+            const x = q.x + (R() - .5) * 200, y = q.y + (R() - .5) * 120;
+            onFx({ t: 'boom', x, y, r: 60 + R() * 80 }, g);
+            parts.push({ ring: true, x, y, r: 8, R: 110 + R() * 60, life: 0.45, max: 0.45, color: '255,200,140' });
+            for (let n = 0; n < 10; n++) { const a = R() * 7, s = 140 + R() * 400; parts.push(p(x, y, Math.cos(a) * s, Math.sin(a) * s, 1 + R(), R() < .4 ? '#3a3632' : R() < .6 ? '#8a5a3a' : '#ffb040', 3 + R() * 5, true)); }
+            for (let n = 0; n < 4; n++) parts.push({ ...p(x, y, (R() - .5) * 80, -20 - R() * 50, 1.6 + R(), 'rgba(70,60,55,.6)', 20 + R() * 24), smoke: true });
+            cam.shake = Math.min(28, cam.shake + 5);
+          }, at + rep * 260);
+        });
         setTimeout(() => {
           flash = 1; flashColor = '255,230,170'; cam.shake = 34;
           if (e.w) { parts.push({ ring: true, x: e.x, y: e.y, r: 30, R: Math.max(e.w, e.h) * 0.9, life: 1, max: 1, color: '255,200,120' }); light(e.x, e.y, Math.max(e.w, e.h), 1, '255,190,110', 0.8); }
@@ -224,7 +245,12 @@ export function createRenderer(canvas) {
         for (let k = 0; k < 16; k++) { const a = Math.atan2(ay, ax) + (R() - .5) * 1.4, s = 100 + R() * 240; parts.push(p(e.wx, e.wy, Math.cos(a) * s, Math.sin(a) * s, 0.6, R() < .5 ? '#ffd890' : '#7a7a80', 2.5 + R() * 2, true)); }
         texts.push(txt(e.x, e.y - 34, 'SKREEEK!', '#ffb070', 1, 16)); break; }
       // -4444km: the Birthday. Confetti blasting up from the bottom of the screen and raining down everywhere
-      case 'reactorbreach': flash = 0.5; flashColor = '255,80,40'; cam.shake = Math.max(cam.shake, 16); texts.push(txt(e.x, e.y - 60, `☢ REACTOR BREACHED: ${e.t2}s!`, '#ff9070', 3, 20)); light(e.x, e.y, 400, 1, '255,90,50', 1.5); break;
+      case 'reactorbreach': flash = 0.5; flashColor = '255,80,40'; cam.shake = Math.max(cam.shake, 16); texts.push(txt(e.x, e.y - 60, `☢ ${e.ours ? 'OUR ' : ''}REACTOR BREACHED: ${e.t2}s!`, '#ff9070', 3, 20)); light(e.x, e.y, 400, 1, '255,90,50', 1.5);
+        // the core bursts: shards and slag thrown out of the pit, a ring of fire, smoke pouring up
+        parts.push({ ring: true, x: e.x, y: e.y, r: 10, R: 220, life: 0.6, max: 0.6, color: '255,140,60' });
+        for (let k = 0; k < 50; k++) { const a = -Math.PI / 2 + (R() - .5) * 2.6, s = 200 + R() * 500; parts.push({ ...p(e.x, e.y, Math.cos(a) * s, Math.sin(a) * s, 0.9 + R() * 0.6, R() < .3 ? '#ffffff' : R() < .6 ? '#ffb040' : '#4a4e56', 3 + R() * 5), grav: 600 }); }
+        for (let k = 0; k < 14; k++) parts.push({ ...p(e.x + (R() - .5) * 60, e.y, (R() - .5) * 50, -40 - R() * 60, 2 + R() * 1.5, 'rgba(60,50,45,.7)', 24 + R() * 26), smoke: true });
+        break;
       case 'crashland': cam.shake = Math.max(cam.shake, 8); for (let k = 0; k < 14; k++) { const a = R() * 7, s = 60 + R() * 160; parts.push(p(e.x, e.y, Math.cos(a) * s, Math.sin(a) * s, 0.6, R() < .5 ? '#ff9030' : '#5a4a40', 3, true)); } break;
       case 'birthday': {
         const z = cam.zoom || 1, hw = (W / dpr) / 2 / z + 60, hh = (H / dpr) / 2 / z + 60;
@@ -406,6 +432,8 @@ export function createRenderer(canvas) {
 
     // rooms: labels, stations
     ctxs.textAlign = 'left'; ctxs.textBaseline = 'top';
+    // (the dirt outside the windows: rushing up while we drill, barely drifting when we're stopped)
+    winScroll += dt * (g.phase === 'descent' && !g.descent?.stranded ? 70 * (g.descent?.boost ? 1.8 : 1) * (g.speed || 1) : 3);
     g.rooms.forEach((room, ri) => {
       const x = room.x0 * TILE, y = room.y0 * TILE;
       if (room.gone || x > vx1 || y > vy1 || x + rw(room) * TILE < vx0 || y + rh(room) * TILE < vy0) return;
@@ -413,6 +441,7 @@ export function createRenderer(canvas) {
       ctxs.fillStyle = room.owner === 'them' ? 'rgba(255,160,150,.7)' : 'rgba(255,240,220,.55)';
       if (rw(room) >= 7) ctxs.fillText(room.name.toUpperCase(), x + TILE * 4 + 3, y + TILE + 3);
       else if (rh(room) >= 5 && !room.sys) { ctxs.save(); ctxs.translate(x + TILE * 1.3, y + TILE * 1.2); ctxs.rotate(Math.PI / 2); ctxs.fillText(room.name.toUpperCase(), 0, 0); ctxs.restore(); }
+      drawWindows(ctxs, g, room, t, winScroll);
       // the raised rooms (observatory lounge, bridge): a platform up a few steps, stairs at every door
       if (room.owner === 'us' && (room.type === 'lounge' || room.type === 'bridge')) drawRaised(ctxs, g, room, ri);
       // furniture: the engine's turbine, the janitor's closet, bunk beds, the urchid's palms and pool
@@ -429,6 +458,7 @@ export function createRenderer(canvas) {
         const broken = room.sys && room.sys.hp <= 0;
         const throneLvl = room.type === 'lounge' ? (g.crew.find((c) => c.cls === 'urchid')?.secret?.throne || 0) : 0;
         if (throneLvl) drawThrone(ctxs, room.station, throneLvl);
+        else if (room.type === 'reactor' && room.owner === 'us') drawCore(ctxs, ourCore(g, room), t);
         else drawStation(ctxs, room, t, active, room.type === 'lounge' ? g.crew.find((c) => c.cls === 'urchid')?.upgrades : null);
         if (room.sys && room.sys.hp < room.sys.max) bar(ctxs, room.station.x - 22, room.station.y + 15, 44, 4, room.sys.hp / room.sys.max, room.sys.hp <= 0 ? '#ff3a2a' : '#ff8a3a');
         if (broken && Math.sin(t * 8) > -0.3) { ctxs.fillStyle = '#ff6a50'; ctxs.font = 'bold 11px system-ui'; ctxs.textAlign = 'center'; ctxs.fillText(room.owner === 'us' ? '⚠ OFFLINE · REPAIR' : 'OFFLINE', room.station.x, room.station.y + 21); ctxs.textAlign = 'left'; }
@@ -456,19 +486,15 @@ export function createRenderer(canvas) {
 
     // furniture from the Deep Cities (beds, the jukebox)
     if (g.ship.furniture?.length) for (const f of furniturePlaces(g)) if (f.x > vx0 - 40 && f.x < vx1 + 40 && f.y > vy0 - 40 && f.y < vy1 + 40) drawFurniture(ctxs, f, t, g.ship.jukebox || 0);
-    // power cores: thick cables from the core out to every room of its ship, power pulsing along them
-    for (const m of g.mobs) if (m.alive && m.reactorFor != null) {
-      const es = (g.enemyShips || []).find((s) => s.id === m.reactorFor); if (!es) continue;
-      const hot = m.overload;
-      for (const ri of es.rooms) {
-        const r = g.rooms[ri]; if (!r?.station || r.gone) continue;
-        const x2 = r.station.x, y2 = r.station.y, mx = (m.x + x2) / 2, my = Math.max(m.y, y2) + 40;
-        ctxs.strokeStyle = '#16161a'; ctxs.lineWidth = 5; ctxs.beginPath(); ctxs.moveTo(m.x, m.y + (m.coreH || 0) * 0.3); ctxs.quadraticCurveTo(mx, my, x2, y2); ctxs.stroke();
-        ctxs.strokeStyle = hot ? '#ff5030' : '#3a5a48'; ctxs.lineWidth = 2; ctxs.stroke();
-        const k = ((t * (hot ? 1.6 : 0.6) + ri * 0.37) % 1), q = 1 - k;
-        const px = q * q * m.x + 2 * q * k * mx + k * k * x2, py = q * q * (m.y + (m.coreH || 0) * 0.3) + 2 * q * k * my + k * k * y2;
-        ctxs.fillStyle = hot ? '#ffb080' : '#a0ffc0'; ctxs.beginPath(); ctxs.arc(px, py, 3, 0, 7); ctxs.fill();
-      }
+    // power cores: cables from the core along the walls to every room's console, power pulsing along them
+    drawCoreWires(ctxs, g, t);
+    // something coming down from above: a stream of sand pours out of the ceiling and heaps up on the floor, thicker as they get close
+    for (const d of g.digIns || []) if (d.side === 'top' && d.t > 0) {
+      const k = 1 - d.t / (d.max || 1), top = d.y - TILE * 0.5, floor = d.y + TILE * 1.4;
+      for (let n = 0; n < 1 + Math.round(5 * k); n++) parts.push({ ...p(d.x + (Math.random() - .5) * (4 + 10 * k), top + Math.random() * 3, (Math.random() - .5) * 6, 30 + Math.random() * 30, Math.sqrt(2 * (floor - top) / 700) + 0.05, Math.random() < .5 ? '#b09060' : '#8a6a44', 1.2 + Math.random() * 1.6), grav: 700 });
+      ctxs.fillStyle = 'rgba(150,120,80,.85)'; ctxs.beginPath(); ctxs.ellipse(d.x, floor + 4, 5 + 16 * k, 2 + 6 * k, 0, Math.PI, 0); ctxs.fill();
+      ctxs.fillStyle = 'rgba(170,140,95,.6)'; ctxs.beginPath(); ctxs.ellipse(d.x, floor + 4, 7 + 20 * k, 2 + 3 * k, 0, 0, 7); ctxs.fill();
+      if (Math.random() < 0.05 + 0.2 * k) parts.push({ ...p(d.x, floor, (Math.random() - .5) * 30, -10, 0.8, 'rgba(150,130,100,.35)', 6 + 8 * k), smoke: true });
     }
     // the farm's plots, on the floor
     if (g.ship.farm) for (const q of farmPlots(g)) if (q.x > vx0 - 30 && q.x < vx1 + 30 && q.y > vy0 - 30 && q.y < vy1 + 30) drawPlot(ctxs, q, t);
@@ -829,7 +855,7 @@ export function createRenderer(canvas) {
       const a = k / N * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a);
       let d = 4;
       for (; d < R; d += 4) {
-        if (G.blocksShot(Math.floor((eye.x + ca * d) / TILE), Math.floor((eye.y + sa * d) / TILE), g.doors)) { d += 14; break; } // light the wall's face too
+        if (G.blocksShot(Math.floor((eye.x + ca * d) / TILE), Math.floor((eye.y + sa * d) / TILE), g.doors)) { d += sa < -0.6 ? 30 : 14; break; } // light the wall's face too (all of the back wall's: its windows)
       }
       poly.push(eye.x + ca * d, eye.y + sa * d);
     }
@@ -1273,6 +1299,20 @@ export function createRenderer(canvas) {
         if (o.locker != null && o.who) { c.fillStyle = 'rgba(230,220,200,.7)'; c.font = '7px system-ui'; c.textAlign = 'center'; c.fillText(o.who, o.x, o.y + 14); c.textAlign = 'left'; }
         break;
       }
+      case 'catapult': { // Angie's crew catapult: a timber frame, a throwing arm with a bucket seat, a winch winding it back
+        const k = (g.ship.catapults || []).find((q) => q.sx === o.sx && q.sy === o.sy), wind = k?.cd > 0 ? Math.min(1, k.cd / 12) : 0;
+        c.fillStyle = '#5a3e24'; c.fillRect(o.x - 18, o.y + 4, 36, 7); c.fillRect(o.x - 14, o.y - 6, 5, 14); c.fillRect(o.x + 9, o.y - 6, 5, 14);
+        c.fillStyle = '#3a2814'; c.beginPath(); c.arc(o.x - 13, o.y + 12, 4, 0, 7); c.arc(o.x + 13, o.y + 12, 4, 0, 7); c.fill();
+        const a = -0.5 - (1 - wind) * 0.9;   // (cocked right back when it's ready)
+        c.save(); c.translate(o.x, o.y - 2); c.rotate(a);
+        c.fillStyle = '#7a5630'; c.fillRect(-2, -26, 4, 30);
+        c.fillStyle = '#4a3420'; c.beginPath(); c.ellipse(0, -27, 7, 4, 0, 0, 7); c.fill();
+        c.restore();
+        c.strokeStyle = '#c8b080'; c.lineWidth = 1; c.beginPath(); c.moveTo(o.x - 11, o.y - 4); c.lineTo(o.x + Math.sin(-a) * 10, o.y - 2 - Math.cos(a) * 10); c.stroke();
+        if (!wind && Math.sin(t * 3 + o.id) > 0) { c.fillStyle = '#ffe080'; c.font = 'bold 10px system-ui'; c.textAlign = 'center'; c.fillText('READY', o.x, o.y - 30); c.textAlign = 'left'; }
+        else if (wind) { c.fillStyle = '#c8a070'; c.font = '10px system-ui'; c.textAlign = 'center'; c.fillText(`${Math.ceil(k.cd)}s`, o.x, o.y - 30); c.textAlign = 'left'; }
+        break;
+      }
       case 'telepad': { // a teleport pad: a glowing ring on the floor, a swirl spinning in it
         const pulse = 0.6 + 0.4 * Math.sin(t * 3 + o.id);
         c.fillStyle = '#20283a'; c.beginPath(); c.ellipse(o.x, o.y, 15, 10, 0, 0, 7); c.fill();
@@ -1650,7 +1690,10 @@ export function createRenderer(canvas) {
       if (es.docked || es.gone || !es.rect) continue;
       const k = 1 - Math.max(0, es.approachT) / Math.max(0.1, es.approachMax);
       const R = es.rect, dir = es.side === 'top' ? -1 : 1;
-      const off = (1 - k) * (1 - k) * 900 * dir;
+      // a rammer: it backs off and charges, slamming its nose into our hull
+      const B = g.box, gap = es.side === 'top' ? B.y0 - (R.y0 + R.h) : R.y0 - B.y1;
+      const lunge = es.ramming ? Math.max(0, Math.min(1, es.lunge || 0)) : 0, back = es.ramming ? Math.max(0, (es.ramT || 0) - 3) * 0.6 : 0;
+      const off = (1 - k) * (1 - k) * 900 * dir - dir * lunge * Math.max(0, gap - 0.4) * TILE + dir * back * TILE;
       const x0 = R.x0 * TILE, y0 = R.y0 * TILE + off, w = R.w * TILE, h = R.h * TILE;
       c.save();
       c.globalAlpha = 0.35 + 0.55 * k;
@@ -1671,7 +1714,11 @@ export function createRenderer(canvas) {
       if (Math.random() < 0.5) parts.push(p(nx + (Math.random() - .5) * 100, ny - dir * 4 * TILE, (Math.random() - .5) * 200, -dir * 120 * Math.random(), 0.6, '#4a3626', 4, true));
       c.globalAlpha = 1;
       c.fillStyle = '#ff6a3a'; c.font = 'bold 16px system-ui'; c.textAlign = 'center'; c.textBaseline = 'middle';
-      c.fillText(`☠ ${es.name} — docking in ${Math.max(0, Math.ceil(es.approachT))}s`, x0 + w / 2, y0 + h / 2);
+      if (es.ramming) {
+        c.fillText(`💢 ${es.name} — RAMMING US`, x0 + w / 2, y0 + h / 2 - 12);
+        c.fillStyle = '#0c0907'; c.fillRect(x0 + w / 2 - 90, y0 + h / 2 + 2, 180, 10); c.fillStyle = es.hull > es.hullMax * 0.5 ? '#e0703a' : '#ff3a2a'; c.fillRect(x0 + w / 2 - 90, y0 + h / 2 + 2, 180 * Math.max(0, es.hull / es.hullMax), 10);
+        c.fillStyle = '#fff'; c.fillRect(x0 + w / 2, y0 + h / 2, 2, 14);   // (half: break it here and we're through)
+      } else c.fillText(`${es.rammer ? '💢' : '☠'} ${es.name} — ${es.rammer ? 'coming to ram us' : 'docking'} in ${Math.max(0, Math.ceil(es.approachT))}s`, x0 + w / 2, y0 + h / 2);
       c.restore();
     }
   }
@@ -2301,6 +2348,9 @@ export function createRenderer(canvas) {
         c.fillStyle = '#8a8a90'; c.beginPath(); c.moveTo(ox + w / 2, oy - h * 0.4); c.lineTo(ox + w / 2 + rr * 0.9, oy); c.lineTo(ox + w / 2, oy + h * 0.4); c.fill();
         c.strokeStyle = '#ff4a3a'; c.lineWidth = 3 * dpr; c.setLineDash([8 * dpr, 6 * dpr]); c.strokeRect(ox - w / 2 - 6 * dpr, oy - h / 2 - 6 * dpr, w + 12 * dpr, h + 12 * dpr); c.setLineDash([]);
         c.fillStyle = '#ffb0a0'; c.font = `bold ${Math.max(10, rr * 0.25)}px system-ui`; c.textAlign = 'center'; c.fillText('RAM IT!', ox, oy - h / 2 - 12 * dpr);
+      } else if (o.kind === 'prowler') { // a dig-ship out in the dark: really there (fly into it and you've hit a ship)
+        helmShip(c, ox, oy, rr * 0.42, t, o.rammer && o.z < 1.1, o.face || 1, o.blink || 0, c.globalAlpha, o.spin);
+        if (o.rammer && o.z < 1.1) { c.fillStyle = Math.sin(t * 10) > 0 ? '#ff6a50' : '#ffd0a0'; c.font = `bold ${Math.max(11, rr * 0.22)}px system-ui`; c.textAlign = 'center'; c.fillText('⚠ RAMMER: DODGE!', ox, oy - rr * 0.7); }
       } else if (o.kind === 'fuel') {
         c.fillStyle = `rgba(255,210,60,${0.6 + 0.4 * Math.sin(t * 8)})`; c.beginPath(); c.arc(ox, oy, rr * 0.7, 0, 7); c.fill(); c.fillStyle = '#402a04'; c.font = `bold ${Math.max(8, rr * 0.6)}px system-ui`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('F', ox, oy);
       }
@@ -2433,4 +2483,125 @@ function makeDirtPattern(ctx, tier = 0) {
   // gem glints
   for (let k = 0; k < 6; k++) { c.fillStyle = tier >= 3 ? 'rgba(255,120,200,.5)' : 'rgba(94,200,232,.5)'; c.fillRect(Math.random() * S, Math.random() * S, 2, 2); }
   return { pattern: ctx.createPattern(cv, 'repeat') };
+}
+
+// ---------------------------------------------------------------------------
+// power cores: our own (the Main Reactor room) drawn like theirs, and the cables from a core to every
+// console of its ship. They run along the walls: up the side of the core, along under the ceilings, down
+// the wall to the console. A console that's down gets no power: its cable goes dark.
+const coreCache = new Map();
+function ourCore(g, room) {
+  const s = g.ship, key = `${room.x0},${room.y0}`;
+  let m = coreCache.get(key);
+  if (!m) { m = { r: 34 }; coreCache.set(key, m); }
+  Object.assign(m, { x: room.station.x, y: room.station.y, coreW: Math.round(Math.min(rw(room), 12) * TILE * 0.34), coreH: Math.round(rh(room) * TILE * 0.62),
+    coreKind: s.core?.kind || 'nuke', seed: s.core?.seed || 7, id: s.core?.seed || 7, hp: room.sys.hp, maxHp: room.sys.max, overload: s.coreT != null });
+  return m;
+}
+function wirePath(core, src, r, k) {
+  const off = (k % 7) * 3;
+  const y0 = core.y0 * TILE + 8 + off;                       // under the core room's ceiling
+  const right = r.station.x > src.x;
+  const vx = right ? r.x0 * TILE + 7 + off : (r.x0 + rw(r)) * TILE - 7 - off;   // down the target room's near wall
+  const ty = r.y0 * TILE + 8 + off;                          // under the target room's ceiling
+  // out of the pit's edge, across the floor to the core room's side wall, and up it to the ceiling
+  const side = right ? 1 : -1, w = (src.coreW || Math.min(rw(core), 12) * TILE * 0.34) * 1.35;
+  const wx = right ? (core.x0 + rw(core)) * TILE - 7 - off : core.x0 * TILE + 7 + off;
+  const pts = [[src.x + side * w, src.y + 4 + (k % 4) * 3], [wx, src.y + 4 + (k % 4) * 3], [wx, y0]];
+  if (Math.abs(ty - y0) > 2) pts.push([vx, y0], [vx, ty]);
+  pts.push([r.station.x, ty], [r.station.x, r.station.y - 12]);
+  return pts;
+}
+function drawCoreWires(c, g, t) {
+  const sets = [];
+  const ourR = g.rooms.find((r) => r.owner === 'us' && r.type === 'reactor' && !r.gone);
+  if (ourR) sets.push({ core: ourR, src: ourR.station, on: ourR.sys.hp > 0, hot: g.ship.coreT != null, rooms: g.rooms.filter((r) => r.owner === 'us' && !r.gone && r !== ourR && r.sys && r.station), glow: CORE_GLOW[g.ship.core?.kind] || '80,255,150' });
+  for (const m of g.mobs) if (m.alive && m.reactorFor != null) {
+    const es = (g.enemyShips || []).find((s) => s.id === m.reactorFor); if (!es) continue;
+    const cr = g.rooms[m.coreRoom] || g.rooms[es.rooms[0]];
+    if (!cr) continue;
+    sets.push({ core: cr, src: m, on: true, hot: m.overload, rooms: es.rooms.map((i) => g.rooms[i]).filter((r) => r && !r.gone && r.sys && r.station && r !== cr), glow: CORE_GLOW[m.coreKind] || '80,255,150' });
+  }
+  c.lineCap = 'round'; c.lineJoin = 'round';
+  for (const S of sets) S.rooms.forEach((r, k) => {
+    const pts = wirePath(S.core, S.src, r, k), lit = S.on && r.sys.hp > 0;
+    c.beginPath(); pts.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y)));
+    c.strokeStyle = '#101013'; c.lineWidth = 5; c.stroke();
+    c.strokeStyle = !lit ? '#262628' : S.hot ? `rgba(255,${Math.round(80 + 60 * Math.sin(t * 10))},40,.95)` : `rgba(${S.glow},${0.55 + 0.2 * Math.sin(t * 2 + k)})`;
+    c.lineWidth = 2; c.stroke();
+    if (!lit) return;
+    // a pulse of power running along it
+    let len = 0; for (let i = 1; i < pts.length; i++) len += Math.abs(pts[i][0] - pts[i - 1][0]) + Math.abs(pts[i][1] - pts[i - 1][1]);
+    let d = ((t * (S.hot ? 420 : 160) + k * 53) % len);
+    for (let i = 1; i < pts.length; i++) {
+      const L = Math.abs(pts[i][0] - pts[i - 1][0]) + Math.abs(pts[i][1] - pts[i - 1][1]);
+      if (d <= L) { const f = L ? d / L : 0; c.fillStyle = S.hot ? '#ffd0a0' : `rgb(${S.glow})`; c.beginPath(); c.arc(pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * f, pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * f, 3, 0, 7); c.fill(); break; }
+      d -= L;
+    }
+  });
+  c.lineCap = 'butt'; c.lineJoin = 'miter';
+}
+
+// ---------------------------------------------------------------------------
+// Windows: every room has a few cut into its back wall (portholes, wide panes, arches, slits, diamonds),
+// and through them you see the dirt going past: strata and stones sliding up as we drill down, sparks of
+// gems, embers deeper down. Each room's windows are its own (picked from where the room is).
+const SOIL_BG = [['#3a2614', '#24160a'], ['#3e1c10', '#260e08'], ['#40140c', '#220806'], ['#46220a', '#281204'], ['#4a3a12', '#2a2008']];
+const WIN_KINDS = ['porthole', 'pane', 'arch', 'slits', 'diamond'];
+function drawWindows(c, g, room, t, scroll) {
+  if (room.thin || rw(room) < 6 || room.type === 'bridge') return;   // (the bridge has its big viewport already)
+  const G = g.grid, y = room.y0, wallAt = (x) => { const tt = G.get(x, y); return tt === T.WALL || tt === T.HULL; };
+  const h = ((room.x0 * 73856093) ^ (room.y0 * 19349663)) >>> 0, kind = WIN_KINDS[h % WIN_KINDS.length];
+  const span = kind === 'pane' ? 3 : kind === 'slits' ? 2 : 1;
+  const want = rw(room) >= 9 ? 2 + (h >> 4) % 2 : 1;
+  const hoseX = room.hose && !room.hose.side ? room.hose.x / TILE : -99;
+  // every stretch of plain wall that fits one (clear of doors and the hose reel), then spread out along it
+  const fits = [];
+  for (let x = room.x0 + 1; x + span < room.x0 + rw(room); x++) {
+    let good = Math.abs(x + span / 2 - hoseX) > 1.6;
+    for (let i = -1; good && i <= span; i++) if (!wallAt(x + i)) good = false;
+    if (good) fits.push(x);
+  }
+  const xs = [];
+  for (let k = 0; k < want && fits.length; k++) {
+    const aim = room.x0 + (rw(room) * (k + 1)) / (want + 1) - span / 2;
+    const ok = fits.filter((x) => !xs.some((q) => Math.abs(q - x) < span + 1)).sort((a, b) => Math.abs(a - aim) - Math.abs(b - aim));
+    if (ok.length) xs.push(ok[0]);
+  }
+  const tier = Math.max(0, Math.min(4, g.tier || 0)), bg = SOIL_BG[tier];
+  for (const x of xs) {
+    const px = x * TILE + 3, py = y * TILE + 11, w = span * TILE - 6, hh = TILE - 9;   // (low on the wall's face, where the light reaches)
+    c.save();
+    // the frame
+    c.beginPath();
+    if (kind === 'porthole') c.arc(px + w / 2, py + hh / 2, hh / 2 + 1, 0, 7);
+    else if (kind === 'arch') { c.moveTo(px, py + hh); c.lineTo(px, py + hh * 0.45); c.arc(px + w / 2, py + hh * 0.45, w / 2, Math.PI, 0); c.lineTo(px + w, py + hh); c.closePath(); }
+    else if (kind === 'diamond') { c.moveTo(px + w / 2, py - 1); c.lineTo(px + w + 1, py + hh / 2); c.lineTo(px + w / 2, py + hh + 1); c.lineTo(px - 1, py + hh / 2); c.closePath(); }
+    else if (kind === 'slits') { for (let s = 0; s < 3; s++) c.rect(px, py + s * (hh / 3) + 1, w, hh / 3 - 3); }
+    else c.rect(px, py, w, hh);
+    c.save(); c.fillStyle = '#8a8e96'; c.lineWidth = 4; c.strokeStyle = '#5a5e66'; c.stroke(); c.restore();
+    c.clip();
+    // the dirt outside
+    const gr = c.createLinearGradient(0, py, 0, py + hh); gr.addColorStop(0, bg[0]); gr.addColorStop(1, bg[1]);
+    c.fillStyle = gr; c.fillRect(px - 2, py - 2, w + 4, hh + 4);
+    const seed = h % 997;
+    for (let k = 0; k < 4; k++) {   // strata, sliding up
+      const sy = py + hh - (((scroll * 0.6 + k * 37 + seed) % (hh + 20)) - 10);
+      c.fillStyle = k % 2 ? 'rgba(0,0,0,.22)' : 'rgba(255,220,170,.08)'; c.fillRect(px - 2, sy, w + 4, 2 + (k % 3));
+    }
+    for (let k = 0; k < 5 + span * 3; k++) {   // stones and grit, faster (nearer)
+      const sx = px + ((k * 53 + seed * 7) % Math.max(1, w)), sy = py + hh - ((scroll * (1 + (k % 3) * 0.5) + k * 29 + seed) % (hh + 10)) + 5;
+      const gem = (k + seed) % 11 === 0, ember = tier >= 3 && (k + seed) % 5 === 0;
+      c.fillStyle = gem ? (Math.sin(t * 6 + k) > 0 ? '#9ff0ff' : '#5ec8e8') : ember ? '#ff8a30' : k % 2 ? '#6a5040' : '#2a1a10';
+      c.fillRect(sx, sy, gem || ember ? 2 : 2 + (k % 3), gem || ember ? 2 : 2 + (k % 2));
+    }
+    // glass: a sheen and a reflection
+    c.fillStyle = 'rgba(160,200,230,.10)'; c.fillRect(px - 2, py - 2, w + 4, hh + 4);
+    c.strokeStyle = 'rgba(255,255,255,.18)'; c.lineWidth = 2; c.beginPath(); c.moveTo(px + w * 0.2, py + hh); c.lineTo(px + w * 0.55, py); c.stroke();
+    c.restore();
+    // rivets round the frame
+    c.fillStyle = '#9aa0a8';
+    if (kind === 'porthole') for (let k = 0; k < 6; k++) { const a = k / 6 * Math.PI * 2; c.fillRect(px + w / 2 + Math.cos(a) * (hh / 2 + 3) - 1, py + hh / 2 + Math.sin(a) * (hh / 2 + 3) - 1, 2, 2); }
+    else { c.fillRect(px - 2, py - 2, 2, 2); c.fillRect(px + w, py - 2, 2, 2); c.fillRect(px - 2, py + hh, 2, 2); c.fillRect(px + w, py + hh, 2, 2); }
+  }
 }

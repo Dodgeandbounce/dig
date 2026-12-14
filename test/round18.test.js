@@ -105,7 +105,7 @@ test('gear: the cleaning kart drives to a dirty room; the teleport network once 
   g.objs.push({ id: 4242, kind: 'mess', amt: 3, x: room.station.x + 20, y: room.station.y + 30 });
   COMMANDS.kart(g, j, { room: g.rooms.indexOf(room) });
   assert.ok(j.kart);
-  run(g, 12);
+  for (let i = 0; i < 12 * 30 && j.kart; i++) g.update(1 / 30);   // (until it hops off: a bot janitor wanders off again after)
   assert.ok(!j.kart && Math.hypot(j.x - (room.station.x + 20), j.y - (room.station.y + 30)) < 80, 'zoomed there and hopped off');
   for (;;) { const f = g.freeSlots('corridor'); if (!f.length || g.ourRooms.length >= TELEPORT_ROOMS) break; g.ourRooms.push({ type: 'storage', sx: f[0].sx, sy: f[0].sy }); }
   g.layoutShip(); g.setPhase('port'); g.port = { upgrades: true, recruits: [] }; g.player.wallet = 9999;

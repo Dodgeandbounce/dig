@@ -9,6 +9,7 @@ import { uid } from './util.js';
 export const CLASS_GEAR = [
   { id: 'fixfinder', cls: 'engineer', name: 'Fix-It Finder', cost: 120, icon: '🧭', desc: 'Little green arrows point you at everything on the ship that needs fixing: systems, walls, doors, holes in the hull.' },
   { id: 'kart', cls: 'mrclean', name: 'Speeeeedy Cleaning Kart', cost: 220, icon: '🛒', desc: "When you just don't want to walk anymore! Big ship got you down? Get one of these today! (G: hop on, pick a dirty room, and it zooms you there.)" },
+  { id: 'catapult', cls: 'engineer', name: 'Catapult Plans', cost: 160, max: 3, icon: '🏹', desc: 'Build a crew catapult in an engine room with 40 scrap (one per engine room, at the engine console). Anyone steps up to it and gets thrown into any room of a docked ship (not their vault). Lv 2 and 3: less wait between throws (30s, 20s, 12s).' },
   { id: 'scarecrows', cls: 'farmer', name: 'Scarecrow Kit', cost: 90, max: 3, icon: '🎃', desc: '+1 scarecrow you can have standing at once, per kit.' },
   { id: 'shotgun', cls: 'farmer', name: 'Shotgun Upgrade', cost: 110, max: 4, icon: '🔫', desc: 'Lv 1 Double Barrel (more pellets) · Lv 2 Rock Salt (stuns) · Lv 3 Corn Cannon (longer reach, harder hits) · Lv 4 The Combine (all of it, faster).' },
   { id: 'seeds', cls: 'farmer', name: 'Seed Catalogue', cost: 80, max: 4, icon: '🌱', desc: 'Better seeds: each level makes rarer, bigger crops more likely (and every harvest yields more).' },

@@ -134,7 +134,7 @@ test('a thief carrying our gold drops it when it goes down', () => {
 });
 
 test('the spotless ship: after it got filthy, clean every last bit and everyone gets +2 stars for 8 stops (then it can happen again)', () => {
-  const g = start(6);
+  const g = start(6); g.drops = 1e9;   // (no feeders dropping fresh dirt in mid-test)
   const c = g.crew.find((x) => x.cls === 'engineer');
   const before = [...c.upgrades];
   const B = g.box;

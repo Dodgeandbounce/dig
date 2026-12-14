@@ -85,17 +85,30 @@ export function descentTick(g, dt, pilotInput) {
     d.obstacles.push({ kind, x: g.rng.range(kind === 'ship' ? -0.6 : -1, kind === 'ship' ? 0.6 : 1), y: g.rng.range(kind === 'ship' ? -0.5 : -1, kind === 'ship' ? 0.5 : 1), z: 1.5, r: kind === 'ship' ? 0.5 : kind === 'boulder' ? 0.42 : kind === 'rock' ? 0.24 : kind === 'creature' ? 0.22 : 0.2,
       vx: kind === 'creature' ? g.rng.range(-0.4, 0.4) : 0, vy: kind === 'creature' ? g.rng.range(-0.3, 0.3) : 0, spin: g.rng() * 6 });
   }
+  // dig-ships prowling the dark round the tunnel: the ones you can see are really there. Most drift past;
+  // a rammer turns in at us. Hit one and you've hit a ship.
+  d.prowlT = (d.prowlT ?? g.rng.range(8, 16)) - dt;
+  if (d.prowlT <= 0) {
+    d.prowlT = g.rng.range(10, 22);
+    if (g.level >= 2 && !g.enemyShips?.length && d.obstacles.filter((o) => o.kind === 'prowler').length < 2) {
+      const a = g.rng() * Math.PI * 2, rad = g.rng.range(0.75, 1.15), rammer = g.level >= 3 && g.rng.chance(0.3);
+      d.obstacles.push({ kind: 'prowler', rammer, x: Math.cos(a) * rad, y: Math.sin(a) * rad * 0.8, z: 1.5, zs: 0.55, r: 0.34, spin: g.rng() * 6,
+        vx: -Math.sin(a) * g.rng.range(0.04, 0.1) * (g.rng.chance(0.5) ? 1 : -1), vy: Math.cos(a) * 0.05, face: g.rng.chance(0.5) ? 1 : -1, blink: g.rng() * 6 });
+    }
+  }
   const dz = dt * 0.42 * spd;   // (slower than it was: room to dodge)
   for (const o of d.obstacles) {
-    o.z -= dz; o.x += o.vx * dt; o.y += o.vy * dt;
+    o.z -= dz * (o.zs || 1); o.x += o.vx * dt; o.y += o.vy * dt;
+    if (o.kind === 'prowler' && o.rammer && o.z < 1.1) { o.vx += (d.steer.x - o.x) * dt * 0.9; o.vy += (d.steer.y - o.y) * dt * 0.9; o.vx *= 1 - dt * 0.6; o.vy *= 1 - dt * 0.6; }
     if (o.kind === 'creature') { // creatures home in a little
       o.vx += (d.steer.x - o.x) * dt * 0.6; o.vy += (d.steer.y - o.y) * dt * 0.6;
     }
     if (o.z <= 0 && !o.done) {
       o.done = true;
       const near = Math.hypot(o.x - d.steer.x, o.y - d.steer.y) < o.r + 0.13;
-      if (!near) { if (o.kind === 'ship') g.log('ship', 'The dig-ship rumbles past into the dark.'); continue; }
+      if (!near) { if (o.kind === 'ship' || o.kind === 'prowler') g.log('ship', 'A dig-ship rumbles past into the dark.'); continue; }
       if (o.kind === 'ship') { ram(g, pilot); return; }
+      if (o.kind === 'prowler') { collide(g, o, pilot); return; }
       if (o.kind === 'gems') { collectVein(g, 'gem', 3 + g.tier * 2); d.collected++; g.fx({ t: 'vein', kind: 'gem' }); gainXp(g, pilot, 3); }
       else if (o.kind === 'fuel') { s.fuel = Math.min(s.fuelMax, s.fuel + 12); g.fx({ t: 'vein', kind: 'fuel' }); g.log('ship', '+12 fuel from a fuel pocket.'); }
       else impact(g, o.kind);
@@ -113,6 +126,19 @@ function ram(g, pilot) {
   if (pilot) gainXp(g, pilot, 25);
   g.resume = g.descent;
   g.startEncounter('ship', { rammed: true, raid: 2 });
+}
+
+/** We hit one of the ships out in the dark. A rammer wanted that: it turns into a ramming fight. Anything
+ *  else: we've rammed it (the same as ramming a crossing dig-ship: a raid), and the knock costs us hull too. */
+function collide(g, o, pilot) {
+  if (g.phase !== 'descent') return;
+  const s = g.ship;
+  if (!g.storyMode) s.hull = Math.max(1, s.hull - s.hullMax * 0.06);
+  g.fx({ t: 'impact', kind: 'ship', dmg: Math.round(s.hullMax * 0.06) });
+  g.log('alert', o.rammer ? '💢 A RAMMER slammed into us out of the dark! It\'s coming round again!' : '💥 We ploughed straight into a dig-ship in the dark!');
+  g.resume = g.descent;
+  if (o.rammer) g.startEncounter('ship', { rammer: true });
+  else { if (pilot) gainXp(g, pilot, 15); g.startEncounter('ship', { rammed: true, raid: 1 }); }
 }
 
 function botSteer(g, d) {

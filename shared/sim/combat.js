@@ -2,7 +2,7 @@
 import { T, TILE, TILE_HP, WEAPONS, ENEMY_WEAPONS, CLASSES, SLOT_W, SLOT_H, BULLET_SLOW, GEMS, GEM_ORDER, MAP_W, MAP_H, CLASS_UP_MAX, xpCost, CANDY, DEATH_LINES, HEALTH_THICK } from './data.js';
 import { idx, inMap, rw, rh, roomCenter } from './grid.js';
 import { clamp, norm, dist, dist2, angTo, angDiff, uid, readTime, tally } from './util.js';
-import { reactorDown } from './reactor.js';
+import { reactorDown, coreExposed } from './reactor.js';
 import { secretHit, onExplode, singularity, megaPop, sec } from './secrets.js';
 import { spillMilk } from './water.js';
 import { CUBES, MON_MAX, monRec, monGainXp, recOf } from './monsters.js';
@@ -333,6 +333,11 @@ export function hitTile(g, tx, ty, dmg, src = {}) {
 
 export function damageSystem(g, room, amt, src) {
   if (!room?.sys) return;
+  // a main reactor shrugs everything off while any other console of its ship is still running
+  if (room.type === 'reactor' && !coreExposed(g, room.owner, room.esId)) {
+    if (!(room.shieldFxAt > g.time - 1.5)) { room.shieldFxAt = g.time; g.fx({ t: 'text', x: room.station.x, y: room.station.y - 60, text: '🛡 the core holds while the consoles run', color: '#9ad0ff' }); }
+    return;
+  }
   const before = room.sys.hp;
   if (room.sys.extra > 0) { const soak = Math.min(room.sys.extra, amt); room.sys.extra -= soak; amt -= soak; }   // (an overcharged engine's extra health goes first)
   room.sys.hp = Math.max(0, room.sys.hp - amt);

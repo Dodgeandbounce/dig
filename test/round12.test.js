@@ -90,18 +90,18 @@ test('the Urchid gets up, follows someone around roasting their class, then goes
   const g = start(10);
   const u = g.crew.find((c) => c.cls === 'urchid'); u.human = false;
   const said = [];
-  let followed = null, sat = false;
+  let followed = null, sat = false; const all = new Set();
   for (let k = 0; k < 30 * 120; k++) {
     g.update(1 / 30);
     if (g.phase === 'route') g.route.t = 0;
     if (g.storyOpen) COMMANDS.storyOk(g, g.player, {});
     for (const e of g.drainFx()) if (e.t === 'say' && e.id === u.id) said.push(e.text);
     const st = u.bot.ur;
-    if (st?.mode === 'follow') followed = g.crew.find((c) => c.id === st.target);
+    if (st?.mode === 'follow') { followed = g.crew.find((c) => c.id === st.target); all.add(followed); }
     if (followed && st?.mode === 'sit') sat = true;
   }
   assert.ok(followed, 'it picked somebody');
-  const pool = URCHID_CLASS_LINES[followed.cls].map((s) => s.replaceAll('{name}', followed.name));
+  const pool = [...all].flatMap((f) => URCHID_CLASS_LINES[f.cls].map((s) => s.replaceAll('{name}', f.name)));   // (whoever it followed: it may have just moved on to the next)
   assert.ok(said.some((s) => pool.includes(s)), 'and roasted their class');
   assert.ok(sat, 'then went back to its chair');
 });

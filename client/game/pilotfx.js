@@ -23,15 +23,13 @@ export function createPilotFx() {
       kind, col: kind === 'gem' ? pick(GEMS) : kind === 'ember' ? pick(EMBERS) : kind === 'rock' ? pick(ROCKS) : pick(SOILS[Math.max(0, tier)]),
     };
   };
-  const ships = Array.from({ length: 4 }, (_, k) => ({ a: (k / 4) * Math.PI * 2 + R() * 0.8, d: 0.3 + R() * 0.35, z: 0.55 + R() * 0.4, sp: (R() < 0.5 ? -1 : 1) * (0.03 + R() * 0.05), bob: R() * 6, size: 0.7 + R() * 0.6, blink: R() * 6 }));
 
   /** Draw it all. cx, cy: where the light ahead is; speed: how fast we're going (0 when stranded). */
   function draw(c, W, H, dpr, t, dt, cx, cy, speed, tierNow, foes) {
     if (tierNow !== tier) { tier = Math.min(4, Math.max(0, tierNow)); chunks.length = 0; for (let k = 0; k < N; k++) chunks.push(make(true)); }
     const proj = (x, y, z) => { const k = 1 / Math.max(0.02, z); return { x: cx + x * W * 0.5 * k * 0.35, y: cy + y * H * 0.5 * k * 0.35, k }; };
-    // ships prowling the dark round the tunnel (real ones closing in show up red-lit, bigger, nearer)
-    const list = [...ships.map((s) => ({ ...s, foe: false })), ...(foes || []).map((f, k) => ({ a: k * 2.3 + 0.6, d: 0.35, z: Math.max(0.3, Math.min(0.95, f)), sp: 0, bob: k, size: 1.4, blink: k, foe: true }))];
-    for (const sh of ships) { sh.a += sh.sp * dt; sh.z -= dt * 0.006 * (0.5 + speed); if (sh.z < 0.35) sh.z = 0.95; }
+    // real ships closing in to dock show up red-lit (the ones prowling the dark are drawn with the obstacles: they're really there)
+    const list = [...(foes || []).map((f, k) => ({ a: k * 2.3 + 0.6, d: 0.35, z: Math.max(0.3, Math.min(0.95, f)), sp: 0, bob: k, size: 1.4, blink: k, foe: true }))];
     list.sort((a, b) => b.z - a.z);
     for (const sh of list) drawShip(c, sh, proj, dpr, t);
     // the dirt, far to near
@@ -65,16 +63,22 @@ export function createPilotFx() {
   }
   function drawShip(c, sh, proj, dpr, t) {
     const p = proj(Math.cos(sh.a) * sh.d, Math.sin(sh.a) * sh.d * 0.7 + Math.sin(t * 0.6 + sh.bob) * 0.02, sh.z);
-    const s = p.k * 7 * dpr * sh.size, face = sh.sp >= 0 ? 1 : -1;
-    c.save(); c.translate(p.x, p.y); c.scale(face, 1); c.rotate(Math.sin(t * 0.8 + sh.bob) * 0.05);
-    c.globalAlpha = Math.min(1, (1 - sh.z) * 2.2);
-    for (let k = 0; k < 7; k++) { c.fillStyle = `rgba(110,70,40,${0.25 - k * 0.03})`; c.beginPath(); c.arc(-s * (2.4 + k * 0.7) + Math.sin(t * 9 + k) * s * 0.15, Math.cos(t * 7 + k) * s * 0.25, s * (0.5 + k * 0.12), 0, 7); c.fill(); }
-    c.fillStyle = sh.foe ? '#2a0c08' : '#120a06'; c.fillRect(-s * 2, -s * 0.7, s * 3.2, s * 1.4);
-    c.fillRect(-s * 1.6, -s * 1.1, s * 1.4, s * 0.5);
-    c.beginPath(); c.moveTo(s * 1.2, -s * 0.7); c.lineTo(s * 2.4, 0); c.lineTo(s * 1.2, s * 0.7); c.fill();
-    c.fillStyle = sh.foe ? 'rgba(255,90,60,.9)' : 'rgba(255,190,90,.85)'; for (let k = 0; k < 4; k++) c.fillRect(-s * 1.7 + k * s * 0.7, -s * 0.15, s * 0.22, s * 0.22);
-    if (Math.sin(t * 3 + sh.blink) > 0.6) { c.fillStyle = '#ff3020'; c.beginPath(); c.arc(-s * 1.95, -s * 0.75, s * 0.14, 0, 7); c.fill(); }
-    c.restore(); c.globalAlpha = 1;
+    helmShip(c, p.x, p.y, p.k * 7 * dpr * sh.size, t, sh.foe, sh.sp >= 0 ? 1 : -1, sh.blink, Math.min(1, (1 - sh.z) * 2.2), sh.bob);
   }
   return { draw };
+}
+
+/** A dig-ship out in the dark of the helm view: a hull trailing dirt, lit portholes, a blinking light (red-lit: it's after us). */
+export function helmShip(c, x, y, s, t, foe, face, blink, alpha, bob = 0) {
+  {
+    c.save(); c.translate(x, y); c.scale(face, 1); c.rotate(Math.sin(t * 0.8 + bob) * 0.05);
+    c.globalAlpha = alpha;
+    for (let k = 0; k < 7; k++) { c.fillStyle = `rgba(110,70,40,${0.25 - k * 0.03})`; c.beginPath(); c.arc(-s * (2.4 + k * 0.7) + Math.sin(t * 9 + k) * s * 0.15, Math.cos(t * 7 + k) * s * 0.25, s * (0.5 + k * 0.12), 0, 7); c.fill(); }
+    c.fillStyle = foe ? '#2a0c08' : '#120a06'; c.fillRect(-s * 2, -s * 0.7, s * 3.2, s * 1.4);
+    c.fillRect(-s * 1.6, -s * 1.1, s * 1.4, s * 0.5);
+    c.beginPath(); c.moveTo(s * 1.2, -s * 0.7); c.lineTo(s * 2.4, 0); c.lineTo(s * 1.2, s * 0.7); c.fill();
+    c.fillStyle = foe ? 'rgba(255,90,60,.9)' : 'rgba(255,190,90,.85)'; for (let k = 0; k < 4; k++) c.fillRect(-s * 1.7 + k * s * 0.7, -s * 0.15, s * 0.22, s * 0.22);
+    if (Math.sin(t * 3 + blink) > 0.6) { c.fillStyle = '#ff3020'; c.beginPath(); c.arc(-s * 1.95, -s * 0.75, s * 0.14, 0, 7); c.fill(); }
+    c.restore(); c.globalAlpha = 1;
+  }
 }

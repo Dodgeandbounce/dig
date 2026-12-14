@@ -73,6 +73,7 @@ export const ROOMS = {
   power:    { name: 'Power Core',        cls: 'scientist',  sys: 'power',    hp: 120, color: '#2a3a24', icon: 'power' },
   vat:      { name: 'Water Vat',         cls: null,         sys: 'vat',      hp: 100, color: '#203a4c', icon: 'vat' },       // feeds the fire hose in every room
   display:  { name: 'Display Room',      cls: null,         sys: 'display',  hp: 70,  color: '#3a2a3a', icon: 'flag' },   // (enemy ships: their flag hangs here)
+  reactor:  { name: 'Main Reactor',      cls: null,         sys: 'reactor',  hp: 420, color: '#1c262c', icon: 'reactor' },   // (every ship's own power core: only hurt once every other console is down)
   corridor: { name: 'Corridor',          cls: null,         sys: null,       hp: 60,  color: '#2b2521', icon: null },
 };
 export const roomSize = (type) => ROOMS[type]?.size || [1, 1];

@@ -18,7 +18,9 @@ import { squidArmTick } from './squid.js';
 import { guestTick } from './party.js';
 import { officerTick } from './officers.js';
 import { rabbitTick, koalaTick, lizardTick } from './critters.js';
-import { chunkTick } from './reactor.js';
+import { chunkTick, coreExposed } from './reactor.js';
+import { tunnelTargets, CATAPULT_COST, TUNNEL_COST } from './siege.js';
+import { gearLevel } from './gear.js';
 export const URCHID_UP_LINES = ['Ugh. Fine. Time to supervise {name}.', 'Hey {name}! Wait up. I have notes.', 'Let me just get up... and follow {name} around. For science.', '{name}, I have been watching you. Closely. Disappointedly.', 'Okay {name}, show me what you call "working".'];
 export const URCHID_DOWN_LINES = ['Okay, that\'s enough cardio. Back to the chair.', 'My work here is done. My work is insults.', '*sips coconut juice* That was exhausting for everyone.', 'Right, chair time. Call me if anybody does something dumb. Which they will.'];
 
@@ -36,7 +38,8 @@ export function rebuildFields(g) {
 
   const crewTargets = [...g.crew.filter((c) => c.alive && !c.phased && c.cls !== 'urchid'), ...g.mobs.filter((m) => m.alive && m.team === 'crew')];
   // (boarders don't bother with the Urchid's lounge: it runs nothing, they'd only be doing it a favour)
-  const sysTiles = g.rooms.filter((r) => r.owner === 'us' && r.sys && r.sys.hp > 0 && r.type !== 'lounge').map((r) => idx(Math.floor(r.station.x / TILE), Math.floor(r.station.y / TILE) + 1));
+  const coreOpen = coreExposed(g, 'us');
+  const sysTiles = g.rooms.filter((r) => r.owner === 'us' && r.sys && r.sys.hp > 0 && r.type !== 'lounge' && (r.type !== 'reactor' || coreOpen)).map((r) => idx(Math.floor(r.station.x / TILE), Math.floor(r.station.y / TILE) + 1));
   const vault = g.rooms.find((r) => r.owner === 'us' && r.type === 'vault');
   const exits = g.rooms.filter((r) => r.owner === 'them' && !r.gone).map((r) => { const p = roomCenter(r); return idx(Math.floor(p.x / TILE), Math.floor(p.y / TILE)); });
 
@@ -88,7 +91,7 @@ export function crewCost(g, clear) {
     if (PASS.has(t)) return 1;
     if (t === T.DOOR) {
       const d = g.doors[g.grid.doorAt[i]]; if (!d) return Infinity;
-      if (d.sealed && !clear) return Infinity;
+      if (d.sealed) return 3;   // (sealed doors still let the crew by)
       if (d.armored && !d.broken) return Infinity;           // their vault: C4 only
       // somebody shut it on purpose (a blast door across the walkway, say): go round if there's a way round
       if (d.hold === 'closed' && !d.broken) return 60;
@@ -308,6 +311,9 @@ export function botInput(g, c, dt) {
       if (dist(c, goal.o) < 30) { point = null; if (c.cls === 'farmer') { inp.pressed.e = !b.scooped; b.scooped = !b.scooped; } else inp.e = true; }
       break;
     case 'board': field = g.fields[`theirSys${+clear}`]; {
+      // an exposed core (every console of theirs down): go and smash it
+      const core = g.mobs.find((m) => m.alive && m.reactorFor != null && !m.invuln && !m.dormant && !m.overload);
+      if (core) { field = fieldTo(g, idx(Math.floor(core.x / TILE), Math.floor(core.y / TILE)), clear); if (dist(c, core) < 200) { point = null; inp.ax = core.x; inp.ay = core.y; inp.fire = true; } break; }
       const r = g.rooms[roomAt(g, c)];
       if (r && r.owner === 'them' && r.sys && r.sys.hp > 0 && dist(c, r.station) < 56) { point = null; inp.ax = r.station.x; inp.ay = r.station.y; inp.fire = true; inp.e = true; }
     } break;
@@ -599,7 +605,11 @@ function stationWork(g, c, room, inp) {
       if (g.phase === 'encounter' && g.enemyShip) { if (g.ship.missileTarget == null || !g.rooms[g.ship.missileTarget]?.sys?.hp) g.command(c, { t: 'target', room: pickMissileTarget(g) }); if (g.ship.missileReady) g.command(c, { t: 'fireMissile' }); }
       else if (g.ship.missiles < g.ship.missilesMax && g.ship.scrap >= 12) g.command(c, { t: 'buildMissile' }); break;
     case 'bridge': if (g.phase === 'encounter' && c.cd.q <= 0 && g.enemyShip && g.enemyShip.missileT < 1.2 && g.rng.chance(0.3)) inp.pressed.q = true; break;
-    case 'armory': if (g.ship.scrap > 60 && g.rng.chance(0.01)) g.command(c, { t: 'craftGun' }); break;
+    case 'armory': if (g.ship.scrap > 60 && g.rng.chance(0.01)) g.command(c, { t: 'craftGun' });
+      // a bot Sarge digs the odd tunnel of our own into a docked ship (two per ship at most)
+      if (g.phase === 'encounter' && g.ship.scrap >= TUNNEL_COST + 40 && g.rng.chance(0.004)) { const ts = tunnelTargets(g).filter((x) => ((g.enemyShips.find((s) => s.id === x.es)?.holes) || []).length < 2); if (ts.length) g.command(c, { t: 'digTunnel', room: g.rng.pick(ts).room }); }
+      break;
+    case 'engine': if (c.cls === 'engineer' && gearLevel(c, 'catapult') && g.ship.scrap >= CATAPULT_COST + 30 && !(g.ship.catapults || []).some((k) => k.sx === room.sx && k.sy === room.sy)) g.command(c, { t: 'buildCatapult', room: g.rooms.indexOf(room) }); break;
     case 'vault': if (g.ship.rooms.vaultLevel !== undefined) {} break;
   }
 }
@@ -932,7 +942,7 @@ function walkerTick(g, m, dt, spd, w, t) {
   // heading: the nearest of us (it can smell us through the walls), else our nearest system
   const prey = nearestHostile(g, m, 'enemy', 3000, false);
   let goal = prey && prey.alive ? prey : null;
-  if (!goal) { const r = g.rooms.filter((x) => x.owner === 'us' && x.sys && x.sys.hp > 0).sort((a, b) => dist2(a.station, m) - dist2(b.station, m))[0]; if (r) goal = r.station; }
+  if (!goal) { const open = coreExposed(g, 'us'); const r = g.rooms.filter((x) => x.owner === 'us' && x.sys && x.sys.hp > 0 && (x.type !== 'reactor' || open)).sort((a, b) => dist2(a.station, m) - dist2(b.station, m))[0]; if (r) goal = r.station; }
   if (goal && dist(m, goal) > m.r * 0.6) plough(g, m, goal, spd, dt, 0.15);
   if (g.rng.chance(dt * 0.5)) g.fx({ t: 'stomp', x: m.x, y: m.y });
 }

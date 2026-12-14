@@ -33,8 +33,10 @@ import { startSquid, squidTick, hurtSquid, squidLetsGo } from './squid.js';
 import { JOE_PAGES, BROTHER_PAGES, LEADS } from './story.js';
 import { cleanLook, allMaxed } from '../vanity.js';
 import { ventsFor } from './officers.js';
-import { addReactor, crippleShip, hitReactor, reactorTick, flingTick, burnTick, throwChunks } from './reactor.js';
+import { addReactor, crippleShip, hitReactor, reactorTick, flingTick, burnTick, throwChunks, CORE_KINDS, ourCoreDown, ourCoreTick } from './reactor.js';
 import { askRoomMaster, ROOM_COMMANDS } from './roommaster.js';
+import { rammerTick, RAM_CHANCE, canSteer } from './rammer.js';
+import { digTunnel, buildCatapult, launch, placeCatapults, catapultTick } from './siege.js';
 import { queueDigIn, digInTick, digging } from './digin.js';
 import { partyLayout, allyLayout, setupParty, birthday, partyTick, endParty, maybeHail, allyShipTick, allyBoard } from './party.js';
 import { CUBES, MON_STATS, MON_STAT_MAX, monRec, monTrainCost } from './monsters.js';
@@ -45,6 +47,7 @@ const START_LAYOUT = [
   { type: 'hall', sx: 5, sy: 2 },
   { type: 'bridge', sx: 6, sy: 2 },
   { type: 'shield', sx: 5, sy: 3 },
+  { type: 'reactor', sx: 4, sy: 4 },   // (the main reactor: its own room near the bottom, the ship built round it)
 ];
 
 export const GAME_VERSION = 5;   // bump when saved games can't be loaded any more (map size, layout)
@@ -272,6 +275,12 @@ export class Game {
   // -------------------------------------------------------------------------
   // ship layout (rebuilt when rooms are added). Damage to existing tiles is kept.
   layoutShip() {
+    // every ship runs on a main reactor in a room of its own, near the bottom (old ships get one fitted)
+    if (this.ourRooms && !this.ourRooms.some((r) => r.type === 'reactor')) {
+      const free = this.freeSlots('reactor').sort((a, b) => b.sy - a.sy || Math.abs(a.sx - 5) - Math.abs(b.sx - 5));
+      if (free[0]) this.ourRooms.push({ type: 'reactor', sx: free[0].sx, sy: free[0].sy });
+    }
+    if (this.ship && !this.ship.core) this.ship.core = { kind: this.rng.pick(CORE_KINDS), seed: this.rng.int(1, 999999) };
     // the whole area our ship could ever cover
     const AX0 = SHIP_OX - RING, AY0 = SHIP_OY - RING, AX1 = SHIP_OX + SHIP_COLS * SLOT_W + RING, AY1 = SHIP_OY + SHIP_ROWS * SLOT_H + RING;
     const keepTiles = new Map();
@@ -338,6 +347,7 @@ export class Game {
       if (t === T.HULL || t === T.BREACH) this.hullTiles.push(idx(x, y));
     }
     this.box = { x0, y0, x1, y1 };
+    for (const r of rooms) if (r.type === 'reactor') { const c = roomCenter(r); r.station = { x: c.x, y: c.y + rh(r) * TILE * 0.12 }; }   // (the core sits in a pit in the middle)
     for (const r of rooms) r.hose = placeHose(this.grid, r);
     for (const c of this.crew || []) if (c.hose != null && !this.rooms[c.hose]?.hose) dropHose(this, c);
     // vents for the chameleon
@@ -347,6 +357,7 @@ export class Game {
     this.air = buildAir(this, this.rng, !this.air?.sinks?.length);
     this.recalcShip();
     placeTelepads(this);
+    placeCatapults(this);
     placeChests(this);
   }
 
@@ -602,7 +613,10 @@ export class Game {
       } else if (d.owner === 'them') {
         // their doors open for them; we have to smash through. Armoured vault doors never open: C4 only.
         if (!d.armored) for (const m of this.mobs) if (m.alive && m.team === 'enemy' && Math.abs(m.x - cx) < 46 && Math.abs(m.y - cy) < 46) { want = 1; break; }
-      } else if (d.sealed) want = 0;
+      } else if (d.sealed) {
+        // sealed: boarders have to smash through, but it still lets the crew by (close up)
+        for (const c of this.crew) if (c.alive && Math.abs(c.x - cx) < 46 && Math.abs(c.y - cy) < 46) { want = 1; break; }
+      }
       else if (d.hold === 'open') want = 1;            // propped open: anyone can walk through, them too
       else if (d.hold !== 'closed') {
         // (they start opening a step before you get there, so you don't bump into them)
@@ -624,6 +638,8 @@ export class Game {
 
   shipTick(dt) {
     const s = this.ship;
+    ourCoreTick(this, dt);
+    catapultTick(this, dt);
     updateFires(this, dt);
     updateMilk(this, dt);
     if (this.musicShip != null && !(this.enemyShips || []).some((s) => s.id === this.musicShip && !s.gone && !s.destroyed)) this.musicShip = null;
@@ -829,7 +845,7 @@ export class Game {
     if (node.rescue) return this.startEncounter('pod');
     if (node.derelict) return this.startEncounter('derelict');
     switch (node.type) {
-      case 'ship': return this.startEncounter('ship');
+      case 'ship': return this.startEncounter('ship', { mayRam: this.level >= 3 });   // (now and then, one of them only wants to ram us)
       case 'raid': return this.startEncounter('ship', { raid: node.diff || 1 });
       case 'lead': return this.startLead(node.leadId);
       case 'nest': return this.startEncounter('nest');
@@ -1061,7 +1077,7 @@ export class Game {
     for (const c of this.crew) c.disguise = null;
     // the air currents shift with every docking (same spots they flow to, new paths)
     this.air = buildAir(this, rng, false);
-    this.weFled = false; this.fleeT = 0;
+    this.weFled = false; this.fleeT = 0; this.ship.ramStance = null;
     const noHumans = !this.crew.some((c) => c.human);
     // (there's only ever one Ship-Eater: anything else that turns up on its layer is the normal crowd)
     if (this.mix?.solo && this.hoarderSeen) this.mix = levelMix(this.roster, this.level, this.path, this.rng);
@@ -1115,14 +1131,14 @@ export class Game {
       n = [1 + (this.level >= 4 && rng.chance(0.25) ? 1 : 0), 1 + (rng.chance(0.5) ? 1 : 0), 2 + (rng.chance(0.35) ? 1 : 0), 2 + (rng.chance(0.65) ? 1 : 0), 3 + (rng.chance(0.55) ? 1 : 0)][tier];
       if (this.path === 'brother' && rng.chance(0.4)) n++;
       if (opts.harder) n++;
-      if (opts.raid || opts.rammed) n = opts.raid >= 4 ? 2 : 1;
+      if (opts.raid || opts.rammed || opts.rammer) n = opts.raid >= 4 ? 2 : 1;
       // the closer to the core, the more of them; a big ship has room for more to latch on
       if (this.level >= 18 * RUN_SCALE && rng.chance(0.5)) n++;
       if (this.level >= 25 * RUN_SCALE && rng.chance(0.5)) n++;
       const room = this.ourRooms.length >= 22 ? 6 : this.ourRooms.length >= 16 ? 5 : 4;
       n = Math.min(MAX_DOCKED, room, n);
     }
-    let delay = opts.rammed ? 0.6 : kind === 'ship' ? rng.range(6, 8) : 4;
+    let delay = opts.rammed ? 0.6 : opts.rammer ? 3 : kind === 'ship' ? rng.range(6, 8) : 4;
     for (let k = 0; k < n; k++) {
       const raid = opts.raid || 0;
       const layout = enemyLayout(kind, raid ? Math.min(4, tier + 1 + (raid >> 1)) : tier, rng, this.ship.name, k, this.level);
@@ -1141,6 +1157,11 @@ export class Game {
       if (!es) break;
       if (raid) es.raid = raid;
       if (opts.rammed && k === 0) es.rammed = true;
+      // some ships aren't interested in docking: they just want to ram us
+      if (kind === 'ship' && !layout.swarm && !layout.solo && !opts.rammed && ((opts.rammer && k === 0) || (opts.mayRam && rng.chance(RAM_CHANCE)))) {
+        es.rammer = true; es.layout.hull = es.hull = es.hullMax = Math.round(es.hull * 1.2);
+        this.log('alert', `💢 ${es.name} isn't docking. It's coming to RAM us! Pilot: steer away, or drive into it (the stronger hull wins).`);
+      }
       delay += rng.range(14, 26);
     }
     // no room for anyone to dock (the ship is huge): they send their crews down the tunnels instead
@@ -1154,10 +1175,11 @@ export class Game {
     if (noHumans && kind !== 'derelict' && kind !== 'pod' && kind !== 'party') this.sealDoors(true);
     if (kind === 'party') this.log('loot', `🎉 ${this.enemyShips[0]?.name || 'A ship'} pulls up alongside, music blasting. Friendlies! They're docking for a party.`);
     if (kind === 'ship' && !opts.swarm) maybeHail(this, opts);
+    if ((kind === 'ship' || kind === 'boss') && this.enemyShips.some((es) => !es.friendly)) this.fx({ t: 'dockmarch' });   // (dun dun dun dun, dee dun dun, dee DUN)
     if (kind === 'ship') {
       const first = this.enemyShips[0];
       const m = this.enemyShips.length;
-      this.log('alert', m > 1 ? `☠ ${m} ships are closing in! ${first.name} docks first.` : `☠ ${first.name} is coming in to dock! Defend the ship!`);
+      if (!first.rammer) this.log('alert', m > 1 ? `☠ ${m} ships are closing in! ${first.name} docks first.` : `☠ ${first.name} is coming in to dock! Defend the ship!`);
       this.tip('docking', 'Ships are docking. Press L to seal every door (boarders have to smash through, but so do you without clearance), or prop doors open with E for the fighters. The 4 blast doors in the outer walkway are open until someone shuts them.');
       this.tip('duel', 'The weapons bay (or the pilot, if there is no missile tech) picks which enemy room the D-guns and missiles hit. Bubbles stop guns, not missiles. Wreck their bridge and engine and they give up.');
     }
@@ -1167,6 +1189,7 @@ export class Game {
   }
 
   sealDoors(on) {
+    this.sealVotes = [];
     for (const d of this.doors) if (d.owner === 'us' && !d.broken) { d.sealed = on; if (on && !d.blast) d.hold = null; }
     this.doorsSealed = on;
     this.grid.version++;
@@ -1458,6 +1481,7 @@ export class Game {
     // the hole they blew stays a breach until someone patches it
     const di = idx(es.dock.x, es.dock.y);
     this.grid.tiles[di] = T.BREACH; this.grid.hp[di] = 0; this.orig.set(di, T.HULL);
+    for (const h of es.holes || []) { this.grid.tiles[h] = T.BREACH; this.grid.hp[h] = 0; this.orig.set(h, T.HULL); }   // (Sarge's tunnels leave holes too)
     for (const id of es.rooms) { const r = this.rooms[id]; if (r) { r.alive = false; r.gone = true; } }
     for (const d of this.doors) if (d.owner === 'them' && on({ x: (d.x + .5) * TILE, y: (d.y + .5) * TILE })) { d.gone = true; d.broken = true; }
     // everything left over there goes with it (our turrets, traps, mines, scarecrows too: refunded as scrap)
@@ -1508,6 +1532,7 @@ export class Game {
       }
       return;
     }
+    if (room.type === 'reactor') { ourCoreDown(this, room); return; }
     if (room.type === 'vault' || room.type === 'power') this.recalcShip();
     if (room.type === 'power') this.log('alert', 'A Power Core is down! We lost its cells until it\'s repaired.');
     if (room.type === 'engine' && !this.storyMode) { igniteRoom(this, room, 4); this.log('alert', `The ${room.name} is on FIRE! With an engine down, fires will break out all over the ship.`); }
@@ -1552,7 +1577,8 @@ export class Game {
     if (opts.reactor) { const R = es.rect; if (R) this.fx({ t: 'boom', x: (R.x0 + R.w / 2) * TILE, y: (R.y0 + R.h / 2) * TILE, r: 260 }); }
     this.log('loot', `💥 ${es.name} is breaking apart! Everybody off it!`);
     const R = es.rect;
-    this.fx({ t: 'shipdie', x: R ? (R.x0 + R.w / 2) * TILE : 0, y: R ? (R.y0 + R.h / 2) * TILE : 0, w: R ? R.w * TILE : 0, h: R ? R.h * TILE : 0, pts: es.rooms.map((id) => roomCenter(this.rooms[id])) });
+    const core = this.mobs.find((m) => m.id === es.reactor);
+    this.fx({ t: 'shipdie', cx: core?.x, cy: core?.y, x: R ? (R.x0 + R.w / 2) * TILE : 0, y: R ? (R.y0 + R.h / 2) * TILE : 0, w: R ? R.w * TILE : 0, h: R ? R.h * TILE : 0, pts: es.rooms.map((id) => roomCenter(this.rooms[id])) });
     for (const id of es.rooms) { const r = this.rooms[id]; const p = roomCenter(r); this.fx({ t: 'boom', x: p.x, y: p.y, r: 90 }); }
     // keep the wreck long enough for the explosion, then detach
     es.detachT = 1.2;
@@ -2352,7 +2378,15 @@ function encounterTick(g, dt) {
 
   for (const es of ships) {
     if (es.gone) continue;
-    if (!es.docked) { es.approachT -= dt; if (es.approachT <= 0) g.dockShip(es); continue; }
+    if (!es.docked) {
+      if (es.ramming) { if (!es.done) rammerTick(g, es, dt); continue; }
+      es.approachT -= dt;
+      if (es.approachT <= 0) {
+        if (es.rammer) { es.ramming = true; es.ramT = 1.2; g.fx({ t: 'ramming', es: es.id }); g.log('alert', `💢 ${es.name} is ramming us!`); }
+        else g.dockShip(es);
+      }
+      continue;
+    }
     if (es.detachT !== undefined) { es.detachT -= dt; if (es.detachT <= 0) { g.detachShip(es); continue; } }
     reactorTick(g, es, dt);
     if (es.kind === 'party') { partyTick(g, es, dt); continue; }
@@ -2760,6 +2794,9 @@ function tallyRoute(g) {
 }
 
 /** Who can sell our missiles and guns: the missile technician (with none aboard, whoever has the ship's say). */
+/** Votes it takes to revoke the security lock: more than half the players aboard. */
+export function sealNeed(g) { return Math.floor(g.crew.filter((c) => c.human).length / 2) + 1; }
+
 export function sellsWeapons(g, c) {
   return c.cls === 'missiletech' || (!g.crew.some((x) => x.cls === 'missiletech') && c === g.skipper);
 }
@@ -3018,10 +3055,39 @@ const COMMANDS2 = {
     g.fx({ t: 'boom', x: r.station.x, y: r.station.y, r: 90 });
   },
   /** Seal (or unseal) every door on the ship. */
+  /** The pilot, while a ship rams us: steer away, or drive into it. */
+  ramStance(g, c, cmd) {
+    if (c.cls !== 'pilot' && g.crew.some((x) => x.cls === 'pilot' && x.alive && x.human)) return;
+    g.ship.ramStance = ['evade', 'ram'].includes(cmd.mode) ? cmd.mode : null;
+    if (!canSteer(g)) { g.log('alert', "Nobody can steer: the bridge is wrecked (or there's no pilot)."); return; }
+    g.log('ship', cmd.mode === 'ram' ? `💥 ${c.name}: "Hold on to something. We're going THROUGH them!"` : `🛞 ${c.name}: "Steering clear! Brace!"`);
+  },
+  /** Sealing every door is the pilot's call (anyone's, with no pilot aboard). Anybody else pressing it votes to revoke the lock. */
+  /** Sarge digs a tunnel of our own into one of their rooms (scrap). */
+  digTunnel(g, c, cmd) { digTunnel(g, c, cmd.room); },
+  /** Angie builds a catapult in this engine room (scrap). */
+  buildCatapult(g, c, cmd) { buildCatapult(g, c, g.rooms[cmd.room]); },
+  /** Thrown across by the catapult you're standing at. */
+  catapult(g, c, cmd) { launch(g, c, g.objs.find((o) => o.id === cmd.cat && o.kind === 'catapult'), cmd.room); },
   seal(g, c, cmd) {
+    const pilot = g.crew.find((x) => x.cls === 'pilot' && x.alive);
+    if (pilot && c !== pilot && pilot.human) {
+      if (g.doorsSealed) return COMMANDS.unsealVote(g, c);
+      g.fx({ t: 'text', x: c.x, y: c.y - 24, text: 'only the pilot can seal the doors', color: '#ff9080' });
+      return;
+    }
     const on = cmd.on ?? !g.doorsSealed;
     g.sealDoors(!!on);
-    g.log('ship', on ? `🔒 ${c.name} sealed every door. Boarders have to smash through.` : `🔓 ${c.name} unsealed the doors.`);
+    g.log('ship', on ? `🔒 ${c.name} sealed every door. Boarders have to smash through (the crew can still get through).` : `🔓 ${c.name} unsealed the doors.`);
+  },
+  /** The crew outvotes the security lock: more than half the players aboard, and the doors unseal. */
+  unsealVote(g, c) {
+    if (!g.doorsSealed || !c.human) return;
+    g.sealVotes ||= [];
+    if (!g.sealVotes.includes(c.id)) g.sealVotes.push(c.id);
+    const need = sealNeed(g);
+    g.log('ship', `🗳 ${c.name} votes to revoke the security lock (${g.sealVotes.length}/${need}).`);
+    if (g.sealVotes.length >= need) { g.sealDoors(false); g.log('alert', '🔓 The crew outvoted the security lock: every door is unsealed.'); }
   },
   /**
    * Undock from a port. Only the pilot does it (a bot pilot does it when a player asks). With other

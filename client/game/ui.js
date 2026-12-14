@@ -12,11 +12,12 @@ import { CUBES, MON_STATS, MON_STAT_MAX, monNeed, monTrainCost } from '../shared
 import { HELP, HELP_TASKS } from '../shared/sim/hazards.js';
 import { hoseFlow, hoseRange } from '../shared/sim/water.js';
 import { speedFactor } from '../shared/sim/pilot.js';
-import { gunPeriod, ROUTE_AFK, sellsWeapons } from '../shared/sim/game.js';
+import { gunPeriod, ROUTE_AFK, sellsWeapons, sealNeed } from '../shared/sim/game.js';
 import { drawMob, drawCrew } from './sprites.js';
 import { readTime } from '../shared/sim/util.js';
 import { removableRooms, fitsAfter, shipFull, CRITICAL_ROOMS } from '../shared/sim/roommaster.js';
 import { CLASS_GEAR, gearLevel, dirtyRooms, TELEPORT_COST, TELEPORT_ROOMS } from '../shared/sim/gear.js';
+import { tunnelTargets, catapultTargets, catapultAt, TUNNEL_COST, CATAPULT_COST } from '../shared/sim/siege.js';
 import { PLANTS, plantOf, seedsFor, cropName, cropPrice } from '../shared/sim/farm.js';
 import { RARITIES, ELEMENTS, BASES, MYTHICS, PART_NAMES, INV_MAX, CHEST_MAX, rarityOf, canEquip, canOpen, chestItems, itemMul } from '../shared/sim/items.js';
 import { VANITY, canBuy, isGod, lookFor } from '../shared/vanity.js';
@@ -66,7 +67,7 @@ export function createUI(root, api) {
     <div class="g-hold hidden"></div>
     <div class="g-credits hidden"></div>
     <div class="g-bday hidden"></div><div class="g-mythic hidden"></div>
-    <div class="g-actions"><button class="g-ghostoff hidden">👁 Back to my own eyes</button><button class="g-store hidden">⚓ Back to the market</button><button class="g-vote hidden"></button><button class="g-trader hidden"></button><button class="g-party hidden">🎉 Call it a night</button><button class="g-roomask hidden"></button><button class="g-mission hidden"></button><button class="g-undock hidden"></button><button class="g-seal hidden"></button><button class="g-flee hidden"></button><button class="g-burn hidden" title="Redline an engine until it bursts: we tear free right now, guaranteed. Costs the engine (and sets it on fire).">🔥 Burn an engine: escape NOW</button></div>
+    <div class="g-actions"><button class="g-ghostoff hidden">👁 Back to my own eyes</button><button class="g-store hidden">⚓ Back to the market</button><button class="g-vote hidden"></button><button class="g-trader hidden"></button><button class="g-party hidden">🎉 Call it a night</button><button class="g-roomask hidden"></button><button class="g-mission hidden"></button><button class="g-undock hidden"></button><button class="g-seal hidden"></button><button class="g-ramaway hidden">🛞 Steer away</button><button class="g-ramhit hidden">💥 Drive into them</button><button class="g-flee hidden"></button><button class="g-burn hidden" title="Redline an engine until it bursts: we tear free right now, guaranteed. Costs the engine (and sets it on fire).">🔥 Burn an engine: escape NOW</button></div>
     <div class="g-spawn hidden"></div>
     <form class="g-chat hidden"><input maxlength="200" placeholder="Say something to the crew… (Enter)"></form>
   `;
@@ -147,6 +148,8 @@ export function createUI(root, api) {
   $('.g-ghostoff').addEventListener('click', (e) => { e.currentTarget.blur(); api.sfx?.ui(); api.cmd({ t: 'ghostOff' }); });
   $('.g-store').addEventListener('click', (e) => { e.currentTarget.blur(); api.sfx?.ui(); portLeft = false; openModal('port'); });
   $('.g-seal').addEventListener('click', (e) => { e.currentTarget.blur(); api.sfx?.ui(); api.cmd({ t: 'seal' }); });
+  $('.g-ramaway').addEventListener('click', (e) => { e.currentTarget.blur(); api.sfx?.ui(); api.cmd({ t: 'ramStance', mode: 'evade' }); });
+  $('.g-ramhit').addEventListener('click', (e) => { e.currentTarget.blur(); api.sfx?.ui(); api.cmd({ t: 'ramStance', mode: 'ram' }); });
   $('.g-flee').addEventListener('click', (e) => { e.currentTarget.blur(); api.sfx?.ui(); api.cmd({ t: 'flee' }); });
   $('.g-burn').addEventListener('click', (e) => { e.currentTarget.blur(); api.sfx?.ui(); api.cmd({ t: 'burnEngine' }); });
   $('.g-vote').addEventListener('click', (e) => { e.currentTarget.blur(); api.sfx?.ui(); const g = lastG; if (g?.storyOpen) openModal('story', g.storyOpen); else if (g?.phase === 'route') openModal('route'); });
@@ -293,7 +296,7 @@ export function createUI(root, api) {
           <small>bubble ${'●'.repeat(es.bubble)}${'○'.repeat(Math.max(0, es.bubbleMax - es.bubble))} · ${es.crewLeft} more boarders${es.fleeT > 6 ? ' · <b class="bad">fleeing!</b>' : ''}</small>
           ${es.guns?.length ? `<small>rack: ${es.guns.map((gn) => `<span class="${gn.on ? '' : 'off'}" style="color:${rarColor(gn.id)}">${SHIP_GUNS[gn.id]?.name || gn.id}${gn.on ? '' : ' (dark)'}</span>`).join(', ')}</small>` : ''}
           ${es.crewCls?.length ? `<small class="ecrew">crew: ${es.crewCls.map((cl) => { const up = g.mobs.some((m) => m.alive && m.officer === cl && m.esId === es.id); return `<span class="${up ? '' : 'down'}">${CLASSES[cl].name}${up ? '' : ' ✗'}</span>`; }).join(' · ')}</small>` : ''}`}
-        </div>` : `<div class="side them incoming"><b>☠ ${esc(es.name)}</b><small>docking in ${Math.max(0, Math.ceil(es.approachT))}s</small></div>`).join('')}</div>`);
+        </div>` : `<div class="side them incoming"><b>☠ ${esc(es.name)}</b><small>${es.ramming ? `💢 ramming us · hull ${Math.round(es.hull / es.hullMax * 100)}% (breaks at 50%)` : `${es.rammer ? 'coming to ram us' : 'docking'} in ${Math.max(0, Math.ceil(es.approachT))}s`}</small></div>`).join('')}</div>`);
     } else if (g.squid) {
       ours.classList.add('hidden');
       duel.classList.remove('hidden');
@@ -406,8 +409,15 @@ export function createUI(root, api) {
     gh.classList.toggle('hidden', !ghostOn);
     if (ghostOn) gh.textContent = `👁 Back to my own eyes (watching ${g.crew.find((c) => c.id === me.ghost)?.name || '?'})`;
     const docked = g.phase === 'encounter' && (g.enemyShips || []).some((es) => !es.gone && es.kind !== 'party');
-    seal.classList.toggle('hidden', !docked);
-    if (docked) seal.textContent = g.doorsSealed ? '🔓 Unseal doors (L)' : '🔒 Seal all doors (L)';
+    // sealing the doors is the pilot's call; anyone else can vote to revoke the lock
+    const pilotsCall = !pilot?.alive || me === pilot || !pilot.human;
+    const showSeal = docked && (pilotsCall || g.doorsSealed);
+    seal.classList.toggle('hidden', !showSeal);
+    if (showSeal) seal.textContent = pilotsCall ? (g.doorsSealed ? '🔓 Unseal doors (L)' : '🔒 Seal all doors (L)') : (g.sealVotes || []).includes(me.id) ? `🗳 Voted to revoke the lock (${(g.sealVotes || []).length}/${sealNeed(g)})` : `🗳 Vote to revoke the security lock (L) ${(g.sealVotes || []).length}/${sealNeed(g)}`;
+    // a ship ramming us: the pilot steers away or drives into it
+    const ramming = (g.enemyShips || []).some((es) => es.ramming && !es.done && !es.gone);
+    const steers = ramming && pilotsCall;
+    for (const [sel, mode] of [['.g-ramaway', 'evade'], ['.g-ramhit', 'ram']]) { const b = $(sel); b.classList.toggle('hidden', !steers); b.classList.toggle('on', steers && g.ship.ramStance === mode); }
     const canFlee = docked && me === pilot && g.fightingShips?.some((es) => es.kind === 'ship');
     flee.classList.toggle('hidden', !canFlee);
     if (canFlee) flee.textContent = g.fleeT > 0 ? `Escaping in ${Math.ceil(g.fleeT)}s…` : `🏃 Escape: cut the tunnels (${escapeTime(g)}s)`;
@@ -438,10 +448,13 @@ export function createUI(root, api) {
     const ships = (g.enemyShips || []).filter((x) => !x.gone);
     if (g.nest && !ships.length) return 'Creatures burrowing in!';
     if (!ships.length) return 'Encounter';
-    const incoming = ships.filter((x) => !x.docked), fighting = ships.filter((x) => x.docked && !x.done);
+    let incoming = ships.filter((x) => !x.docked), fighting = ships.filter((x) => x.docked && !x.done);
     if (!fighting.length && !incoming.length) return 'Enemy ships beaten — clear the boarders';
     const parts = [];
     if (fighting.length) parts.push(`DOCKED: ${fighting.map((x) => x.name).join(', ')}`);
+    const rams = incoming.filter((x) => x.ramming);
+    if (rams.length) parts.push(`💢 RAMMING US: ${rams.map((x) => `${x.name} (hull ${Math.round(x.hull / x.hullMax * 100)}%)`).join(', ')}`);
+    incoming = incoming.filter((x) => !x.ramming);
     if (incoming.length) parts.push(`incoming: ${incoming.length} (${Math.ceil(Math.min(...incoming.map((x) => x.approachT)))}s)`);
     return parts.join(' · ');
   }
@@ -675,6 +688,8 @@ export function createUI(root, api) {
       case 'trader': html = traderHtml(g, me); break;
       case 'roomask': html = roomAskHtml(g, me); break;
       case 'kart': html = kartHtml(g, me); break;
+      case 'tunnel': { const ts = tunnelTargets(g);
+        html = `<h2>⛏ Dig a tunnel</h2><p class="muted">Straight from our hull into one of their rooms: another way in (and out). ${TUNNEL_COST} scrap each, as many as you like. Scrap: ${g.ship.scrap}.</p><div class="col">${ts.map((x) => `<button ${g.ship.scrap < TUNNEL_COST ? 'disabled' : ''} data-act='${JSON.stringify({ t: 'digTunnel', room: x.room })}'>⛏ ${esc(x.name)}</button>`).join('') || '<p class="muted">No enemy ship docked (or none of its rooms face us).</p>'}</div><div class="row end"><button class="ghost" data-act='{"close":1}'>Close</button></div>`; break; }
       case 'threat': html = g.threatT > 0 && g.phase === 'aftermath' ? `<h2>📡 Ships approaching!</h2><p>A bigger ship heard us. It gets here in <b>${Math.ceil(g.threatT)}s</b>. We should leave.</p><div class="row end"><button data-act='{"t":"continue"}'>🚀 Undock now</button><button class="ghost" data-act='{"close":1}'>Stay and risk it</button></div>` : (setTimeout(() => closeModal(), 0), ''); break;
       case 'inventory': html = inventoryHtml(g, me); break;
       case 'starter': html = starterHtml(g, me); break;
@@ -764,7 +779,8 @@ export function createUI(root, api) {
   function portHtml(g, me) {
     const P = g.port; if (!P) return '';
     const s = g.ship;
-    const tabs = ['market', 'chef', 'ship', 'rooms', 'crew'].filter((t) => (t === 'rooms' ? P.rooms : t === 'ship' ? P.upgrades : t === 'chef' ? P.shop : true));
+    const tabs = ['market', 'chef', 'ship', 'rooms', 'crew'].filter((t) => (t === 'rooms' ? P.rooms : t === 'ship' ? P.upgrades : t === 'chef' ? P.shop && me.cls === 'chef' : true));   // (the chef's market is the chef's: nobody else sees it)
+    if (portTab === 'chef' && !tabs.includes('chef')) portTab = 'market';
     const tabBtns = tabs.map((t) => `<button class="tab ${portTab === t ? 'on' : ''}" data-act='${JSON.stringify({ tab: t })}'>${{ market: 'Market', chef: "🍳 Chef's market", ship: 'Ship upgrades', rooms: 'Build rooms', crew: 'Crew & class' }[t]}</button>`).join('');
     let body = '';
     const btn = (label, act, ok = true) => `<button ${ok ? '' : 'disabled'} data-act='${JSON.stringify(act)}'>${label}</button>`;
@@ -995,7 +1011,8 @@ export function createUI(root, api) {
   function soundHtml() {
     const row = (k, label) => `<label class="vol"><span>${label}</span><input type="range" min="0" max="200" step="5" data-vol="${k}"><b data-volv="${k}"></b></label>`;
     const shakeOff = localStorage.getItem('doigo.noshake') === '1';
-    return `<button class="ghost" data-act='{"ui":"shake"}'>📳 Screen shake: ${shakeOff ? 'OFF' : 'ON'}</button><div class="vols"><h3>🔊 Sound</h3>${row('master', 'Everything')}${row('sfx', 'Sound effects')}${row('music', 'Music')}${row('amb', 'Ambience (fires, gears, hoses)')}${row('voice', 'Voices')}</div>`;
+    const statsOn = localStorage.getItem('doigo.stats') === '1', autoOn = localStorage.getItem('doigo.autodig') === '1';
+    return `<button class="ghost" data-act='{"ui":"shake"}'>📳 Screen shake: ${shakeOff ? 'OFF' : 'ON'}</button> <button class="ghost" data-act='{"ui":"stats"}'>📊 FPS & game stats: ${statsOn ? 'ON' : 'OFF'}</button>${api.online ? '' : ` <button class="ghost" data-act='{"ui":"autodig"}' title="Single player: after a fight, the ship undocks and keeps digging on its own">⛏ Auto-dig: ${autoOn ? 'ON' : 'OFF'}</button>`}<div class="vols"><h3>🔊 Sound</h3>${row('master', 'Everything')}${row('sfx', 'Sound effects')}${row('music', 'Music')}${row('amb', 'Ambience (fires, gears, hoses)')}${row('voice', 'Voices')}</div>`;
   }
   function fillVolumes() {
     const v = api.getVolumes?.(); if (!v) return;
@@ -1192,10 +1209,15 @@ export function createUI(root, api) {
     switch (d.panel) {
       case 'vents': return ventMapHtml(g, me, d);
       case 'chest': return chestHtml(g, me, d);
+      case 'catapult': { const cat = g.objs.find((o) => o.id === d.vent), k = cat && catapultAt(g, cat), ts = catapultTargets(g);
+        return `<h2>🏹 Crew catapult</h2><p class="muted">Pick a room of theirs. It throws you across, and you land on your feet (mostly).${k?.cd > 0 ? ` <b>Winding up: ${Math.ceil(k.cd)}s.</b>` : ''}</p><div class="col">${ts.map((x) => `<button ${k?.cd > 0 ? 'disabled' : ''} data-act='${JSON.stringify({ t: 'catapult', cat: d.vent, room: x.room })}'>🏹 ${esc(x.name)}</button>`).join('') || '<p class="muted">No enemy ship docked to throw anyone at.</p>'}</div><div class="row end"><button class="ghost" data-act='{"close":1}'>Step down</button></div>`; }
       case 'telepads': { const from = g.objs.find((o) => o.id === d.vent), pads = g.objs.filter((o) => o.kind === 'telepad' && o !== from);
         return `<h2>🌀 Teleport pad</h2><p class="muted">${from ? `You're on: ${esc(from.name)}` : ''}</p><div class="col">${pads.map((p) => `<button data-act='${JSON.stringify({ t: 'teleport', from: d.vent, to: p.id })}'>🌀 ${esc(p.name)}</button>`).join('') || '<p class="muted">No other pads.</p>'}</div><div class="row end"><button class="ghost" data-act='{"close":1}'>Stay here</button></div>`; }
       case 'vat': return head('Water Vat', 'Feeds the fire hose on the wall of every room. Grab one (E), hold the mouse to spray: it knocks fires out fast, washes spilt milk away and shoves boarders back. Mind the kickback.') + sysLine
         + `<p>💧 ${Math.floor(s.water || 0)} / ${s.waterMax} · ${hoseFlow(s)} a second while spraying · reaches ${Math.round(hoseRange(s) / TILE)} tiles</p><p class="muted">Ports sell water, but only fill the vat to two-thirds. Buy a Bigger Water Vat (ship upgrades) to carry more, and a Hose Pump for a harder, longer stream.</p>` + close;
+      case 'reactor': { const up = g.rooms.filter((r) => r.owner === 'us' && !r.gone && r.sys && r.type !== 'reactor' && r.sys.hp > 0).length;
+        return head('☢ Main Reactor', 'Everything on the ship runs off it: the cables along the walls carry its power to every console (a console that\'s down goes dark). Boarders can only hurt the core once every other console is down. If it\'s wrecked it goes critical: 30 seconds to patch it back above a quarter, or the whole ship goes up.') + sysLine
+          + `<p>${s.coreT != null ? `<b style="color:#ff7050">☢ CRITICAL: ${Math.ceil(s.coreT)}s! Hold ${fixKey(me).toUpperCase()} on it!</b>` : up ? `🛡 Protected: ${up} console${up > 1 ? 's' : ''} still running.` : '<b style="color:#ffb060">⚠ EXPOSED: every other console is down!</b>'}</p>` + close; }
       case 'power': return head('Power Core', 'Each running Power Core adds 3 cells to the bank. The scientist routes them at the lab.') + sysLine + `<p>Cells: ${s.power.cells}</p>` + close;
       case 'helm':
         if (g.phase === 'descent' && me.cls === 'pilot') return head('The Helm', 'Steer through the tunnel toward the light. Rocks and creatures hurt; gem veins and fuel pockets pay.') + sysLine + `<div class="row">${btn('Take the helm', { t: 'helm', on: true })}</div>` + close;
@@ -1211,7 +1233,9 @@ export function createUI(root, api) {
       }
       case 'engine': {
         const engines = g.rooms.filter((r) => r.owner === 'us' && r.type === 'engine');
-        return head('Engines', 'More engines = faster descent, more fuel, more to fix. Only engineers fix engines properly (hit them with the wrench).') + engines.map((r, k) => `<div class="sysline">Engine ${k + 1}: ${Math.ceil(r.sys.hp)}/${r.sys.max}</div>`).join('') + `<p>Speed ×${speedFactor(g).toFixed(2)}</p>` + close;
+        const cat = me.cls === 'engineer' && gearLevel(me, 'catapult') && room && !(s.catapults || []).some((k) => k.sx === room.sx && k.sy === room.sy);
+        return head('Engines', 'More engines = faster descent, more fuel, more to fix. Only engineers fix engines properly (hit them with the wrench).') + engines.map((r, k) => `<div class="sysline">Engine ${k + 1}: ${Math.ceil(r.sys.hp)}/${r.sys.max}</div>`).join('') + `<p>Speed ×${speedFactor(g).toFixed(2)}</p>`
+          + (cat ? `<div class="row">${btn(`🏹 Build a crew catapult here (${CATAPULT_COST} scrap)`, { t: 'buildCatapult', room: d.room }, s.scrap >= CATAPULT_COST)}</div>` : '') + close;
       }
       case 'weapons': {
         const live = g.phase === 'encounter' && g.fightingShips.length > 0;
@@ -1318,6 +1342,7 @@ export function createUI(root, api) {
       case 'help': if (e.crew !== me?.id) toast(`🆘 Someone needs help! Press B to use their powers.`); break;
       case 'rammed': toast('💥 WE RAMMED THEM! Board and raid!'); break;
       case 'shipahead': toast('☠ A dig-ship ahead! Ram it to raid it!'); break;
+      case 'ramming': toast(me?.cls === 'pilot' ? '💢 A ship is RAMMING us! Steer away, or drive into it!' : '💢 A ship is RAMMING us! Hold on!'); break;
       case 'flag': if (e.crew === me?.id) toast("🏴 ENEMY FLAG'S STOLEN! It hangs in the crew quarters now."); break;
       case 'plasmadown': toast('⚡ Plasma shield down! The guns can hit that ship now.'); break;
       case 'watch': if (me && e.crew === me.id) toast(`⌚ New mark: ${e.target}. ${e.text}`); break;

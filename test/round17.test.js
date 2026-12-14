@@ -48,14 +48,14 @@ test('things digging in give a warning first (dirt above, grinding on a side pan
   const sides = new Set();
   for (let k = 0; k < 20; k++) {
     const ti = g.roster.findIndex((x) => x.creature);
-    const alive = () => g.mobs.filter((m) => m.alive).length; const before = alive();
+    const alive = () => g.mobs.filter((m) => m.alive && m.type === ti).length; const before = alive();   // (just these: a wild gem mite can wander in meanwhile)
     const d = queueDigIn(g, [{ type: ti, opts: { markable: false } }, { type: ti, opts: { markable: false } }], { msg: 'In by the {room}!' });
     sides.add(d.side);
     assert.equal(alive(), before, 'nobody in yet');
     const fx = g.drainFx();
     assert.ok(fx.some((e) => ['dirtfall', 'grind', 'thump'].includes(e.t)), 'a first sign straight away');
     let warned = 0;
-    for (let i = 0; i < 30 * (DIG_WARN + 0.5); i++) { g.update(1 / 30); for (const e of g.drainFx()) if (['dirtfall', 'grind', 'thump'].includes(e.t)) warned++; else if (e.t === 'burstup' || e.t === 'panelburst' || e.t === 'burrow') warned += 100; }
+    for (let i = 0; i < 30 * (DIG_WARN * 1.8 + 0.5); i++) { g.update(1 / 30); for (const e of g.drainFx()) if (['dirtfall', 'grind', 'thump'].includes(e.t)) warned++; else if (e.t === 'burstup' || e.t === 'panelburst' || e.t === 'burrow') warned += 100; }
     assert.ok(warned > 100 + 3, 'keeps warning, then breaks in');
     assert.equal(alive(), before + 2, 'two in');
     assert.equal(g.digIns.length, 0);
